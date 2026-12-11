@@ -57,19 +57,31 @@ export function AcaoDaBarra({
   children,
   ativa = true,
   "aria-label": rotulo = "Ações da tela",
-}: Readonly<{ children: ReactNode; ativa?: boolean; "aria-label"?: string }>) {
+  exibirComTeclado = false,
+}: Readonly<{
+  children: ReactNode;
+  ativa?: boolean;
+  "aria-label"?: string;
+  exibirComTeclado?: boolean;
+}>) {
   const barra = useContext(ContextoDaBarra);
   if (!ativa) return null;
+  const inline = !barra || barra.larga || (exibirComTeclado && !barra.destino);
   const acoes = (
     <div
       role="group"
       aria-label={rotulo}
-      className={`admin-acoes-da-barra${!barra || barra.larga ? " admin-acao-inline" : ""}`}
+      className={`admin-acoes-da-barra${inline ? " admin-acao-inline" : ""}`}
     >
       {children}
     </div>
   );
   if (!barra || barra.larga) return acoes;
-  // Teclado aberto: a pílula inteira some, sem recriar uma faixa solta.
-  return barra.destino ? createPortal(acoes, barra.destino) : null;
+  // Teclado aberto: a pílula inteira some. Telas com `exibirComTeclado`
+  // mantêm o botão inline no fim do fluxo.
+  return barra.destino
+    ? createPortal(acoes, barra.destino)
+    : exibirComTeclado
+      ? acoes
+      : null;
 }

@@ -78,7 +78,7 @@ const CAMINHO_CSS = "src/components/admin/pdv/pdv.css";
 const ASSINATURA_DO_CSS_ORIGINAL =
   // 10/12/2026: celular na busca (venda atual mostra um item inteiro; item nao
   // encolhe). Pedido do dono, com foto da tela espremida.
-  "4444b3525aec2eb4a47b8ecebdce3ed730acd7daece4bb00ce379708a08e6ad9";
+  "a9c421125014082b358178a05faf2cf82fe5db7d3cd34816b6b5f29ce22c5642";
 const PARAMS_DO_BLOCO = "(min-width: 1280px)";
 const RAIZ = '.pdv[data-etapa="cupom"]';
 

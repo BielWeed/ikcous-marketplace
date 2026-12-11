@@ -5,7 +5,7 @@ import {
 } from "@/lib/estrategias-de-frete";
 import { modoDaEntregaNaCidade } from "@/lib/guarda-de-frete";
 import {
-  AINDA_NAO_APARECE_PARA_AS_CLIENTES,
+  ENTREGA_AINDA_NAO_APARECE_PARA_AS_CLIENTES,
   cepCompleto,
   resumoDoAlcance,
 } from "@/lib/loja-pronta";
@@ -146,7 +146,7 @@ export function PreviaDoFrete({
               }
               nota={
                 entregaAConfirmar
-                  ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                  ? ENTREGA_AINDA_NAO_APARECE_PARA_AS_CLIENTES
                   : promessas.local.estrategia === "por_produto"
                     ? "grátis se tiver produto marcado"
                     : local === 0

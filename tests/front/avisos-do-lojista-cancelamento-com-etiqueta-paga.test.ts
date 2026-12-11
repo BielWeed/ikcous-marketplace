@@ -124,13 +124,29 @@ describe("aviso de cancelamento do cliente — etiqueta já paga", () => {
     }
   });
 
-  it("produto que já saiu sem pagamento online: avisa só para conferir a etiqueta", () => {
-    const l = linha(
+  it("produto que já saiu sem pagamento online: avisa do transporte e da etiqueta; depois do retorno, avisa só para conferir a etiqueta", () => {
+    const naRua = linha(
       { old_status: "shipping" },
       { ...ETIQUETA_COM_LINK, payment_status: null },
     );
-    expect(detalheDoAviso(l)).toMatch(/^Confira no Melhor Envio/);
-    expect(detalheDoAviso(l)).not.toContain("Não precisa separar nem enviar");
+    expect(detalheDoAviso(naRua)).toContain("avise o transporte");
+    expect(detalheDoAviso(naRua)).toContain("Confira no Melhor Envio");
+    expect(detalheDoAviso(naRua)).not.toContain(
+      "Não precisa separar nem enviar",
+    );
+
+    const jaVoltou = linha(
+      { old_status: "shipping" },
+      {
+        ...ETIQUETA_COM_LINK,
+        payment_status: null,
+        returned_to_seller_at: "2026-11-27T13:00:00.000Z",
+      },
+    );
+    expect(detalheDoAviso(jaVoltou)).toMatch(/^Confira no Melhor Envio/);
+    expect(detalheDoAviso(jaVoltou)).not.toContain(
+      "Não precisa separar nem enviar",
+    );
   });
 
   it("sem etiqueta (nula, ausente, vazia ou só espaços): o texto de sempre, sem o campo novo", () => {

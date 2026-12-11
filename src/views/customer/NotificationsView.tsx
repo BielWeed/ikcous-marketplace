@@ -195,9 +195,9 @@ export function NotificationsView({
     (dateStr: string) => {
       try {
         const date = new Date(dateStr);
-        const diffDays = Math.round(
-          (hoje - inicioDoDia(date)) / (1000 * 60 * 60 * 24),
-        );
+        if (Number.isNaN(date.getTime())) return "";
+        const diaDaData = inicioDoDia(date);
+        const diffDays = Math.round((hoje - diaDaData) / (1000 * 60 * 60 * 24));
 
         if (diffDays === 0 || diffDays === 1) {
           const hora = date.toLocaleTimeString("pt-BR", {
@@ -207,9 +207,13 @@ export function NotificationsView({
           });
           return `${diffDays === 0 ? "Hoje" : "Ontem"} às ${hora}`;
         }
+        const outroAno =
+          new Date(diaDaData).getUTCFullYear() !==
+          new Date(hoje).getUTCFullYear();
         return dataNoFusoDaLoja(date, {
           day: "2-digit",
           month: "short",
+          ...(outroAno ? { year: "numeric" } : {}),
           hour: "2-digit",
           minute: "2-digit",
         });

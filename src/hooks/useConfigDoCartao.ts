@@ -1,4 +1,7 @@
-import { chavePublicaMercadoPago } from "@/config/configuracaoDaLoja";
+import {
+  assinarConfiguracaoDaLoja,
+  chavePublicaMercadoPago,
+} from "@/config/configuracaoDaLoja";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import {
   type ConfigDoCartao,
@@ -6,7 +9,14 @@ import {
   esquecerConfigDoCartao,
   lerConfigDoCartao,
 } from "@/lib/config-do-cartao";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 /**
  * O que o checkout sabe, num instante, sobre o cartão pelo app. Antes era
@@ -54,6 +64,12 @@ const PRONTO_SEM_CARTAO: EstadoDaConfigDoCartao = Object.freeze({
   config: null,
 });
 
+function assinarChavePublica(ouvinte: () => void): () => void {
+  return typeof assinarConfiguracaoDaLoja === "function"
+    ? assinarConfiguracaoDaLoja(ouvinte)
+    : () => {};
+}
+
 /**
  * A config do cartão pelo app, para o CHECKOUT. Os objetos devolvidos têm
  * identidade ESTÁVEL entre renders enquanto nada muda (o CheckoutView tem
@@ -72,11 +88,16 @@ export function useConfigDoCartao(ativo: boolean): EstadoDaConfigDoCartao {
     readonly leitura: LeituraInterna;
   } | null>(null);
   const [tentativa, setTentativa] = useState(0);
-  const chave = `${ativo}|${tentativa}`;
-  // Loja sem a Public Key do Mercado Pago na ficha: o Brick nem monta, então
-  // o hook já devolve `pronto` com `null` (abaixo) — e o effect não tem o que
-  // ler nem o que cronometrar.
-  const temChavePublica = !!chavePublicaMercadoPago();
+  // Loja sem a Public Key do Mercado Pago (nem na ficha, nem na leitura viva
+  // de `v_store_config`): o Brick nem monta, então o hook já devolve `pronto`
+  // com `null` (abaixo) — e o effect reage assim que a chave chega do banco.
+  const chavePublica = useSyncExternalStore(
+    assinarChavePublica,
+    chavePublicaMercadoPago,
+    chavePublicaMercadoPago,
+  );
+  const temChavePublica = !!chavePublica;
+  const chave = `${ativo}|${temChavePublica}|${tentativa}`;
 
   useEffect(() => {
     if (!ativo || !temChavePublica) return;

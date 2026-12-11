@@ -107,8 +107,8 @@ export function ConfirmarRecebimento({
   aoConfirmar: () => Promise<void>;
 }>) {
   const [aberto, setAberto] = useState(false);
-  // O Voltar do aparelho fecha só a pergunta: a ficha do pedido fica.
-  useVoltarFechaAFolha(aberto, () => setAberto(false));
+  // O Voltar do aparelho fecha só a pergunta, antes da guarda de rascunho da ficha.
+  useVoltarFechaAFolha(aberto, () => setAberto(false), true);
   const emVoo = useRef(false);
   const confirmar = async () => {
     if (disabled || emVoo.current) return;

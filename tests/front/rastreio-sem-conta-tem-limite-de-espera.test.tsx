@@ -180,7 +180,6 @@ describe("rastreio sem conta — limite de espera", () => {
     const casos = [
       { data: null, error: new Error("502 sem corpo") },
       { data: { ok: false, motivo: "envio_falhou" }, error: null },
-      { data: { ok: false, motivo: "sem_remetente" }, error: null },
     ];
     const { gerar } = await pegarFuncoes();
     for (const caso of casos) {

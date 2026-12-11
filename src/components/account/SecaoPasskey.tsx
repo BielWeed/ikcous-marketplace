@@ -7,10 +7,21 @@ import {
   mensagemDoErroDePasskey,
   passkeyAuthDe,
 } from "@/lib/passkey-login";
+import {
+  aguardarComPrazo,
+  ehConsultaSemResposta,
+  erroDeConsultaSemResposta,
+} from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { Fingerprint, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+
+const PRAZO_LISTA_E_REMOCAO_PASSKEY_MS = 20_000;
+const MENSAGEM_LISTA_PASSKEY_SEM_RESPOSTA =
+  "A conexão está lenta e não foi possível carregar os aparelhos cadastrados. Tente de novo.";
+const MENSAGEM_REMOVER_PASSKEY_SEM_RESPOSTA =
+  "A conexão está lenta e a remoção não foi confirmada. Confira a lista de aparelhos antes de tentar de novo.";
 
 function formatarDataDoAparelho(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -33,41 +44,57 @@ export function SecaoPasskey() {
   const contaAtualIdRef = useRef<string | null>(user?.id ?? null);
   const cadastrandoRef = useRef(false);
   const removendoRef = useRef(false);
+  const rodadaListaRef = useRef(0);
+  const operacaoRemocaoRef = useRef(0);
 
   useEffect(() => {
     montadoRef.current = true;
     contaAtualIdRef.current = user?.id ?? null;
     return () => {
       montadoRef.current = false;
+      rodadaListaRef.current += 1;
     };
   }, [user?.id]);
 
   const carregarAparelhos = useCallback(async () => {
     const contaId = contaAtualIdRef.current;
     if (!contaId) return;
+    const rodada = ++rodadaListaRef.current;
+    const aindaAtual = () =>
+      montadoRef.current &&
+      contaAtualIdRef.current === contaId &&
+      rodadaListaRef.current === rodada;
     setCarregandoLista(true);
     setErroLista(null);
     try {
       const gestor = passkeyAuthDe(supabase.auth).passkey;
       if (typeof gestor?.list !== "function") {
-        if (montadoRef.current && contaAtualIdRef.current === contaId) {
+        if (aindaAtual()) {
           setAparelhos([]);
         }
         return;
       }
-      const { data, error } = await gestor.list();
-      if (!montadoRef.current || contaAtualIdRef.current !== contaId) return;
+      const { data, error } = await aguardarComPrazo(
+        Promise.resolve(gestor.list()),
+        PRAZO_LISTA_E_REMOCAO_PASSKEY_MS,
+        () => erroDeConsultaSemResposta(MENSAGEM_LISTA_PASSKEY_SEM_RESPOSTA),
+      );
+      if (!aindaAtual()) return;
       if (error) {
         setErroLista("Não foi possível carregar os aparelhos cadastrados.");
         return;
       }
       setAparelhos(extrairListaDePasskeys(data));
-    } catch {
-      if (montadoRef.current && contaAtualIdRef.current === contaId) {
-        setErroLista("Não foi possível carregar os aparelhos cadastrados.");
+    } catch (erro) {
+      if (aindaAtual()) {
+        setErroLista(
+          ehConsultaSemResposta(erro)
+            ? MENSAGEM_LISTA_PASSKEY_SEM_RESPOSTA
+            : "Não foi possível carregar os aparelhos cadastrados.",
+        );
       }
     } finally {
-      if (montadoRef.current && contaAtualIdRef.current === contaId) {
+      if (aindaAtual()) {
         setCarregandoLista(false);
       }
     }
@@ -110,9 +137,11 @@ export function SecaoPasskey() {
   const handleRemover = async (id: string) => {
     if (removendoRef.current) return;
     const contaId = user.id;
+    const operacao = ++operacaoRemocaoRef.current;
     removendoRef.current = true;
     setRemovendoId(id);
     setErroAcao(null);
+    let estourouPrazo = false;
     try {
       // Assinatura vinda da doc oficial (supabase.com/docs/guides/auth/passkeys).
       const gestor = passkeyAuthDe(supabase.auth).passkey;
@@ -124,27 +153,69 @@ export function SecaoPasskey() {
       }
       // O SDK pede { passkeyId } (conferido em @supabase/auth-js 2.117.2) e o
       // método é chamado pelo objeto, nunca solto, para não perder o `this`.
-      const { error } = await gestor.delete({ passkeyId: id });
-      if (!montadoRef.current || contaAtualIdRef.current !== contaId) return;
+      const requisicao = Promise.resolve(gestor.delete({ passkeyId: id }));
+      // Resposta tardia depois do prazo: se o servidor confirmou a remoção,
+      // atualiza só a lista (sem toast atrasado e sem tocar na trava de outra
+      // remoção); erro tardio é ignorado porque o aviso já está na tela.
+      void requisicao.then(
+        (respostaTardia) => {
+          if (
+            !estourouPrazo ||
+            respostaTardia?.error ||
+            !montadoRef.current ||
+            contaAtualIdRef.current !== contaId
+          ) {
+            return;
+          }
+          setConfirmandoId((atual) => (atual === id ? null : atual));
+          setAparelhos((atual) => atual.filter((item) => item.id !== id));
+        },
+        () => {},
+      );
+      const { error } = await aguardarComPrazo(
+        requisicao,
+        PRAZO_LISTA_E_REMOCAO_PASSKEY_MS,
+        () => {
+          estourouPrazo = true;
+          return erroDeConsultaSemResposta(
+            MENSAGEM_REMOVER_PASSKEY_SEM_RESPOSTA,
+          );
+        },
+      );
+      if (
+        !montadoRef.current ||
+        contaAtualIdRef.current !== contaId ||
+        operacaoRemocaoRef.current !== operacao
+      ) {
+        return;
+      }
       if (error) {
         setErroAcao(
           "Não foi possível remover este aparelho agora. Tente de novo.",
         );
         return;
       }
-      setConfirmandoId(null);
+      setConfirmandoId((atual) => (atual === id ? null : atual));
       setAparelhos((atual) => atual.filter((item) => item.id !== id));
       toast.success("Aparelho removido.");
-    } catch {
-      if (montadoRef.current && contaAtualIdRef.current === contaId) {
+    } catch (erro) {
+      if (
+        montadoRef.current &&
+        contaAtualIdRef.current === contaId &&
+        operacaoRemocaoRef.current === operacao
+      ) {
         setErroAcao(
-          "Não foi possível remover este aparelho agora. Tente de novo.",
+          ehConsultaSemResposta(erro)
+            ? MENSAGEM_REMOVER_PASSKEY_SEM_RESPOSTA
+            : "Não foi possível remover este aparelho agora. Tente de novo.",
         );
       }
     } finally {
-      removendoRef.current = false;
-      if (montadoRef.current && contaAtualIdRef.current === contaId) {
-        setRemovendoId(null);
+      if (operacaoRemocaoRef.current === operacao) {
+        removendoRef.current = false;
+        if (montadoRef.current && contaAtualIdRef.current === contaId) {
+          setRemovendoId(null);
+        }
       }
     }
   };

@@ -785,6 +785,37 @@ body:has(.produto-formulario) [role="dialog"] h2 {
   display: contents;
 }
 
+/* Celular (320-360 px e letra ampliada): os botões da prateleira quebram linha
+   em vez de transbordar e empilham quando a largura útil não comporta os dois
+   lado a lado. Em 390 px a 100% (.produto-acoes ≈ 20,5 rem >= 17,5 rem) e em
+   >= 1024 px a aparência segue igual. */
+@media (width < 1024px) {
+  .produto-acoes {
+    container: produto-acoes / inline-size;
+  }
+
+  .produto-acoes .produto-salvar,
+  .produto-acoes .produto-prever {
+    height: auto;
+    max-width: 100%;
+    padding-block: 0.5rem;
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .produto-acoes .produto-salvar > svg {
+    flex-shrink: 0;
+  }
+
+  @container produto-acoes (width < 17.5rem) {
+    .produto-acoes [data-produto-acoes-botoes] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
 /* Desktop: mantém a ordem de navegação e só abre colunas onde cabem. */
 @media (width >= 1024px) {
   .produto-formulario {
@@ -992,5 +1023,43 @@ body:has(.produto-formulario) [role="dialog"] h2 {
       :has(.produto-secao > section > button[aria-expanded="true"])
     ) {
     grid-column: span 1;
+  }
+}
+
+/* Teclado aberto ou celular deitado (< 1024 px, altura <= 500 px): nos modais
+   de variação única e grade, cabeçalho e rodapé fixos espremiam o corpo ou
+   empurravam o Salvar para fora da área visível. Aqui tudo rola junto. */
+.produto-modal[role="dialog"][data-teclado-aberto="true"][data-modal-fluxo] {
+  overflow-y: auto;
+}
+
+.produto-modal[role="dialog"][data-teclado-aberto="true"] [data-modal-fluxo] {
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.produto-modal[role="dialog"][data-teclado-aberto="true"] [data-modal-corpo] {
+  flex: none;
+  overflow-y: visible;
+}
+
+@media (width < 1024px) and (height <= 500px) {
+  .produto-modal[role="dialog"] {
+    height: auto;
+    max-height: calc(100dvh - 0.5rem);
+  }
+
+  .produto-modal[role="dialog"][data-modal-fluxo] {
+    overflow-y: auto;
+  }
+
+  .produto-modal[role="dialog"] [data-modal-fluxo] {
+    flex: 1 1 auto;
+    overflow-y: auto;
+  }
+
+  .produto-modal[role="dialog"] [data-modal-corpo] {
+    flex: none;
+    overflow-y: visible;
   }
 }

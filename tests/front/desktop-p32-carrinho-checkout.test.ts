@@ -220,7 +220,9 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // aplicada ao arquivo sem esse paragrafo devolve fba0a762…).
         // 10/12/2026 (loja nova): entrou a frase "loja se preparando" na barra de
         // finalizar (paragrafo e icone), so acrescimo; nenhuma classe antiga mudou.
-        "f96e9f0d6eea5a087ef611351d508a7f4902e5c66a31394815a3b020627dc9f2",
+        // 10/12/2026 (retomada): a recarga sobre pedido encerrado ganhou a tela do
+        // código que não vale mais — 402 → 406 literais, só acréscimos.
+        "d852c4661e44539c1c514d24663f4ac0053373c14311141797fa7dde70517cdd",
       ],
       [
         caminhos.favoritos,

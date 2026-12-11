@@ -115,8 +115,17 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
   it("(b) 'A pagar' explica que também inclui estornos em andamento", () => {
     const pagina = texto(hospedeiro);
     expect(
-      texto(hospedeiro.querySelector('[aria-label^="A receber —"]')),
+      texto(
+        hospedeiro.querySelector('[aria-label^="Contas lançadas a receber —"]'),
+      ),
     ).toContain("Vencidas + próximos 7 dias");
+    expect(
+      texto(
+        hospedeiro.querySelector('[aria-label^="Contas lançadas a receber —"]'),
+      ),
+    ).toContain(
+      "Pagamentos de pedidos ainda não registrados como recebidos ficam em Pedidos.",
+    );
     expect(
       texto(hospedeiro.querySelector('[aria-label^="A pagar —"]')),
     ).toContain("Vencidas, próximos 7 dias e estornos em andamento");
@@ -145,7 +154,7 @@ describe("Início: os textos dizem a janela que o banco calcula", () => {
       expect(b).toBeTruthy();
       act(() => b?.click());
     };
-    abrir("A receber —");
+    abrir("Contas lançadas a receber —");
     expect(onNavigate).toHaveBeenLastCalledWith(
       "admin-financeiro",
       "previstos-entrada",

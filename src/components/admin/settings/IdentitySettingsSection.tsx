@@ -13,7 +13,10 @@ import {
   papeisSaoLogo,
 } from "@/lib/storeIdentityDraft";
 import type { View } from "@/types";
-import type { EditorDeMinhaLoja } from "@/views/admin/AdminAboutStoreView";
+import type {
+  EditorDeMinhaLoja,
+  SituacaoDaMarca,
+} from "@/views/admin/AdminAboutStoreView";
 import { ChevronRight, Droplet } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
 
@@ -22,6 +25,7 @@ export interface IdentitySettingsSectionProps {
   readonly active?: boolean;
   readonly onNavigate?: (view: View) => void;
   readonly onDirtyChange?: (dirty: boolean) => void;
+  readonly onSituacaoChange?: (situacao: SituacaoDaMarca) => void;
 }
 // As cores moram em Cor do app (secundária/destaque só são preservadas).
 // Cidade e UF NÃO são mais campos da marca: moram no Endereço da loja (Minha
@@ -66,12 +70,25 @@ function url(origin: string, asset: IdentityAsset) {
 export function IdentitySettingsSection({
   active = true,
   onDirtyChange,
+  onSituacaoChange,
   onNavigate,
   onRegistrarSalvamento,
 }: IdentitySettingsSectionProps): React.JSX.Element {
   const editor = useStoreIdentityEditor(active);
   const [alsoOpening, setAlsoOpening] = useState(false);
   const [discardRequested, setDiscardRequested] = useState(false);
+  const situacaoDaMarca: SituacaoDaMarca =
+    editor.phase === "preparing" ||
+    editor.phase === "uploading" ||
+    editor.phase === "verifying"
+      ? "enviando"
+      : editor.phase === "checking" || editor.phase === "syncing"
+        ? "conferindo"
+        : editor.phase === "pending"
+          ? "pendente"
+          : editor.phase === "conflict"
+            ? "conflito"
+            : "pronta";
   useEffect(() => {
     if (!editor.dirty || !active || editor.phase !== "editing") {
       setDiscardRequested(false);
@@ -80,6 +97,9 @@ export function IdentitySettingsSection({
   useEffect(() => {
     onDirtyChange?.(editor.dirty);
   }, [editor.dirty, onDirtyChange]);
+  useEffect(() => {
+    onSituacaoChange?.(situacaoDaMarca);
+  }, [situacaoDaMarca, onSituacaoChange]);
   useLayoutEffect(() => {
     onRegistrarSalvamento?.({
       alterado: editor.dirty,
@@ -422,9 +442,17 @@ export function IdentitySettingsSection({
         </p>
       )}
       {(waiting || hasConflict) && (
-        <div className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
+        <div
+          data-identidade-recuperacao=""
+          role="alert"
+          tabIndex={-1}
+          className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
+        >
           <Button
             type="button"
+            data-identidade-recuperacao-acao={
+              waiting || !editor.current ? "" : undefined
+            }
             className="min-h-11"
             disabled={!active || editor.busy}
             onClick={() => void editor.read()}
@@ -476,6 +504,7 @@ export function IdentitySettingsSection({
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
+                  data-identidade-recuperacao-acao=""
                   className="min-h-11"
                   disabled={!active}
                   onClick={() => editor.resolveConflict(true)}

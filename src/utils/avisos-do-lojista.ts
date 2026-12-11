@@ -95,6 +95,9 @@ function prazoDoPedidoDeVisitante(pedido: PedidoPendente): string | null {
  *     rotina de 10 minutos a faz sozinha;
  *   - ja_saiu: o produto ja estava na rua; o reembolso e do lojista, depois
  *     que o produto voltar;
+ *   - ja_saiu_sem_pagamento: pedido a pagar na entrega que ja tinha saido
+ *     quando a cliente cancelou; nao ha dinheiro online, mas o entregador esta
+ *     com a mercadoria e o estoque so volta ao tocar em "O produto voltou";
  *   - retirada_pronta: retirada na loja que ja estava "Pronto para retirar"
  *     (gravada como `shipping`): o produto NUNCA saiu da loja, nao ha
  *     transporte. O banco trata como "ja saiu" (nao repoe o estoque nem abre o
@@ -111,6 +114,7 @@ function prazoDoPedidoDeVisitante(pedido: PedidoPendente): string | null {
 export type SituacaoDoCancelamento =
   | "reembolso_automatico"
   | "ja_saiu"
+  | "ja_saiu_sem_pagamento"
   | "retirada_pronta"
   | "pago_depois"
   | "devolucao_combinada"
@@ -258,9 +262,12 @@ export function selecionarCancelamentosDoCliente(
       (situacaoDaEtiqueta === "confirmada" ||
         !!pedido.shipping_label_url?.trim());
     const etiquetaAConferir = temEtiquetaParaVerificar && !etiquetaPaga;
+    const semPagamentoNaEntregaQueJaSaiu =
+      jaSaiu && !pagamento && !ehRetirada(pedido) && !retornoConfirmado;
     // Confirmar o retorno do produto não confirma a devolução paga na mão.
     const soEtiquetaPendente = jaSaiu
-      ? !pagamento || (retornoConfirmado && !recebidoNaEntrega)
+      ? (!pagamento && !semPagamentoNaEntregaQueJaSaiu) ||
+        (retornoConfirmado && !recebidoNaEntrega)
       : pagamento === "estornado";
     if (soEtiquetaPendente && !temEtiquetaParaVerificar) continue;
     escolhidos.push({
@@ -271,17 +278,19 @@ export function selecionarCancelamentosDoCliente(
       created_at: linha.created_at,
       situacao: soEtiquetaPendente
         ? "so_etiqueta_pendente"
-        : !pagamento
-          ? "sem_pagamento_online"
-          : jaSaiu && !retornoConfirmado
-            ? ehRetirada(pedido)
-              ? "retirada_pronta"
-              : "ja_saiu"
-            : recebidoNaEntrega
-              ? "devolucao_combinada"
-              : pagamento === "pago_apos_expirar"
-                ? "pago_depois"
-                : "reembolso_automatico",
+        : semPagamentoNaEntregaQueJaSaiu
+          ? "ja_saiu_sem_pagamento"
+          : !pagamento
+            ? "sem_pagamento_online"
+            : jaSaiu && !retornoConfirmado
+              ? ehRetirada(pedido)
+                ? "retirada_pronta"
+                : "ja_saiu"
+              : recebidoNaEntrega
+                ? "devolucao_combinada"
+                : pagamento === "pago_apos_expirar"
+                  ? "pago_depois"
+                  : "reembolso_automatico",
       ...(recebidoNaEntrega && jaSaiu && !retornoConfirmado
         ? { devolucaoCombinada: true }
         : {}),
@@ -304,7 +313,7 @@ const CONFIRMAR_RETORNO_DA_RETIRADA =
 const FRASE_DO_DINHEIRO: Record<
   Exclude<
     SituacaoDoCancelamento,
-    "sem_pagamento_online" | "so_etiqueta_pendente"
+    "sem_pagamento_online" | "ja_saiu_sem_pagamento" | "so_etiqueta_pendente"
   >,
   string
 > = {
@@ -472,6 +481,8 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
     const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
+    const jaSaiuSemPagamento =
+      cancelamento.situacao === "ja_saiu_sem_pagamento";
     const fraseDaEtiqueta = cancelamento.etiquetaAConferir
       ? FRASE_DA_ETIQUETA_A_CONFERIR
       : cancelamento.etiquetaPaga
@@ -480,11 +491,13 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     const orientacaoBase =
       cancelamento.situacao === "sem_pagamento_online"
         ? "Não precisa separar nem enviar."
-        : cancelamento.situacao === "so_etiqueta_pendente"
-          ? (fraseDaEtiqueta ?? FRASE_DA_ETIQUETA_A_CONFERIR)
-          : cancelamento.devolucaoCombinada
-            ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
-            : FRASE_DO_DINHEIRO[cancelamento.situacao];
+        : cancelamento.situacao === "ja_saiu_sem_pagamento"
+          ? 'O produto já saiu para entrega: avise o transporte e toque em "O produto voltou" para repor o estoque.'
+          : cancelamento.situacao === "so_etiqueta_pendente"
+            ? (fraseDaEtiqueta ?? FRASE_DA_ETIQUETA_A_CONFERIR)
+            : cancelamento.devolucaoCombinada
+              ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
+              : FRASE_DO_DINHEIRO[cancelamento.situacao];
     // A frase base de "sem pagamento" ja termina em ponto.
     const orientacao =
       fraseDaEtiqueta && !soEtiquetaPendente
@@ -500,16 +513,18 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           ? `Pedido #${numero} cancelado pela cliente`
           : `${nome} cancelou o pedido #${numero}`,
       detalhe:
-        cancelamento.situacao === "sem_pagamento_online" || soEtiquetaPendente
+        cancelamento.situacao === "sem_pagamento_online" ||
+        jaSaiuSemPagamento ||
+        soEtiquetaPendente
           ? orientacao
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,
       destino: { view: "admin-orders", id: cancelamento.order_id },
-      // NAO conta no cracha, como o estoque: o aviso nao tem "feito" que o
-      // faca sumir (fica ate a janela de 24 h acabar), e bolinha que nao zera
-      // por ato do lojista e bolinha que se para de olhar. Quem chama a
-      // atencao na hora e o push da rotina de 10 minutos.
-      contaNoCracha: false,
+      // Pedido na entrega que ja saiu sem pagamento online CONTA no cracha:
+      // o estoque fica preso ate a lojista tocar em "O produto voltou" (tem
+      // "feito" concreto que apaga a bolinha e remove o aviso). Os demais
+      // seguem fora do cracha.
+      contaNoCracha: jaSaiuSemPagamento,
     });
   }
 

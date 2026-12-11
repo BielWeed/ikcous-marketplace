@@ -210,6 +210,45 @@ export function useLeitorDeCodigo(
     };
   }, [feedback]);
 
+  // No iPhone (Safari/PWA), o AudioContext criado fora de um toque fica mudo.
+  // Destrava no primeiro toque na tela enquanto o leitor está aberto; no
+  // Android não muda o comportamento e sai da escuta assim que o toque termina.
+  useEffect(() => {
+    if (!ativo || !feedback?.destravar || typeof document === "undefined") {
+      return;
+    }
+    const aoIniciarToque = () => {
+      feedback.destravar?.();
+    };
+    const aoConcluirToque = () => {
+      feedback.destravar?.();
+      remover();
+    };
+    function remover(): void {
+      document.removeEventListener("touchstart", aoIniciarToque, true);
+      document.removeEventListener("pointerdown", aoIniciarToque, true);
+      document.removeEventListener("touchend", aoConcluirToque, true);
+      document.removeEventListener("click", aoConcluirToque, true);
+    }
+    document.addEventListener("touchstart", aoIniciarToque, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener("pointerdown", aoIniciarToque, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener("touchend", aoConcluirToque, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener("click", aoConcluirToque, {
+      passive: true,
+      capture: true,
+    });
+    return remover;
+  }, [ativo, feedback]);
+
   // Preenchido pelo efeito da câmera com a função que solta tudo — é assim
   // que `processar` (usada pelo teclado E pela câmera) consegue soltar a
   // câmera no modo "único" sem o efeito da câmera e o de teclado precisarem
@@ -249,9 +288,10 @@ export function useLeitorDeCodigo(
   );
 
   const tentarDeNovo = useCallback(() => {
+    feedback?.destravar?.();
     tentativasAutomaticasSeguidasRef.current = 0;
     setTentativa((t) => t + 1);
-  }, []);
+  }, [feedback]);
 
   // ===== EFEITO DA CÂMERA =====
   // Só `ativo`, `tentativa` e `processar` (estável, via `useCallback`) na

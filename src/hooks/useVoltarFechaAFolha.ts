@@ -21,6 +21,11 @@ export function consumirVoltarDaFolhaAntesDaGuarda(
   return false;
 }
 
+/** Informa ao roteador se há alguma folha empilhada esperando o Voltar. */
+export function haFolhaDeVoltarAberta(): boolean {
+  return pilhaDeFolhas.length > 0;
+}
+
 const enderecoDaFolha = () =>
   `${globalThis.location.pathname}${globalThis.location.search}`;
 

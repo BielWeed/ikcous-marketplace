@@ -17,6 +17,7 @@ import type {
   PecaDaDiferenca,
   ReciboDaVendaRegistrada,
 } from "@/hooks/useVendaPresencial";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { falhaDaAnulacaoPodeTerAnulado } from "@/lib/anulacao-do-balcao";
 import {
@@ -41,6 +42,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./pdv.css";
 
 export interface PropsDoReciboDaVenda {
@@ -223,6 +225,11 @@ export function ReciboDaVenda({
       novaVendaRef.current?.focus();
     }
   }, [confirmandoNovaVenda]);
+  function fecharConfirmacaoNovaVenda(): void {
+    devolverFocoNovaVenda.current = true;
+    setConfirmandoNovaVenda(false);
+  }
+  useVoltarFechaAFolha(confirmandoNovaVenda, fecharConfirmacaoNovaVenda, true);
   // Leitor de tela: o "Registrar venda" some junto com a cobrança e o foco
   // cairia no body — calado, a lojista acharia que falhou e registraria de
   // novo. O recibo que aparece leva o foco ao título. Com a pergunta "Nova
@@ -575,6 +582,7 @@ export function ReciboDaVenda({
         )}
       {aoAnular && mostrarAnular && (!anulada || anulacaoDesteRecibo) && (
         <AnularVendaDoBalcao
+          voltarFechaAPergunta
           key={recibo.orderId}
           abrirAoMontar={
             bloqueadoPorDivergencia && respostaDasPecas === "nao_sairam"
@@ -629,7 +637,18 @@ export function ReciboDaVenda({
         </div>
       )}
       {confirmandoNovaVenda ? (
-        <div role="group" aria-label="Nova venda" className="pdv-notice">
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Esc vem dos botões filhos; o grupo em si não é um controle.
+        <div
+          role="group"
+          aria-label="Nova venda"
+          onKeyDown={(evento) => {
+            if (evento.key === "Escape") {
+              evento.stopPropagation();
+              fecharConfirmacaoNovaVenda();
+            }
+          }}
+          className="pdv-notice"
+        >
           <p className="text-xl font-bold">
             O cupom que estava na tela
             {divergencia ? ` (${pecas(divergencia.unidadesDaTela)})` : ""} será
@@ -647,17 +666,20 @@ export function ReciboDaVenda({
               type="button"
               variant="outline"
               className="pdv-secondary border-solid"
-              onClick={() => {
-                devolverFocoNovaVenda.current = true;
-                setConfirmandoNovaVenda(false);
-              }}
+              onClick={fecharConfirmacaoNovaVenda}
             >
               Voltar
             </Button>
             <Button
               type="button"
               className="pdv-danger border-solid"
-              onClick={limparCupom}
+              onClick={() => {
+                // `flushSync`: a pergunta fecha (e devolve a entrada do
+                // Voltar) ANTES de o recibo sair da tela. No mesmo desenho,
+                // sobrava uma entrada e o primeiro Voltar não fazia nada.
+                flushSync(() => setConfirmandoNovaVenda(false));
+                limparCupom();
+              }}
             >
               Sim, nova venda
             </Button>

@@ -245,3 +245,50 @@ it.each(
     expect(!!button("Continuar com Google")).toBe(estado === "true");
   },
 );
+it.each([
+  "Instagram",
+  "FBAN/FBIOS",
+  "Mozilla/5.0 (Linux; Android 13; Pixel; wv)",
+])(
+  "em navegador interno (%s), esconde o aviso do Google quando a loja tem Google desligado",
+  async (ua) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ external: { google: false } }),
+    } as Response);
+    await montar();
+    expect(button("Continuar com Google")).toBeUndefined();
+    expect(host.textContent).not.toContain("Criou sua conta com o Google?");
+    expect(host.textContent).not.toContain(
+      "Este navegador não permite entrar com o Google.",
+    );
+  },
+);
+it("em navegador interno, não mostra o aviso do Google se a sonda falhar ou enquanto está pendente", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Instagram");
+  vi.mocked(fetch).mockRejectedValueOnce(new Error("rede"));
+  await montar();
+  expect(host.textContent).not.toContain("Criou sua conta com o Google?");
+
+  act(() => root.unmount());
+  vi.resetModules();
+  let resolver!: (valor: Response) => void;
+  vi.mocked(fetch).mockReturnValueOnce(
+    new Promise<Response>((r) => {
+      resolver = r;
+    }),
+  );
+  root = createRoot(host);
+  await montar();
+  expect(host.textContent).not.toContain("Criou sua conta com o Google?");
+
+  await act(async () => {
+    resolver({
+      ok: true,
+      json: async () => ({ external: { google: true } }),
+    } as Response);
+  });
+  expect(host.textContent).toContain("Criou sua conta com o Google?");
+  expect(button("Continuar com Google")).toBeUndefined();
+});

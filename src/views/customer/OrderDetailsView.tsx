@@ -1,6 +1,7 @@
 import { paymentStatusKey } from "@/components/admin/orders/OrderStatusBadge";
 import "./pedido-detalhe-desktop.css";
 import { DevolucaoDoPedidoCard } from "@/components/devolucao/DevolucaoDoPedidoCard";
+import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { SolicitarDevolucaoSheet } from "@/components/devolucao/SolicitarDevolucaoSheet";
 import {
   AlertDialog,
@@ -20,6 +21,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
+import { useFolhaSobeComOTeclado } from "@/hooks/useFolhaSobeComOTeclado";
 import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
 import {
@@ -421,6 +423,9 @@ const TEXTO_NAO_CONSEGUI_CONFERIR =
  * MESMO predicado `desfechoDaDevolucao` — os dois não podem mais divergir
  * sobre a mesma pergunta.
  */
+const TEXTO_PAGO_APOS_EXPIRAR =
+  "Este pedido foi cancelado antes de o seu pagamento chegar. A loja vai devolver o valor; se ainda quiser a peça, faça um pedido novo.";
+
 function cancelledDescription(
   paymentStatus: PaymentStatus | null | undefined,
   linhasDevolucao: LinhaDevolucaoDoCliente[],
@@ -432,6 +437,8 @@ function cancelledDescription(
   semConfirmacaoDaLoja = false,
   pagoNoPix = false,
   lojaInformouDevolucao = false,
+  semSessaoDona = false,
+  semFormaOnlineCompleta = false,
 ): string {
   const key = paymentStatusKey(paymentStatus);
   // `recebido_na_entrega` fica fora do Mercado Pago (brief T7): a devolução
@@ -442,6 +449,14 @@ function cancelledDescription(
     return "Este pedido foi cancelado, mas o seu pagamento foi recebido. Fale com a loja para resolver.";
   }
   if (key === "pago" || key === "pago_apos_expirar") {
+    // Consulta por código sem sessão dona: o retrato não traz o livro de
+    // devoluções (`order_refunds`), então o app não pode afirmar se há
+    // devolução automática em andamento nem que a loja não devolveu.
+    if (semSessaoDona) {
+      return key === "pago_apos_expirar"
+        ? TEXTO_PAGO_APOS_EXPIRAR
+        : "Este pedido foi cancelado e o pagamento foi recebido. Para acompanhar a devolução do valor, entre na conta usada na compra ou fale com a loja.";
+    }
     // Rodada 4 (laudo Opus PR#457, decisão da hub): o card lê o MESMO
     // predicado que `textoDevolucao` — nunca mais "existe linha?" sozinho
     // (rodada 3), que confundia `falhou`/`recusado` (dinheiro que o
@@ -483,7 +498,7 @@ function cancelledDescription(
     // 28/11/2026): o guia da lojista oferece UM caminho só, devolver pelo
     // app — então a cliente lê o que vai acontecer, não "fale com a loja".
     if (key === "pago_apos_expirar") {
-      return "Este pedido foi cancelado antes de o seu pagamento chegar. A loja vai devolver o valor; se ainda quiser a peça, faça um pedido novo.";
+      return TEXTO_PAGO_APOS_EXPIRAR;
     }
     return "Este pedido foi cancelado, mas o seu pagamento foi recebido. Fale com a loja para resolver.";
   }
@@ -519,8 +534,11 @@ function cancelledDescription(
     if (lojaInformouDevolucao) {
       return "A loja informou que devolveu o seu dinheiro. Se não aparecer na sua conta em alguns dias, fale com a loja.";
     }
-    // PIX não tem contestação no cartão nem "banco do seu cartão".
-    if (pagoNoPix) {
+    // PIX não tem contestação no cartão nem "banco do seu cartão". No retrato
+    // de consulta por código (sem `metodo_online`), não afirma cartão/contestação.
+    const formaCartaoConhecida =
+      metodoOnline === "credito" || metodoOnline === "debito";
+    if (pagoNoPix || (semFormaOnlineCompleta && !formaCartaoConhecida)) {
       return "Este pedido foi cancelado e o pagamento foi estornado. Se o dinheiro não aparecer na sua conta em alguns dias, fale com a loja para confirmar a devolução.";
     }
     return "Este pedido foi cancelado e o pagamento foi estornado ou contestado no cartão. Se você contestou a compra, acompanhe o resultado com o banco do seu cartão. Se não, fale com a loja para confirmar a devolução.";
@@ -700,6 +718,9 @@ export function OrderDetailsView({
   // seguia percorrendo o fundo apesar do aria-modal. A folha agora se
   // autofoca ao montar e prende o Tab enquanto está aberta.
   const avaliacaoFolhaRef = useRef<HTMLDivElement | null>(null);
+  const estiloDoTecladoDaAvaliacao = useFolhaSobeComOTeclado(
+    'data-pedido-detalhe-dialogo="avaliacao"',
+  );
   useEffect(() => {
     if (!reviewingItem) return;
     avaliacaoFolhaRef.current?.focus();
@@ -1524,13 +1545,17 @@ export function OrderDetailsView({
     (chaveDoPagamento === "pago" ||
       chaveDoPagamento === "pago_apos_expirar" ||
       chaveDoPagamento === "estornado");
+  // Sem sessão dona (visitante ou consulta por código de outra conta), a RLS
+  // de `order_refunds` devolveria `[]` sem erro — pareceria "lido e sem
+  // devolução". O hook só consulta com `contaDona`.
+  const podeLerDevolucao = mostrarDevolucao && Boolean(contaDona);
   const {
     linhas: linhasDevolucao,
     lido: devolucaoLida,
     desistiu: devolucaoDesistiu,
   } = useDevolucaoDoPedidoCliente(
     orderId,
-    mostrarDevolucao,
+    podeLerDevolucao,
     order?.paymentStatus,
     order?.valorEstornado,
   );
@@ -1687,6 +1712,8 @@ export function OrderDetailsView({
             canceladoPorFaltaDeConfirmacao(order),
             ePixOnline(order),
             lojaInformouDevolucao,
+            !contaDona,
+            !contaDona || Boolean(retratoDoConvidado),
           )
         : (order.status === "processing" || order.status === "shipping") &&
             chaveDoPagamento === "aguardando" &&
@@ -1696,7 +1723,7 @@ export function OrderDetailsView({
   // Estornado: o dinheiro já voltou, então só a linha CONCLUÍDA tem o que dizer
   // (o valor). "Em andamento", "a loja faz depois" e "cuidando disso" seriam
   // falsos aqui, e sem linha (chargeback, "Já estornei") a descrição acima basta.
-  const textoDaDevolucao = !mostrarDevolucao
+  const textoDaDevolucao = !podeLerDevolucao
     ? null
     : chaveDoPagamento === "estornado"
       ? // Estornado = o total voltou, mas o livro pode ter só uma parte (devolução
@@ -1838,20 +1865,21 @@ export function OrderDetailsView({
           )}
         </div>
 
-        {/* Frente 10 (29/09/2026): a porta de volta ao pagamento. Somente
-            pedido `pending` com pagamento `aguardando` (ou `recusado` —
-            cobrança morta: a edge cria outra com segurança quando a vaga
-            está livre; revisão da frente 10) e usuário logado (P6:
-            convidado não paga online) — pago/expirado/cancelado não têm o
-            que retomar (o texto do status já orienta o cliente nesses
-            casos). O servidor é quem decide o que é seguro: reconsulta e
-            devolve o MESMO QR se a cobrança vive, cria outra com chave nova
-            se a anterior morreu, e 409 terminal se o pedido não é mais
-            cobrável — nunca cobrança duplicada. */}
+        {/* Frente 10 (29/09/2026): a porta de volta ao pagamento, governada
+            pela regra única `podeRetomarPagamento` (usuário logado — P6;
+            `pending` com `aguardando`/`recusado`, ou pedido adiantado para
+            `processing`/`shipping`/`delivered` com `aguardando` dentro do
+            prazo `expiraEm`, como o servidor aceita em `podeCobrar`).
+            Pago/expirado/estornado/cancelado não têm o que retomar. O servidor
+            é quem decide o que é seguro: reconsulta e devolve o MESMO QR se a
+            cobrança vive, cria outra com chave nova se a anterior morreu, e
+            409 terminal se o pedido não é mais cobrável — nunca cobrança
+            duplicada. */}
         {podeRetomarPagamento({
           status: order.status,
           paymentStatus: order.paymentStatus,
           logado: !!contaDona,
+          expiraEm: order.expiraEm,
         }) &&
           onRetomarPagamento && (
             <button
@@ -2724,11 +2752,17 @@ export function OrderDetailsView({
             )}
 
           {!contaDona && !authLoading && order.status !== "cancelled" && (
-            <p className="border-b border-zinc-100 px-5 py-3.5 text-sm text-zinc-600 last:border-b-0">
-              {order.status === "delivered"
-                ? "Para devolução ou troca, fale com a loja informando o número do pedido."
-                : "Para cancelar, fale com a loja informando o número do pedido."}
-            </p>
+            <>
+              <p className="border-b border-zinc-100 px-5 py-3.5 text-sm text-zinc-600 last:border-b-0">
+                {order.status === "delivered"
+                  ? "Para devolução ou troca, fale com a loja informando o número do pedido."
+                  : "Para cancelar, fale com a loja informando o número do pedido."}
+              </p>
+              <EntradaDaDesistencia
+                origem="pedido"
+                whatsappDaLoja={config.whatsappNumber}
+              />
+            </>
           )}
           {/* Devolução ou troca (CDC art. 49 e Decreto 7.962/2013: o cliente
               desiste pelo MESMO canal da compra). A linha só existe quando o
@@ -2843,7 +2877,11 @@ export function OrderDetailsView({
           // botão Publicar avaliação sumia atrás dela. Ficar acima da barra,
           // e não por cima, mantém o aviso de descarte (AlertDialog, z-50)
           // na frente da folha.
-          <div className="fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in lg:bottom-0 lg:z-[130] lg:items-center">
+          <div
+            data-pedido-detalhe-envoltorio="avaliacao"
+            style={estiloDoTecladoDaAvaliacao}
+            className="fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in lg:bottom-0 lg:z-[130] lg:items-center"
+          >
             <div
               className="fixed inset-0"
               onClick={fecharAvaliacaoPerguntando}

@@ -2,6 +2,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
+import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import type { OrigemDaEscolhaDoFrete } from "@/lib/auto-selecao-de-frete";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import {
@@ -811,6 +812,33 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   >(null);
   const isInitialLoad = useRef(true);
   const syncLocked = useRef(true); // Guard for initial hydration
+  const persistenciaLocalPendenteRef = useRef(false);
+  const desmarcarPersistenciaPendenteRef = useRef<(() => void) | null>(null);
+  const [destravamentosLocais, setDestravamentosLocais] = useState(0);
+  const ultimoDestravamentoLocalRef = useRef(0);
+
+  // Enquanto houver alteração de carrinho só em memória (aguardando destravar
+  // o load inicial ou pós-login para gravar em localStorage), veta recarga
+  // automática de atualização para o item recém-adicionado não sumir.
+  const definirPersistenciaLocalPendente = useCallback((pendente: boolean) => {
+    persistenciaLocalPendenteRef.current = pendente;
+    if (pendente) {
+      if (!desmarcarPersistenciaPendenteRef.current) {
+        desmarcarPersistenciaPendenteRef.current = marcarOperacaoSensivel(
+          "carrinho-pendente-de-persistencia",
+        );
+      }
+      return;
+    }
+    const desmarcar = desmarcarPersistenciaPendenteRef.current;
+    desmarcarPersistenciaPendenteRef.current = null;
+    desmarcar?.();
+  }, []);
+
+  useEffect(
+    () => () => definirPersistenciaLocalPendente(false),
+    [definirPersistenciaLocalPendente],
+  );
 
   // Safety timeout: Only runs if auth is NOT loading but we are still stuck
   useEffect(() => {
@@ -832,6 +860,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
         syncLocked.current = false;
         isInitialLoad.current = false;
+        if (persistenciaLocalPendenteRef.current) {
+          setDestravamentosLocais((n) => n + 1);
+        }
       }
     }, 8000);
     return () => clearTimeout(safetyTimeout);
@@ -841,10 +872,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const cartPersistidoNaConclusaoRef = useRef<CartItem[] | null>(null);
   const cartUltimoVistoNaPersistenciaRef = useRef<CartItem[]>(cart);
   const cartLimpoRef = useRef<CartItem[] | null>(null);
-  const persistenciaLocalPendenteRef = useRef(false);
   useEffect(() => {
     const cartMudou = cart !== cartUltimoVistoNaPersistenciaRef.current;
     cartUltimoVistoNaPersistenciaRef.current = cart;
+    if (destravamentosLocais !== ultimoDestravamentoLocalRef.current) {
+      ultimoDestravamentoLocalRef.current = destravamentosLocais;
+    }
 
     if (cartMudou) {
       const concluido = cartPersistidoNaConclusaoRef.current;
@@ -852,16 +885,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const limpo = cartLimpoRef.current;
       cartLimpoRef.current = null;
       if (cart === concluido || cart === limpo) {
-        persistenciaLocalPendenteRef.current = false;
+        definirPersistenciaLocalPendente(false);
         return;
       }
       // Only save to localStorage if we are not in the middle of an initial load
       if (syncLocked.current || isInitialLoad.current) {
-        persistenciaLocalPendenteRef.current = true;
+        definirPersistenciaLocalPendente(true);
         return;
       }
-      persistenciaLocalPendenteRef.current = false;
       gravarSeguro(CART_STORAGE_KEY, JSON.stringify(cart));
+      definirPersistenciaLocalPendente(false);
       return;
     }
 
@@ -870,10 +903,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       !syncLocked.current &&
       !isInitialLoad.current
     ) {
-      persistenciaLocalPendenteRef.current = false;
       gravarSeguro(CART_STORAGE_KEY, JSON.stringify(cart));
+      definirPersistenciaLocalPendente(false);
     }
-  }, [cart, isLoading]);
+  }, [cart, isLoading, destravamentosLocais, definirPersistenciaLocalPendente]);
 
   // O que o banco confirmou de uma linha deixa de valer quando a cliente mexe
   // nela (ver `guardarConfirmado`).
@@ -1093,6 +1126,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
         syncLocked.current = false;
         isInitialLoad.current = false;
+        if (persistenciaLocalPendenteRef.current) {
+          setDestravamentosLocais((n) => n + 1);
+        }
         // Abrir o app com pedido enviado e sem confirmação: o carrinho não muda
         // por baixo (ver `haChaveDoPedidoVigente`, lote 249).
         if (!haChaveDoPedidoVigente(null)) {
@@ -1546,6 +1582,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           syncLocked.current = false;
           setIsLoading(false);
           isInitialLoad.current = false;
+          if (persistenciaLocalPendenteRef.current) {
+            setDestravamentosLocais((n) => n + 1);
+          }
         }
       }
     },
@@ -1614,12 +1653,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const vazio: CartItem[] = [];
         cartRef.current = vazio;
         cartLimpoRef.current = vazio;
-        persistenciaLocalPendenteRef.current = false;
         setCart(vazio);
         removerSeguro(CART_STORAGE_KEY);
         removerSeguro(CART_ACCOUNT_TOMBSTONES_KEY);
         removerSeguro(CART_GUEST_TOMBSTONES_KEY);
         removerSeguro(CART_CONFIRMADO_KEY);
+        definirPersistenciaLocalPendente(false);
       }
       geracaoDoCatalogoRef.current += 1;
       geracaoDaLeituraDaConta.current += 1;
@@ -1660,6 +1699,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setSelectedShippingOption,
     cancelarReleitura,
     cancelarReenvioAgendado,
+    definirPersistenciaLocalPendente,
   ]);
 
   // Leitura inicial que ainda não teve sucesso: o que sobra de gatilho além da
@@ -2055,6 +2095,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       else if (previsto.aviso) toast.error(previsto.aviso);
       cartRef.current = previsto.cart;
       if (previsto.entrou > 0) {
+        if (syncLocked.current || isInitialLoad.current) {
+          definirPersistenciaLocalPendente(true);
+        }
         esquecerLapide(
           userIdAtualRef.current,
           chaveDoItem({ product, variantId, outrasVariantIds }),
@@ -2073,7 +2116,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       );
       return previsto.entrou;
     },
-    [user],
+    [user, definirPersistenciaLocalPendente],
   );
 
   // Contador que o esvaziar do carrinho (`clearCart`) incrementa: um "Desfazer"
@@ -2147,6 +2190,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const prevista = [...atual];
       prevista.splice(Math.min(removida.indice, atual.length), 0, devolvida);
       cartRef.current = prevista;
+      if (syncLocked.current || isInitialLoad.current) {
+        definirPersistenciaLocalPendente(true);
+      }
       setCart((prev) => {
         if (
           prev.some((linha) => chaveDoItem(linha) === removida.key) ||
@@ -2159,7 +2205,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return proxima;
       });
     },
-    [],
+    [definirPersistenciaLocalPendente],
   );
 
   const removeFromCart = useCallback(
@@ -2181,9 +2227,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const tombstones = loadTombstones(uid);
       tombstones.set(key, novaLapide(uid, key, deletedAt));
       saveTombstones(uid, tombstones);
-      cartRef.current = cartRef.current.filter(
+      const proximo = cartRef.current.filter(
         (linha) => chaveDoItem(linha) !== key,
       );
+      const removeu = proximo.length !== cartRef.current.length;
+      cartRef.current = proximo;
+      if (removeu && (syncLocked.current || isInitialLoad.current)) {
+        definirPersistenciaLocalPendente(true);
+      }
       setCart((prev) => prev.filter((linha) => chaveDoItem(linha) !== key));
       if (opcoes?.silencioso) {
         // Tirada por conclusão de compra: um "Desfazer" ainda na tela não
@@ -2211,7 +2262,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       toast.info("Produto removido do carrinho");
     },
-    [restaurarLinhaRemovida],
+    [restaurarLinhaRemovida, definirPersistenciaLocalPendente],
   );
 
   const updateQuantity = useCallback(
@@ -2241,12 +2292,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         esquecerLapide(uid, previsto.chaveAtualizada);
       }
       cartRef.current = previsto.cart;
+      if (
+        (previsto.chaveEsgotada || previsto.chaveAtualizada) &&
+        (syncLocked.current || isInitialLoad.current)
+      ) {
+        definirPersistenciaLocalPendente(true);
+      }
       setCart(
         (prev) =>
           atualizarQuantidadeNoCarrinho(prev, productId, quantity, chave).cart,
       );
     },
-    [removeFromCart],
+    [removeFromCart, definirPersistenciaLocalPendente],
   );
 
   const clearCart = useCallback(
@@ -2264,7 +2321,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const vazio: CartItem[] = [];
       cartRef.current = vazio;
       cartLimpoRef.current = vazio;
-      persistenciaLocalPendenteRef.current = false;
       setCart(vazio);
       setSelectedShippingOption(null);
       setShippingCep(null);
@@ -2279,9 +2335,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         });
       }
       removerSeguro(CART_STORAGE_KEY);
+      definirPersistenciaLocalPendente(false);
       if (!opcoes?.silencioso) toast.info("Carrinho limpo");
     },
-    [setSelectedShippingOption],
+    [setSelectedShippingOption, definirPersistenciaLocalPendente],
   );
 
   // Só a compra de visitante usa esta ação: com conta, o checkout mantém
@@ -2337,7 +2394,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       geracaoDoCarrinhoRef.current += 1;
       cartPersistidoNaConclusaoRef.current = restantes;
-      persistenciaLocalPendenteRef.current = false;
+      definirPersistenciaLocalPendente(false);
       cartRef.current = restantes;
       setCart(restantes);
       setSelectedShippingOption(null);
@@ -2352,7 +2409,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       return retirados;
     },
-    [setSelectedShippingOption],
+    [setSelectedShippingOption, definirPersistenciaLocalPendente],
   );
 
   // A ESCOLHA de frete (e o CEP dela) vale para uma composição específica de

@@ -17,7 +17,7 @@
  * O nome da tela sai do caminho do mesmo jeito que o `syncWithUrl` do App.tsx
  * lê o endereço (minúsculas, sem barra final, `admin/x` vira `admin-x`).
  */
-import { TELAS_DE_ENTRADA } from "@/config/rotas";
+import { TELAS_COM_ID_NA_URL, TELAS_DE_ENTRADA } from "@/config/rotas";
 import type { View } from "@/types";
 
 /**
@@ -35,8 +35,22 @@ interface FilaDeAbertura {
   setConsumer: (consumidor: (params: ParametrosDeAbertura) => void) => void;
 }
 
+export interface OpcoesDeNavegacaoDoAtalho {
+  readonly category?: string;
+}
+
 interface OpcoesDoConsumidor {
-  navegar: (view: View) => void;
+  navegar: (
+    view: View,
+    id?: string,
+    opcoes?: OpcoesDeNavegacaoDoAtalho,
+  ) => void;
+}
+
+interface DestinoDoAtalho {
+  readonly tela: View;
+  readonly id?: string;
+  readonly category?: string;
 }
 
 function telaDoCaminho(pathname: string): View | null {
@@ -50,8 +64,26 @@ function telaDoCaminho(pathname: string): View | null {
     : null;
 }
 
-/** Tela para onde o atalho aponta, ou `null` quando não há o que fazer. */
-function telaDoDestino(targetURL: unknown): View | null {
+function idDaBusca(
+  tela: View | null,
+  params: URLSearchParams,
+): string | undefined {
+  if (tela === null || !TELAS_COM_ID_NA_URL.has(tela)) return undefined;
+  return params.get("id") || undefined;
+}
+
+function categoriaDaBusca(
+  tela: View | null,
+  params: URLSearchParams,
+): string | undefined {
+  if (tela !== "home") return undefined;
+  const valor = params.get("category");
+  if (!valor || valor === "Todas") return undefined;
+  return valor;
+}
+
+/** Destino para onde o link/atalho aponta, ou `null` quando não há o que fazer. */
+function destinoDoAtalho(targetURL: unknown): DestinoDoAtalho | null {
   if (typeof targetURL !== "string" || targetURL === "") return null;
   let destino: URL;
   try {
@@ -64,8 +96,27 @@ function telaDoDestino(targetURL: unknown): View | null {
 
   const tela = telaDoCaminho(destino.pathname);
   if (tela === null) return null;
-  if (tela === telaDoCaminho(globalThis.location.pathname)) return null;
-  return tela;
+
+  const id = idDaBusca(tela, destino.searchParams);
+  const category = categoriaDaBusca(tela, destino.searchParams);
+
+  const telaAtual = telaDoCaminho(globalThis.location.pathname);
+  const paramsAtuais = new URLSearchParams(globalThis.location.search);
+  const idAtual = idDaBusca(telaAtual, paramsAtuais);
+  const categoryAtual = categoriaDaBusca(telaAtual, paramsAtuais);
+
+  if (tela === telaAtual && id === idAtual && category === categoryAtual) {
+    return null;
+  }
+
+  // Quando já está na Home filtrada e chega `/` (ou `/?category=Todas`),
+  // informa `"Todas"` explicitamente para limpar o filtro da vitrine.
+  const categoriaParaNavegar =
+    tela === "home"
+      ? (category ?? (categoryAtual !== undefined ? "Todas" : undefined))
+      : undefined;
+
+  return { tela, id, category: categoriaParaNavegar };
 }
 
 /** Devolve a função que desliga o consumidor (a fila não tem "remover"). */
@@ -78,10 +129,16 @@ export function instalarConsumidorDoAtalhoDoIcone({
   let ativo = true;
   fila.setConsumer((params) => {
     if (!ativo) return;
-    const tela = telaDoDestino(params?.targetURL);
-    if (tela === null) return;
+    const destino = destinoDoAtalho(params?.targetURL);
+    if (destino === null) return;
     try {
-      navegar(tela);
+      if (destino.category !== undefined) {
+        navegar(destino.tela, destino.id, { category: destino.category });
+      } else if (destino.id !== undefined) {
+        navegar(destino.tela, destino.id);
+      } else {
+        navegar(destino.tela);
+      }
     } catch (err) {
       console.error("[AtalhoDoIcone] Falha ao abrir a tela do atalho:", err);
     }

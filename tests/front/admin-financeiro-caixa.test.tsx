@@ -1125,6 +1125,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.replay = true;
     servidor.caixa = CAIXA_DE_HOJE;
     servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    // A folha relê o caixa antes de fechar: essa leitura também falha.
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
     vi.mocked(toast.success).mockClear();
 
     await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
@@ -1176,6 +1178,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.caixa = null;
     servidor.historico = [HISTORICO_DE_ONTEM];
     servidor.replay = true;
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    // A folha relê o caixa antes de fechar: essa leitura também falha.
     servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.info).mockClear();
@@ -1283,6 +1287,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
 
   it("folha reaberta com a conferência do caixa falhando: não afirma nem 'agora' nem 'antes'", async () => {
     await fecharPerdendoResposta();
+    servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
+    // A folha relê o caixa antes de fechar: essa leitura também falha.
     servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
     await reabrirEFecharDeNovo();
 

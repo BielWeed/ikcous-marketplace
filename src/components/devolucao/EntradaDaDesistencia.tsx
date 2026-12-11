@@ -13,7 +13,7 @@ export function EntradaDaDesistencia({
   origem,
   whatsappDaLoja,
 }: {
-  origem: "rastreio" | "sobre";
+  origem: "rastreio" | "sobre" | "pedido";
   whatsappDaLoja?: string | null;
 }) {
   const gatilho = useRef<HTMLButtonElement>(null);
@@ -30,11 +30,15 @@ export function EntradaDaDesistencia({
           setJaAbriu(true);
           setAberta(true);
         }}
-        className={`flex min-h-11 w-full items-center gap-3 p-3 text-left font-semibold ${
-          origem === "rastreio"
-            ? "rounded-[14px] border border-input"
-            : "border-t border-border"
-        }`}
+        className={
+          origem === "pedido"
+            ? "flex min-h-11 w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-zinc-900 transition-colors last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
+            : `flex min-h-11 w-full items-center gap-3 p-3 text-left font-semibold ${
+                origem === "rastreio"
+                  ? "rounded-[14px] border border-input"
+                  : "border-t border-border"
+              }`
+        }
       >
         <Undo2 aria-hidden="true" className="size-5 shrink-0" />
         <span className="flex-1">
@@ -48,9 +52,9 @@ export function EntradaDaDesistencia({
               origem === "rastreio" ? "underline underline-offset-2" : undefined
             }
           >
-            {origem === "rastreio"
-              ? "Quero desistir da compra"
-              : "Desistir de uma compra"}
+            {origem === "sobre"
+              ? "Desistir de uma compra"
+              : "Quero desistir da compra"}
           </span>
         </span>
         <ChevronRight aria-hidden="true" className="size-4 shrink-0" />

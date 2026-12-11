@@ -24,6 +24,7 @@
  * banco, que lê o deslocamento embutido nele.
  */
 
+import { anoNoFusoDaLoja } from "@/lib/data-da-loja";
 import { normalizarTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 
 const DESLOCAMENTO_DA_LOJA = "-03:00";
@@ -75,9 +76,7 @@ export function fimDoDiaDaLoja(dia: string | undefined): string | undefined {
  * normalizados. Continua literal em memória; só a chamada da RPC escapa LIKE.
  */
 export function termoDeBuscaDoPedido(termo: string | undefined): string {
-  return normalizarTextoDeBuscaDoPainel(
-    (termo ?? "").trim().replace(/^#\s*/, ""),
-  );
+  return normalizarTextoDeBuscaDoPainel(termo ?? "").replace(/^#\s*/, "");
 }
 
 function emMilissegundos(valor: string | undefined): number | undefined {
@@ -109,28 +108,42 @@ export function instanteDentroDoPeriodo(
   );
 }
 
-/** "2026-11-27" -> "27/11". */
-function diaEMes(dia: string): string {
-  const [, mes, data] = dia.split("-");
-  return `${data}/${mes}`;
+/** "2026-11-27" -> "27/11" (ou "27/11/26" quando `mostrarAno` está ligado). */
+function diaEMes(dia: string, mostrarAno = false): string {
+  const [ano, mes, data] = dia.split("-");
+  return mostrarAno ? `${data}/${mes}/${ano.slice(2)}` : `${data}/${mes}`;
 }
 
 /**
  * O período filtrado em português, para completar "você está vendo só os
  * pedidos ..." ("de 27/11", "de 20/11 a 27/11", "a partir de 27/11", "até
- * 27/11"). Sem dia válido nenhum: `undefined` (não há período a explicar).
+ * 27/11"). Mostra o ano (AA) quando o intervalo cruza anos ou quando alguma
+ * data está fora do ano atual em Brasília. Sem dia válido nenhum: `undefined`.
  */
 export function periodoDaListaEmTexto(
   start: string | undefined,
   end: string | undefined,
+  agora: Date = new Date(),
 ): string | undefined {
-  const inicio = diaValido(start) ? diaEMes(start) : undefined;
-  const fim = diaValido(end) ? diaEMes(end) : undefined;
-  if (inicio && fim)
-    return inicio === fim ? `de ${inicio}` : `de ${inicio} a ${fim}`;
-  if (inicio) return `a partir de ${inicio}`;
-  if (fim) return `até ${fim}`;
-  return undefined;
+  const inicioIso = diaValido(start) ? start : undefined;
+  const fimIso = diaValido(end) ? end : undefined;
+  if (!inicioIso && !fimIso) return undefined;
+
+  const anoAtual = anoNoFusoDaLoja(agora);
+  const cruzaAnos =
+    inicioIso !== undefined &&
+    fimIso !== undefined &&
+    inicioIso.slice(0, 4) !== fimIso.slice(0, 4);
+  const formatar = (iso: string) =>
+    diaEMes(iso, cruzaAnos || iso.slice(0, 4) !== anoAtual);
+
+  if (inicioIso && fimIso) {
+    return inicioIso === fimIso
+      ? `de ${formatar(inicioIso)}`
+      : `de ${formatar(inicioIso)} a ${formatar(fimIso)}`;
+  }
+  if (inicioIso) return `a partir de ${formatar(inicioIso)}`;
+  return `até ${formatar(fimIso!)}`;
 }
 
 /**

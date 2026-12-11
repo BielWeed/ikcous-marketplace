@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { FolhaDaOrigemDoReembolso } from "@/components/admin/devolucoes/FolhaDaOrigemDoReembolso";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/reembolso-em-duvida";
 import { formatCurrency } from "@/lib/utils";
 import type { Order } from "@/types";
+import type { OrigemDaSaida } from "@/types/devolucao";
 import { ChevronDown } from "lucide-react";
 
 interface EstornoCardProps {
@@ -30,6 +32,9 @@ interface EstornoCardProps {
   /** Sem internet, as ações que falam com o servidor ficam desligadas, como
    * nos outros cartões da ficha (etiqueta, rastreio). */
   isOffline?: boolean;
+  /** Chamado quando o servidor confirma que o pedido inteiro virou `estornado`
+   * (estorno manual ou saída total dos 7 dias), para atualizar ficha/lista/contadores. */
+  onEstornado?: (orderId: string) => void;
 }
 
 const VALOR_MINIMO = 0.01;
@@ -260,7 +265,19 @@ function estadoDoCartao(
 export function EstornoCard({
   order,
   isOffline = false,
+  onEstornado,
 }: Readonly<EstornoCardProps>) {
+  const [estornadoLocalId, setEstornadoLocalId] = useState<string | null>(null);
+  const estornoNotificadoRef = useRef<string | null>(null);
+  const notificarEstornado = useCallback(
+    (id: string) => {
+      if (id === order.id) setEstornadoLocalId(id);
+      if (estornoNotificadoRef.current === id) return;
+      estornoNotificadoRef.current = id;
+      onEstornado?.(id);
+    },
+    [order.id, onEstornado],
+  );
   const {
     linhas,
     pago,
@@ -277,16 +294,29 @@ export function EstornoCard({
     solicitarEstorno,
     registrarPorForaAposEspera,
     registrarEstornoManual,
+    lerHistoricoDoCaixa,
     enviando,
-  } = useEstornosDoPedido(order.id, order.status, order.paymentStatus);
+  } = useEstornosDoPedido(
+    order.id,
+    order.status,
+    order.paymentStatus,
+    notificarEstornado,
+  );
   // O "Já estornei" desta ficha está registrando (trava o segundo toque, como `enviando` no Devolver).
   const [registrando, setRegistrando] = useState(false);
   const registrandoRef = useRef(false);
+  const [valorOrigem, setValorOrigem] = useState<number | null>(null);
 
   // Depois do "sim" o "Devolver" vira "Devolvendo…" desligado: o foco que o
   // Radix devolveria a ele cairia no body. Vai ao título do cartão.
+  // `antesDaGuarda: true`: com anotação/rastreio não salvo na ficha, fechar
+  // este diálogo (pelo Voltar do celular ou pelos botões) não pode disparar
+  // o "Descartar o que você digitou?" da ficha por baixo.
   const tituloRef = useRef<HTMLHeadingElement>(null);
-  const { confirmar, dialogo } = useConfirmarAcao({ alvoDoFoco: tituloRef });
+  const { confirmar, dialogo } = useConfirmarAcao({
+    alvoDoFoco: tituloRef,
+    antesDaGuarda: true,
+  });
   const [campoAberto, setCampoAberto] = useState(false);
   const [valorCampo, setValorCampo] = useState("");
   // Pedido pago ainda em andamento: o cartão só diria "Cancele o pedido
@@ -392,10 +422,15 @@ export function EstornoCard({
   }
 
   // O reservado só vale com o pedido ainda pago: estornado inteiro, a conta fechou.
-  const reservado =
-    order.paymentStatus === "estornado" ? 0 : Math.max(reservadoPorFora, 0);
+  const estornadoConfirmado =
+    order.paymentStatus === "estornado" || estornadoLocalId === order.id;
+  const pedidoEfetivo = estornadoConfirmado
+    ? { ...order, paymentStatus: "estornado" as const }
+    : order;
+  const reservado = estornadoConfirmado ? 0 : Math.max(reservadoPorFora, 0);
+  const disponivelExibido = estornadoConfirmado ? 0 : disponivel;
   const estado = estadoDoCartao(
-    order,
+    pedidoEfetivo,
     disponivel,
     reservado,
     emCurso === 0 && emDuvida === 0,
@@ -418,8 +453,8 @@ export function EstornoCard({
   );
   const podeRegistrarJaEstornei =
     estado === "normal" &&
-    (order.paymentStatus === "pago" ||
-      order.paymentStatus === "pago_apos_expirar") &&
+    (pedidoEfetivo.paymentStatus === "pago" ||
+      pedidoEfetivo.paymentStatus === "pago_apos_expirar") &&
     temPorForaParcial &&
     emCurso === 0 &&
     emDuvida === 0;
@@ -467,8 +502,9 @@ export function EstornoCard({
   }
 
   async function registrarQueJaEstornou() {
-    if (registrandoRef.current) return;
-    const valor = formatCurrency(disponivel);
+    if (registrandoRef.current || valorOrigem !== null) return;
+    const valorNumerico = disponivel;
+    const valor = formatCurrency(valorNumerico);
     const aQuem = order.customer?.name ? order.customer.name : "o cliente";
     const confirmado = await confirmar({
       titulo: "Registrar que o dinheiro já foi devolvido?",
@@ -478,11 +514,17 @@ export function EstornoCard({
       voltar: "Cancelar",
     });
     if (!confirmado || registrandoRef.current) return;
+    setValorOrigem(valorNumerico);
+  }
+
+  async function gravarEstornoComOrigem(origem: OrigemDaSaida) {
+    if (registrandoRef.current) return;
     registrandoRef.current = true;
     setRegistrando(true);
     const numero = numeroDoPedido(order.id);
     try {
-      await registrarEstornoManual();
+      await registrarEstornoManual(origem);
+      notificarEstornado(order.id);
       toast.success(`Pedido #${numero}: estorno registrado.`);
     } catch (erroDoRegistro) {
       // Sem resposta no prazo: o registro PODE ter sido gravado (a porta é idempotente: tocar de novo num
@@ -513,7 +555,7 @@ export function EstornoCard({
         Pago: {formatCurrency(pago)} · Devolvido:{" "}
         {formatCurrency(devolvido + manual)}
         {manual > 0 && ` (inclui ${formatCurrency(manual)} por fora)`} ·
-        Disponível: {formatCurrency(disponivel)}
+        Disponível: {formatCurrency(disponivelExibido)}
         {emDuvida > 0 && ` · Em confirmação: ${formatCurrency(emDuvida)}`}
       </p>
 
@@ -566,8 +608,12 @@ export function EstornoCard({
               type="button"
               variant="outline"
               className="h-auto min-h-11 whitespace-normal border-solid"
-              disabled={registrando || enviando || isOffline}
-              aria-disabled={registrando || enviando || isOffline}
+              disabled={
+                registrando || enviando || isOffline || valorOrigem !== null
+              }
+              aria-disabled={
+                registrando || enviando || isOffline || valorOrigem !== null
+              }
               onClick={() => void registrarQueJaEstornou()}
             >
               {registrando
@@ -680,6 +726,15 @@ export function EstornoCard({
         <p className="text-xs text-zinc-400">Carregando…</p>
       )}
       {dialogo}
+      <FolhaDaOrigemDoReembolso
+        aberta={valorOrigem !== null}
+        valor={valorOrigem ?? 0}
+        pedidoId={order.id}
+        cliente={order.customer?.name}
+        lerHistoricoDoCaixa={lerHistoricoDoCaixa}
+        onFechar={() => setValorOrigem(null)}
+        onEscolher={gravarEstornoComOrigem}
+      />
     </div>
   );
 }

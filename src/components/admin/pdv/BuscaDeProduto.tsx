@@ -4,9 +4,16 @@ import { Button } from "@/components/ui/button";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import type { AcaoDaVenda, ItemDoCupom } from "@/hooks/useVendaPresencial";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
-import { ChevronDown, PackagePlus, Plus, Search } from "lucide-react";
+import {
+  ChevronDown,
+  PackagePlus,
+  Plus,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import {
   type PointerEvent,
   type ReactElement,
@@ -60,9 +67,15 @@ interface PropsDaBuscaDeProduto {
     pagina: number,
   ) => Promise<PaginaDeProdutosEncontrados>;
   readonly visivel: boolean;
+  /** Incrementado quando a venda limpa ou recebe recusa de preço/estoque:
+   * força nova leitura do servidor assim que a aba Buscar estiver visível. */
+  readonly versaoDeRecarga?: number;
   readonly agora?: () => number;
   readonly onNavigate?: (view: View) => void;
 }
+
+/** Intervalo mínimo para revalidar a lista ao voltar à aba Buscar ou ao app. */
+const INTERVALO_REVALIDAR_BUSCA_MS = 15_000;
 
 function ehPonteiroGrosso(): boolean {
   return (
@@ -138,6 +151,7 @@ export function BuscaDeProduto({
   despachar,
   buscarProdutos,
   visivel,
+  versaoDeRecarga = 0,
   agora = () => Date.now(),
   onNavigate,
 }: PropsDaBuscaDeProduto): ReactElement {
@@ -169,11 +183,23 @@ export function BuscaDeProduto({
   // faça o mesmo. Produto que já estava na tela e volta numa página seguinte
   // mantém o instante antigo, como os dados antigos que a lista manteve.
   const lidoEmPorProdutoRef = useRef(new Map<string, number>());
-  // `agora` tem identidade nova a cada render (o padrão é uma seta): o ref evita
-  // recriar `buscarPagina` por causa dele (molde de `useVendaPresencial`).
+  // `agora` e `buscarProdutos` podem ganhar identidade nova a cada render:
+  // manter os valores vivos em ref evita recriar `buscarPagina` e redisparar
+  // efeitos em `StrictMode` ou ao alternar rápido entre abas.
   const agoraRef = useRef(agora);
+  const buscarProdutosRef = useRef(buscarProdutos);
+  const resultadosRef = useRef(resultadosDaBusca);
+  const termoBuscadoRef = useRef(termoBuscado);
+  const buscandoRef = useRef(buscando);
+  const ultimaConsultaEmRef = useRef<number | null>(null);
+  const visivelAnteriorRef = useRef(false);
+  const versaoAplicadaRef = useRef(versaoDeRecarga);
   useEffect(() => {
     agoraRef.current = agora;
+    buscarProdutosRef.current = buscarProdutos;
+    resultadosRef.current = resultadosDaBusca;
+    termoBuscadoRef.current = termoBuscado;
+    buscandoRef.current = buscando;
   });
 
   // Busca UMA página do termo. Página 0 recomeça a lista; as seguintes
@@ -187,13 +213,16 @@ export function BuscaDeProduto({
       // resposta chegou: o servidor leu o estoque entre as duas, e uma resposta
       // lenta que chega depois do bipe seria tomada por mais nova do que é.
       const consultadoEm = agoraRef.current();
+      ultimaConsultaEmRef.current = consultadoEm;
+      termoBuscadoRef.current = termo;
+      buscandoRef.current = true;
       setTermoBuscado(termo);
       setBuscando(true);
       setFalhaDaBusca(null);
       try {
-        const resposta = await buscarProdutos(termo, pagina);
+        const resposta = await buscarProdutosRef.current(termo, pagina);
         if (rodada !== rodadaRef.current) return;
-        const jaNaTela = pagina === 0 ? [] : resultadosDaBusca;
+        const jaNaTela = pagina === 0 ? [] : resultadosRef.current;
         const ids = new Set(jaNaTela.map((p) => p.id));
         const novos = resposta.produtos.filter((p) => !ids.has(p.id));
         if (pagina === 0) lidoEmPorProdutoRef.current = new Map();
@@ -201,6 +230,7 @@ export function BuscaDeProduto({
           lidoEmPorProdutoRef.current.set(produto.id, consultadoEm);
         }
         const todos = [...jaNaTela, ...novos];
+        resultadosRef.current = todos;
         setResultadosDaBusca(todos);
         // Página seguinte vazia com a lista ainda "incompleta" = o catálogo
         // mudou no meio do caminho: fecha a conta com o que há, em vez de
@@ -216,31 +246,74 @@ export function BuscaDeProduto({
         if (rodada !== rodadaRef.current) return;
         console.error("Erro ao buscar produto no balcão:", erro);
         if (pagina === 0) {
+          resultadosRef.current = [];
           setResultadosDaBusca([]);
           setTotalDaBusca(0);
           setBuscaRespondeu(false);
         }
         setFalhaDaBusca({ pagina });
       } finally {
-        if (rodada === rodadaRef.current) setBuscando(false);
+        if (rodada === rodadaRef.current) {
+          buscandoRef.current = false;
+          setBuscando(false);
+        }
       }
     },
-    [buscarProdutos, resultadosDaBusca],
+    [],
   );
 
   useEffect(() => {
+    const estavaVisivel = visivelAnteriorRef.current;
+    visivelAnteriorRef.current = visivel;
     if (!visivel) return;
-    // Só a primeira abertura consulta a lista base. Alternar os modos
-    // preserva o termo e as páginas, inclusive com StrictMode.
-    if (rodadaRef.current !== 0) return;
-    void buscarPagina("", 0);
+    if (rodadaRef.current === 0) {
+      versaoAplicadaRef.current = versaoDeRecarga;
+      void buscarPagina("", 0);
+      return;
+    }
+    if (versaoDeRecarga !== versaoAplicadaRef.current) {
+      versaoAplicadaRef.current = versaoDeRecarga;
+      void buscarPagina(termoBuscadoRef.current, 0);
+      return;
+    }
+    if (
+      !estavaVisivel &&
+      !buscandoRef.current &&
+      ultimaConsultaEmRef.current !== null &&
+      agoraRef.current() - ultimaConsultaEmRef.current >=
+        INTERVALO_REVALIDAR_BUSCA_MS
+    ) {
+      void buscarPagina(termoBuscadoRef.current, 0);
+    }
+  }, [visivel, versaoDeRecarga, buscarPagina]);
+
+  useEffect(() => {
+    if (!visivel) return;
+    const revalidarSeEnvelheceu = () => {
+      if (document.visibilityState === "hidden") return;
+      if (rodadaRef.current === 0 || buscandoRef.current) return;
+      if (
+        ultimaConsultaEmRef.current !== null &&
+        agoraRef.current() - ultimaConsultaEmRef.current >=
+          INTERVALO_REVALIDAR_BUSCA_MS
+      ) {
+        void buscarPagina(termoBuscadoRef.current, 0);
+      }
+    };
+    document.addEventListener("visibilitychange", revalidarSeEnvelheceu);
+    window.addEventListener("focus", revalidarSeEnvelheceu);
+    return () => {
+      document.removeEventListener("visibilitychange", revalidarSeEnvelheceu);
+      window.removeEventListener("focus", revalidarSeEnvelheceu);
+    };
   }, [visivel, buscarPagina]);
 
   async function aoDigitarBusca(valor: string): Promise<void> {
     setTermoDeBusca(valor);
     // Menos de duas letras mostra a lista base do banco. Se ela já está
     // na tela (ou a caminho), a guarda abaixo evita repetir a consulta.
-    const termoLimpo = valor.trim().length < 2 ? "" : valor.trim();
+    const aparado = textoSemControlesDeDirecao(valor).trim();
+    const termoLimpo = aparado.length < 2 ? "" : aparado;
     // O campo entrega o texto de novo quando PERDE O FOCO. No celular o toque
     // em "Mostrar mais" tira o foco do campo antes do clique: refazer aqui a
     // busca do termo que já está na tela (ou a caminho) travava o botão no
@@ -341,14 +414,30 @@ export function BuscaDeProduto({
       className="pdv-search pdv-stack"
       aria-label="Busca manual de produtos"
     >
-      <label htmlFor="busca-manual-de-produto" className="pdv-heading">
-        <Search aria-hidden="true" className="pdv-icon pdv-blue" />
-        Buscar produto
-        <span className="sr-only">
-          {" "}
-          por nome ou código interno (sem código de barras)
-        </span>
-      </label>
+      <div className="pdv-variation-heading">
+        <label htmlFor="busca-manual-de-produto" className="pdv-heading">
+          <Search aria-hidden="true" className="pdv-icon pdv-blue" />
+          Buscar produto
+          <span className="sr-only">
+            {" "}
+            por nome ou código interno (sem código de barras)
+          </span>
+        </label>
+        <Button
+          type="button"
+          variant="outline"
+          className="pdv-secondary"
+          disabled={buscando}
+          aria-label="Atualizar lista de produtos"
+          onClick={() => void buscarPagina(termoBuscado, 0)}
+        >
+          <RefreshCw
+            aria-hidden="true"
+            className={cn("size-4", buscando && "animate-spin")}
+          />
+          Atualizar
+        </Button>
+      </div>
       <LocalBufferedInput
         id="busca-manual-de-produto"
         value={termoDeBusca}

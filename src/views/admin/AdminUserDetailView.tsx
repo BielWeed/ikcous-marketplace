@@ -1827,6 +1827,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
 
       {/* Modal de Ajuda */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Como ler a ficha do cliente"

@@ -139,7 +139,10 @@ function CaixaAberto({
               <time dateTime={conferidoEm} className="text-xs text-zinc-400">
                 conferido
                 {diaDaConferencia !== hoje
-                  ? ` em ${formatarDataCurta(diaDaConferencia)}`
+                  ? ` em ${formatarDataCurta(
+                      diaDaConferencia,
+                      diaDaConferencia.slice(0, 4) !== hoje.slice(0, 4),
+                    )}`
                   : ""}{" "}
                 às {formatarHora(conferidoEm)}
               </time>

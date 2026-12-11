@@ -171,7 +171,7 @@ const ESTRUTURA_ABA_VISAO = {
     ChevronRight: 1,
     Dinheiro: 10,
     EsqueletoDaVisao: 1,
-    EstadoDeErro: 3,
+    EstadoDeErro: 4, // Inclui o aviso quando a leitura das contas falha.
     EstadoVazio: 1,
     EtiquetaDoResultado: 1,
     FluxoDeCaixaGrafico: 1,

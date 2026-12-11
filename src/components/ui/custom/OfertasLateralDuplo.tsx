@@ -289,6 +289,7 @@ function CartaoOfertaDuplo({
                 CLASSE_SELO_DESCONTO,
               )}
             >
+              {aPartirDe ? "até " : ""}
               {discount}% OFF
             </span>
           )}

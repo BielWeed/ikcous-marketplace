@@ -85,6 +85,7 @@ afterEach(() => {
     raiz.unmount();
   });
   hospedeiro.remove();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

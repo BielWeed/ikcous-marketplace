@@ -93,9 +93,13 @@ const CAMPO =
 
 // `preservarDigitado`: releitura automática depois de um salvamento sem
 // resposta. Campo que a pessoa mexeu depois do clique fica como ela deixou (e
-// continua rascunho); só o banco manda no resto. A carga de abertura e os
-// botões "tentar de novo"/"conferir" não passam nada: o banco manda em tudo.
-type OpcoesDeCarga = { preservarDigitado?: boolean };
+// continua rascunho); só o banco manda no resto.
+// `limparAvisoIncerto`: conferência pedida pela pessoa ("Conferir dados de
+// novo") — quando der certo, limpa o aviso de salvamento incerto.
+type OpcoesDeCarga = {
+  preservarDigitado?: boolean;
+  limparAvisoIncerto?: boolean;
+};
 
 // Iniciais do cartão de identidade (primeira e última palavra do nome).
 function iniciaisDoNome(nome: string): string {
@@ -156,6 +160,7 @@ export function AccountSettingsView() {
   const [prefixoSalvamentoIncerto, setPrefixoSalvamentoIncerto] = useState<
     string | null
   >(null);
+  const avisoIncertoRodadaRef = useRef(0);
   const [avisoDeReleitura, setAvisoDeReleitura] = useState<{
     contaId: string;
     atualizando: boolean;
@@ -235,6 +240,7 @@ export function AccountSettingsView() {
     setIsUpdatingAvatar(false);
     setIsUpdatingCover(false);
     setAvisoDeReleitura(null);
+    setPrefixoSalvamentoIncerto(null);
   }, [user?.id]);
 
   const openAvatarModal = () => {
@@ -655,6 +661,7 @@ export function AccountSettingsView() {
     async (opcoes?: OpcoesDeCarga) => {
       if (!userId) return;
       const rodada = ++cargaRef.current;
+      const rodadaDoAvisoIncerto = avisoIncertoRodadaRef.current;
       const atual = () =>
         rodada === cargaRef.current && contaAtualIdRef.current === userId;
       setProfileLoadState("loading");
@@ -748,6 +755,12 @@ export function AccountSettingsView() {
         };
 
         setProfileLoadState("loaded");
+        if (
+          opcoes?.limparAvisoIncerto &&
+          rodadaDoAvisoIncerto === avisoIncertoRodadaRef.current
+        ) {
+          setPrefixoSalvamentoIncerto(null);
+        }
       } catch {
         if (atual()) setProfileLoadState("error");
       }
@@ -774,6 +787,7 @@ export function AccountSettingsView() {
     prefixo = "",
   ) => {
     if (contaAtualIdRef.current !== contaDonaId || !contaDonaId) return;
+    avisoIncertoRodadaRef.current += 1;
     setPrefixoSalvamentoIncerto(prefixo);
     toast.warning(
       `${prefixo}Não deu para confirmar: o dado pode ter sido salvo. Estamos conferindo sua conta; confira antes de tentar de novo.`,
@@ -1383,7 +1397,10 @@ export function AccountSettingsView() {
                       <Button
                         type="button"
                         variant="outline"
-                        onClick={() => void carregarPerfil()}
+                        disabled={profileLoadState === "loading" || loading}
+                        onClick={() =>
+                          void carregarPerfil({ limparAvisoIncerto: true })
+                        }
                       >
                         Conferir dados de novo
                       </Button>

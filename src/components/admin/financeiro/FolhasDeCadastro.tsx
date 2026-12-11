@@ -4,6 +4,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { Switch } from "@/components/ui/switch";
 import { salvarCategoria, salvarConta } from "@/hooks/useFinanceiro";
 import {
@@ -41,6 +45,7 @@ import {
   EstadoDeErro,
   Segmentado,
   SeloFinanceiro,
+  focarPrimeiroCampoComErro,
   useConfirmacaoFinanceira,
 } from "./partes";
 
@@ -148,6 +153,9 @@ export function ContaFolha({
     ativa: conta?.ativa ?? true,
   }));
   const [form, setForm] = useState(inicial);
+  const formRef = useRef(inicial);
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
   const [tentou, setTentou] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
@@ -166,15 +174,30 @@ export function ContaFolha({
   const erros = tentou && !validacao.ok ? validacao.erros : {};
 
   const atualizar = (parcial: Partial<FormularioDaConta>) => {
-    setForm((atual) => ({ ...atual, ...parcial }));
+    const proximo = { ...formRef.current, ...parcial };
+    formRef.current = proximo;
+    setForm(proximo);
     if (!semResposta) setErroDoServidor(null);
   };
 
-  async function salvar(nome = form.nome) {
+  async function salvar(nome?: string) {
     if (trava.current || semResposta) return;
+    descarregarRascunhos();
     setTentou(true);
-    const resultado = validarConta({ ...form, nome }, hoje);
-    if (!resultado.ok) return;
+    const atual = formRef.current;
+    const resultado = validarConta(
+      nome === undefined ? atual : { ...atual, nome },
+      hoje,
+    );
+    if (!resultado.ok) {
+      const { erros: faltando } = resultado;
+      const ids: string[] = [];
+      if (faltando.nome) ids.push("fin-conta-nome");
+      if (faltando.saldoInicial) ids.push("fin-conta-saldo");
+      if (faltando.saldoInicialEm) ids.push("fin-conta-data");
+      focarPrimeiroCampoComErro(ids);
+      return;
+    }
     trava.current = true;
     aoMudarEnviando?.(true);
     setEnviando(true);
@@ -232,106 +255,108 @@ export function ContaFolha({
   }
 
   return (
-    <FolhaFinanceira
-      titulo={conta ? "Editar conta" : "Nova conta"}
-      icone={Landmark}
-      matiz="#7AA2FF"
-      descricao="Onde o dinheiro da loja mora: gaveta, banco, Mercado Pago, cofre."
-      aoFechar={aoFechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <Rodape
-          erro={erroDoServidor}
-          enviando={enviando}
-          bloqueado={semResposta}
-          aoSalvar={() => void salvar()}
-        />
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {sistema ? (
-          <AvisoDeSistema texto="Conta do sistema: as vendas caem nela sozinhas, então o tipo é fixo e ela não pode ser desativada. O nome e o saldo inicial você ajusta." />
-        ) : null}
-        <Campo id="fin-conta-nome" rotulo="Nome" erro={erros.nome}>
-          <LocalBufferedInput
-            id="fin-conta-nome"
-            aria-invalid={erros.nome ? true : undefined}
-            aria-describedby={erros.nome ? "fin-conta-nome-erro" : undefined}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-              e.preventDefault();
-              // O buffer acaba de ser descarregado, mas o estado ainda pode
-              // ser o anterior neste evento: use o nome que está no campo.
-              void salvar(e.currentTarget.value);
-            }}
-            disabled={enviando}
-            value={form.nome}
-            maxLength={60}
-            placeholder="Ex.: Banco do Brasil"
-            onFlush={(nome) => atualizar({ nome })}
-            className={CLASSE_CAMPO}
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo={conta ? "Editar conta" : "Nova conta"}
+        icone={Landmark}
+        matiz="#7AA2FF"
+        descricao="Onde o dinheiro da loja mora: gaveta, banco, Mercado Pago, cofre."
+        aoFechar={aoFechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <Rodape
+            erro={erroDoServidor}
+            enviando={enviando}
+            bloqueado={semResposta}
+            aoSalvar={() => void salvar()}
           />
-        </Campo>
-        <CampoDeEscolha<TipoDeConta>
-          id="fin-conta-tipo"
-          rotulo="Tipo"
-          valor={form.tipo}
-          desabilitado={sistema || enviando}
-          aoMudar={(tipo) => atualizar({ tipo })}
-          opcoes={TIPOS_DE_CONTA.map((tipo) => ({
-            valor: tipo,
-            rotulo: rotuloDoTipoDeConta(tipo),
-          }))}
-        />
-        <div className="grid grid-cols-1 gap-5">
-          <Campo
-            id="fin-conta-saldo"
-            rotulo="Saldo inicial (R$)"
-            erro={erros.saldoInicial}
-          >
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {sistema ? (
+            <AvisoDeSistema texto="Conta do sistema: as vendas caem nela sozinhas, então o tipo é fixo e ela não pode ser desativada. O nome e o saldo inicial você ajusta." />
+          ) : null}
+          <Campo id="fin-conta-nome" rotulo="Nome" erro={erros.nome}>
             <LocalBufferedInput
-              id="fin-conta-saldo"
+              id="fin-conta-nome"
+              aria-invalid={erros.nome ? true : undefined}
+              aria-describedby={erros.nome ? "fin-conta-nome-erro" : undefined}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                // O buffer acaba de ser descarregado, mas o estado ainda pode
+                // ser o anterior neste evento: use o nome que está no campo.
+                void salvar(e.currentTarget.value);
+              }}
               disabled={enviando}
-              value={form.saldoInicial}
-              mask="currency"
-              permiteNegativo
-              inputMode="text"
-              placeholder="0,00"
-              onFlush={(saldoInicial) => atualizar({ saldoInicial })}
-              className={`${CLASSE_CAMPO} min-h-16 text-2xl font-bold tabular-nums`}
-            />
-          </Campo>
-          <Campo
-            id="fin-conta-data"
-            rotulo="Na data"
-            erro={erros.saldoInicialEm}
-          >
-            <input
-              id="fin-conta-data"
-              disabled={enviando}
-              type="date"
-              max={hoje}
-              value={form.saldoInicialEm}
-              onChange={(e) => atualizar({ saldoInicialEm: e.target.value })}
+              value={form.nome}
+              maxLength={60}
+              placeholder="Ex.: Banco do Brasil"
+              onFlush={(nome) => atualizar({ nome })}
               className={CLASSE_CAMPO}
             />
           </Campo>
+          <CampoDeEscolha<TipoDeConta>
+            id="fin-conta-tipo"
+            rotulo="Tipo"
+            valor={form.tipo}
+            desabilitado={sistema || enviando}
+            aoMudar={(tipo) => atualizar({ tipo })}
+            opcoes={TIPOS_DE_CONTA.map((tipo) => ({
+              valor: tipo,
+              rotulo: rotuloDoTipoDeConta(tipo),
+            }))}
+          />
+          <div className="grid grid-cols-1 gap-5">
+            <Campo
+              id="fin-conta-saldo"
+              rotulo="Saldo inicial (R$)"
+              erro={erros.saldoInicial}
+            >
+              <LocalBufferedInput
+                id="fin-conta-saldo"
+                disabled={enviando}
+                value={form.saldoInicial}
+                mask="currency"
+                permiteNegativo
+                inputMode="text"
+                placeholder="0,00"
+                onFlush={(saldoInicial) => atualizar({ saldoInicial })}
+                className={`${CLASSE_CAMPO} min-h-16 text-2xl font-bold tabular-nums`}
+              />
+            </Campo>
+            <Campo
+              id="fin-conta-data"
+              rotulo="Na data"
+              erro={erros.saldoInicialEm}
+            >
+              <input
+                id="fin-conta-data"
+                disabled={enviando}
+                type="date"
+                max={hoje}
+                value={form.saldoInicialEm}
+                onChange={(e) => atualizar({ saldoInicialEm: e.target.value })}
+                className={CLASSE_CAMPO}
+              />
+            </Campo>
+          </div>
+          <p className="-mt-2 text-xs text-zinc-400">
+            Quanto a conta tinha no começo desse dia, antes dos lançamentos
+            dele. Tudo o que entrou e saiu desse dia até hoje — vendas e
+            lançamentos já pagos ou recebidos — entra no saldo de hoje.
+          </p>
+          <LinhaDoInterruptor
+            id="fin-conta-ativa"
+            rotulo="Conta ativa"
+            detalhe="Desativada, some das escolhas de novos lançamentos e o saldo dela sai do Saldo total."
+            ligado={form.ativa}
+            desabilitado={sistema || enviando}
+            aoMudar={(ativa) => atualizar({ ativa })}
+          />
         </div>
-        <p className="-mt-2 text-xs text-zinc-400">
-          Quanto a conta tinha no começo desse dia, antes dos lançamentos dele.
-          Tudo o que entrou e saiu desse dia até hoje — vendas e lançamentos já
-          pagos ou recebidos — entra no saldo de hoje.
-        </p>
-        <LinhaDoInterruptor
-          id="fin-conta-ativa"
-          rotulo="Conta ativa"
-          detalhe="Desativada, some das escolhas de novos lançamentos e o saldo dela sai do Saldo total."
-          ligado={form.ativa}
-          desabilitado={sistema || enviando}
-          aoMudar={(ativa) => atualizar({ ativa })}
-        />
-      </div>
-    </FolhaFinanceira>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }
 
@@ -362,6 +387,9 @@ export function CategoriaFolha({
     ativa: categoria?.ativa ?? true,
   }));
   const [form, setForm] = useState(inicial);
+  const formRef = useRef(inicial);
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
   const [tentou, setTentou] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
@@ -390,7 +418,9 @@ export function CategoriaFolha({
   const grupos = gruposDaNatureza(form.natureza);
 
   const atualizar = (parcial: Partial<FormularioDaCategoria>) => {
-    setForm((atual) => ({ ...atual, ...parcial }));
+    const proximo = { ...formRef.current, ...parcial };
+    formRef.current = proximo;
+    setForm(proximo);
     if (!semResposta) setErroDoServidor(null);
   };
 
@@ -398,17 +428,34 @@ export function CategoriaFolha({
     const permitidos = gruposDaNatureza(natureza);
     atualizar({
       natureza,
-      grupoDre: permitidos.includes(form.grupoDre)
-        ? form.grupoDre
+      grupoDre: permitidos.includes(formRef.current.grupoDre)
+        ? formRef.current.grupoDre
         : (permitidos.at(0) ?? "fora_dre"),
     });
   }
 
-  async function salvar(nome = form.nome) {
+  async function salvar(nome?: string) {
     if (trava.current || semResposta) return;
+    descarregarRascunhos();
     setTentou(true);
-    const resultado = validarCategoria({ ...form, nome }, somenteNome);
-    if (!resultado.ok) return;
+    const atual = formRef.current;
+    const resultado = validarCategoria(
+      nome === undefined ? atual : { ...atual, nome },
+      somenteNome,
+    );
+    if (!resultado.ok) {
+      const { erros: faltando } = resultado;
+      const ids: string[] = [];
+      if (faltando.nome) ids.push("fin-categoria-nome");
+      if (!focarPrimeiroCampoComErro(ids) && faltando.grupoDre) {
+        const radio = document.querySelector<HTMLInputElement>(
+          'input[name="fin-categoria-grupo"]:not(:disabled)',
+        );
+        radio?.scrollIntoView?.({ block: "center" });
+        radio?.focus?.();
+      }
+      return;
+    }
     trava.current = true;
     aoMudarEnviando?.(true);
     setEnviando(true);
@@ -421,19 +468,19 @@ export function CategoriaFolha({
           {
             rotulo: "Natureza",
             texto:
-              (resultado.payload.natureza ?? form.natureza) === "receita"
+              (resultado.payload.natureza ?? atual.natureza) === "receita"
                 ? "Receita"
                 : "Despesa",
           },
           {
             rotulo: "Linha do resultado",
             texto: rotuloDoGrupoDre(
-              resultado.payload.grupo_dre ?? form.grupoDre,
+              resultado.payload.grupo_dre ?? atual.grupoDre,
             ),
           },
           {
             rotulo: "Categoria ativa",
-            texto: (resultado.payload.ativa ?? form.ativa) ? "Sim" : "Não",
+            texto: (resultado.payload.ativa ?? atual.ativa) ? "Sim" : "Não",
           },
         ],
       });
@@ -462,132 +509,134 @@ export function CategoriaFolha({
   }
 
   return (
-    <FolhaFinanceira
-      titulo={categoria ? "Editar categoria" : "Nova categoria"}
-      icone={Tags}
-      matiz="#BA9AFF"
-      descricao="A categoria diz em que linha do resultado o valor aparece."
-      aoFechar={aoFechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <Rodape
-          erro={erroDoServidor}
-          enviando={enviando}
-          bloqueado={semResposta}
-          aoSalvar={() => void salvar()}
-        />
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {sistema ? (
-          <AvisoDeSistema texto="Categoria do sistema: a natureza é fixa e ela não pode ser desativada — o app usa esta categoria sozinho." />
-        ) : null}
-        <Campo id="fin-categoria-nome" rotulo="Nome" erro={erros.nome}>
-          <LocalBufferedInput
-            id="fin-categoria-nome"
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-              e.preventDefault();
-              // O buffer acaba de ser descarregado, mas o estado ainda pode
-              // ser o anterior neste evento: use o nome que está no campo.
-              void salvar(e.currentTarget.value);
-            }}
-            disabled={enviando}
-            value={form.nome}
-            maxLength={60}
-            placeholder="Ex.: Energia elétrica"
-            onFlush={(nome) => atualizar({ nome })}
-            className={CLASSE_CAMPO}
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo={categoria ? "Editar categoria" : "Nova categoria"}
+        icone={Tags}
+        matiz="#BA9AFF"
+        descricao="A categoria diz em que linha do resultado o valor aparece."
+        aoFechar={aoFechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <Rodape
+            erro={erroDoServidor}
+            enviando={enviando}
+            bloqueado={semResposta}
+            aoSalvar={() => void salvar()}
           />
-        </Campo>
-        <div className="flex flex-col gap-1.5">
-          <span className={CLASSE_ROTULO}>Natureza</span>
-          <Segmentado<NaturezaDaCategoria>
-            rotulo="Natureza"
-            valor={form.natureza}
-            aoMudar={mudarNatureza}
-            opcoes={[
-              {
-                valor: "despesa",
-                rotulo: "Despesa",
-                desabilitada: naturezaTravada || enviando,
-              },
-              {
-                valor: "receita",
-                rotulo: "Receita",
-                desabilitada: naturezaTravada || enviando,
-              },
-            ]}
-          />
-          {naturezaTravada && !sistema ? (
-            <p className="text-xs leading-relaxed text-zinc-400">
-              Para mudar, crie uma categoria nova e desative esta.
-            </p>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {sistema ? (
+            <AvisoDeSistema texto="Categoria do sistema: a natureza é fixa e ela não pode ser desativada — o app usa esta categoria sozinho." />
           ) : null}
-        </div>
-        <fieldset className="flex flex-col gap-2">
-          <legend className={`${CLASSE_ROTULO} mb-1.5`}>
-            Linha do resultado
-          </legend>
-          {grupos.map((grupo) => {
-            const escolhido = form.grupoDre === grupo;
-            return (
-              <label
-                key={grupo}
-                className={cn(
-                  "flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors",
-                  escolhido
-                    ? "border-solid border-foreground bg-admin-hover"
-                    : "border-admin-border bg-admin-raised hover:bg-white/5",
-                )}
-              >
-                <input
-                  type="radio"
-                  disabled={somenteNome || enviando}
-                  name="fin-categoria-grupo"
-                  value={grupo}
-                  checked={escolhido}
-                  onChange={() => atualizar({ grupoDre: grupo })}
-                  className="peer sr-only"
-                />
-                <span className="rounded-xl peer-focus-visible:ring-2 peer-focus-visible:ring-sky-300">
-                  <SeloFinanceiro
-                    icone={escolhido ? Check : Tags}
-                    matiz={
-                      grupo === "financeiro"
-                        ? "#BA9AFF"
-                        : grupo === "despesa_fixa"
-                          ? "#FF9F5A"
-                          : grupo === "deducao"
-                            ? "#FF8BB2"
-                            : "#2DD4BF"
-                    }
+          <Campo id="fin-categoria-nome" rotulo="Nome" erro={erros.nome}>
+            <LocalBufferedInput
+              id="fin-categoria-nome"
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                // O buffer acaba de ser descarregado, mas o estado ainda pode
+                // ser o anterior neste evento: use o nome que está no campo.
+                void salvar(e.currentTarget.value);
+              }}
+              disabled={enviando}
+              value={form.nome}
+              maxLength={60}
+              placeholder="Ex.: Energia elétrica"
+              onFlush={(nome) => atualizar({ nome })}
+              className={CLASSE_CAMPO}
+            />
+          </Campo>
+          <div className="flex flex-col gap-1.5">
+            <span className={CLASSE_ROTULO}>Natureza</span>
+            <Segmentado<NaturezaDaCategoria>
+              rotulo="Natureza"
+              valor={form.natureza}
+              aoMudar={mudarNatureza}
+              opcoes={[
+                {
+                  valor: "despesa",
+                  rotulo: "Despesa",
+                  desabilitada: naturezaTravada || enviando,
+                },
+                {
+                  valor: "receita",
+                  rotulo: "Receita",
+                  desabilitada: naturezaTravada || enviando,
+                },
+              ]}
+            />
+            {naturezaTravada && !sistema ? (
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Para mudar, crie uma categoria nova e desative esta.
+              </p>
+            ) : null}
+          </div>
+          <fieldset className="flex flex-col gap-2">
+            <legend className={`${CLASSE_ROTULO} mb-1.5`}>
+              Linha do resultado
+            </legend>
+            {grupos.map((grupo) => {
+              const escolhido = form.grupoDre === grupo;
+              return (
+                <label
+                  key={grupo}
+                  className={cn(
+                    "flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors",
+                    escolhido
+                      ? "border-solid border-foreground bg-admin-hover"
+                      : "border-admin-border bg-admin-raised hover:bg-white/5",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    disabled={somenteNome || enviando}
+                    name="fin-categoria-grupo"
+                    value={grupo}
+                    checked={escolhido}
+                    onChange={() => atualizar({ grupoDre: grupo })}
+                    className="peer sr-only"
                   />
-                </span>
-                <span className="min-w-0 text-sm font-bold text-white">
-                  {rotuloDoGrupoDre(grupo)}
-                  <span className="block text-xs font-normal text-zinc-400">
-                    {ajudaDoGrupoDre(grupo)}
+                  <span className="rounded-xl peer-focus-visible:ring-2 peer-focus-visible:ring-sky-300">
+                    <SeloFinanceiro
+                      icone={escolhido ? Check : Tags}
+                      matiz={
+                        grupo === "financeiro"
+                          ? "#BA9AFF"
+                          : grupo === "despesa_fixa"
+                            ? "#FF9F5A"
+                            : grupo === "deducao"
+                              ? "#FF8BB2"
+                              : "#2DD4BF"
+                      }
+                    />
                   </span>
-                </span>
-              </label>
-            );
-          })}
-          {erros.grupoDre ? (
-            <p role="alert" className="text-xs font-bold text-red-400">
-              {erros.grupoDre}
-            </p>
-          ) : null}
-        </fieldset>
-        <LinhaDoInterruptor
-          id="fin-categoria-ativa"
-          rotulo="Categoria ativa"
-          detalhe="Desativada, some das escolhas de novos lançamentos."
-          ligado={form.ativa}
-          desabilitado={sistema || enviando}
-          aoMudar={(ativa) => atualizar({ ativa })}
-        />
-      </div>
-    </FolhaFinanceira>
+                  <span className="min-w-0 text-sm font-bold text-white">
+                    {rotuloDoGrupoDre(grupo)}
+                    <span className="block text-xs font-normal text-zinc-400">
+                      {ajudaDoGrupoDre(grupo)}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+            {erros.grupoDre ? (
+              <p role="alert" className="text-xs font-bold text-red-400">
+                {erros.grupoDre}
+              </p>
+            ) : null}
+          </fieldset>
+          <LinhaDoInterruptor
+            id="fin-categoria-ativa"
+            rotulo="Categoria ativa"
+            detalhe="Desativada, some das escolhas de novos lançamentos."
+            ligado={form.ativa}
+            desabilitado={sistema || enviando}
+            aoMudar={(ativa) => atualizar({ ativa })}
+          />
+        </div>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }

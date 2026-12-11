@@ -214,78 +214,113 @@ export function FolhaFinanceira({
         // painel e o app por trás some (cinza chapado). rgb() escapa da troca.
         overlayClassName="bg-[rgb(0_0_0/0.5)]"
         data-folha-financeira=""
+        data-teclado-aberto={comTeclado ? "true" : undefined}
         style={Object.keys(estilo).length > 0 ? estilo : undefined}
         className={cn(
           "gap-0 border-border bg-background p-0 text-foreground",
-          larga ? "w-full sm:max-w-md" : "max-h-[84dvh] rounded-t-[28px]",
+          larga
+            ? "w-full sm:max-w-md"
+            : "max-h-[84dvh] overflow-hidden rounded-t-[28px]",
         )}
       >
         <div
-          data-folha-arraste=""
-          onPointerDown={podeArrastar ? aoApertar : undefined}
-          onPointerMove={podeArrastar ? aoMover : undefined}
-          onPointerUp={podeArrastar ? aoSoltar : undefined}
-          onPointerCancel={podeArrastar ? aoCancelarArrasto : undefined}
-          inert={descarte.perguntando}
-          className={cn("shrink-0", podeArrastar && "touch-none")}
-        >
-          {larga ? null : (
-            <div
-              aria-hidden="true"
-              className="flex h-11 items-center justify-center"
-            >
-              <span className="h-[5px] w-14 rounded-full bg-muted-foreground/40" />
-            </div>
+          data-folha-financeira-fluxo=""
+          className={cn(
+            "flex min-h-0 flex-auto flex-col",
+            comTeclado && "overflow-y-auto",
           )}
-          <SheetHeader
-            className={cn("gap-0 px-5 pb-5 text-left", larga ? "pt-6" : "pt-0")}
-          >
-            <div className="flex items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground"
-              >
-                <Icone className="size-5" strokeWidth={1.9} />
-              </span>
-              <SheetTitle className="min-w-0 flex-1 break-words text-[22px] font-bold leading-7 tracking-tight">
-                {titulo}
-              </SheetTitle>
-              <SheetClose
-                aria-label="Fechar"
-                disabled={fecharBloqueado}
-                className="relative inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground transition-opacity after:absolute after:-inset-1 after:content-[''] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </SheetClose>
-            </div>
-            {descricao ? (
-              <SheetDescription className="mt-3 text-[13px] leading-5 text-muted-foreground">
-                {descricao}
-              </SheetDescription>
-            ) : (
-              <SheetDescription className="sr-only">{titulo}</SheetDescription>
-            )}
-          </SheetHeader>
-        </div>
-        <div
-          inert={descarte.perguntando}
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
         >
-          {children}
-        </div>
-        {rodape ? (
-          <SheetFooter
+          <div
+            data-folha-arraste=""
+            onPointerDown={podeArrastar ? aoApertar : undefined}
+            onPointerMove={podeArrastar ? aoMover : undefined}
+            onPointerUp={podeArrastar ? aoSoltar : undefined}
+            onPointerCancel={podeArrastar ? aoCancelarArrasto : undefined}
             inert={descarte.perguntando}
-            className="mt-0 gap-2 border-t border-border bg-background px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-4"
+            className={cn("shrink-0", podeArrastar && "touch-none")}
           >
-            {rodape}
             {larga ? null : (
-              <p className="text-center text-xs text-muted-foreground">
-                Arraste para baixo ou toque fora para fechar
-              </p>
+              <div
+                aria-hidden="true"
+                data-folha-financeira-alca=""
+                className={cn(
+                  "flex items-center justify-center",
+                  comTeclado ? "h-5" : "h-11",
+                )}
+              >
+                <span className="h-[5px] w-14 rounded-full bg-muted-foreground/40" />
+              </div>
             )}
-          </SheetFooter>
-        ) : null}
+            <SheetHeader
+              className={cn(
+                "gap-0 px-5 text-left",
+                larga ? "pb-5 pt-6" : comTeclado ? "pb-3 pt-0" : "pb-5 pt-0",
+              )}
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground"
+                >
+                  <Icone className="size-5" strokeWidth={1.9} />
+                </span>
+                <SheetTitle className="min-w-0 flex-1 break-words text-[22px] font-bold leading-7 tracking-tight">
+                  {titulo}
+                </SheetTitle>
+                <SheetClose
+                  aria-label="Fechar"
+                  disabled={fecharBloqueado}
+                  className="relative inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground transition-opacity after:absolute after:-inset-1 after:content-[''] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <X aria-hidden="true" className="size-5" />
+                </SheetClose>
+              </div>
+              {descricao ? (
+                <SheetDescription className="mt-3 text-[13px] leading-5 text-muted-foreground">
+                  {descricao}
+                </SheetDescription>
+              ) : (
+                <SheetDescription className="sr-only">
+                  {titulo}
+                </SheetDescription>
+              )}
+            </SheetHeader>
+          </div>
+          <div
+            inert={descarte.perguntando}
+            data-folha-financeira-corpo=""
+            className={cn(
+              "px-5 pb-6",
+              comTeclado
+                ? "flex-none overflow-visible"
+                : "min-h-0 flex-1 overflow-y-auto",
+            )}
+          >
+            {children}
+          </div>
+          {rodape ? (
+            <SheetFooter
+              inert={descarte.perguntando}
+              className={cn(
+                "mt-0 shrink-0 gap-2 border-t border-border bg-background px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]",
+                comTeclado ? "pt-3" : "pt-4",
+              )}
+            >
+              {rodape}
+              {larga ? null : (
+                <p
+                  data-folha-financeira-dica=""
+                  className={cn(
+                    "text-center text-xs text-muted-foreground",
+                    comTeclado && "hidden",
+                  )}
+                >
+                  Arraste para baixo ou toque fora para fechar
+                </p>
+              )}
+            </SheetFooter>
+          ) : null}
+        </div>
         {descarte.perguntando ? (
           <PerguntaDeDescarte
             aoContinuar={descarte.aoContinuar}

@@ -54,6 +54,7 @@ describe("ClienteDaVenda: buracos de mutação", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     buscar.mockReset();
+    buscar.mockResolvedValue({ clientes: [], total: 0 });
     despachar.mockReset();
     vi.spyOn(console, "error").mockImplementation(() => {});
     hospedeiro = document.createElement("div");
@@ -124,19 +125,45 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     );
 
   describe("busca", () => {
-    it("apagar o termo para menos de 2 letras tira a frase 'Nenhum cliente encontrado' da tela", async () => {
-      buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
+    it("ao abrir carrega a lista direto sem digitar e não dá autofocus no campo de busca", async () => {
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await montar();
-      await clicar("Buscar cliente");
+      expect(buscar).toHaveBeenCalledExactlyOnceWith("");
+      expect(botaoDaAna()).toBeDefined();
+      expect(document.activeElement).not.toBe(campo(ID_BUSCA));
+    });
+
+    it("erro da primeira carga mostra aviso com botão 'Tentar de novo', que recarrega a lista", async () => {
+      buscar.mockRejectedValueOnce(new Error("rede"));
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
+      await montar();
+      expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toContain(
+        "Não foi possível buscar",
+      );
+      await clicar("Tentar de novo");
+      expect(buscar).toHaveBeenCalledTimes(2);
+      expect(buscar).toHaveBeenLastCalledWith("");
+      expect(hospedeiro.querySelector('[role="alert"]')).toBeNull();
+      expect(botaoDaAna()).toBeDefined();
+    });
+
+    it("apagar o termo volta à lista completa e tira 'Nenhum cliente encontrado' da tela", async () => {
+      await montar();
+      buscar.mockClear();
+      buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await digitar(ID_BUSCA, "Zuleica");
       expect(texto()).toContain(SEM_RESULTADO);
 
-      await digitar(ID_BUSCA, "z");
+      await digitar(ID_BUSCA, "");
+      expect(buscar).toHaveBeenLastCalledWith("");
       expect(texto()).not.toContain(SEM_RESULTADO);
-      expect(buscar).toHaveBeenCalledTimes(1);
+      expect(botaoDaAna()).toBeDefined();
     });
 
     it("o erro de uma busca VELHA não derruba a lista da busca nova", async () => {
+      await montar();
+      buscar.mockClear();
       let falharA!: (erro: Error) => void;
       buscar.mockReturnValueOnce(
         new Promise<PaginaDeClientesEncontrados>((_, rejeitar) => {
@@ -144,8 +171,6 @@ describe("ClienteDaVenda: buracos de mutação", () => {
         }),
       );
       buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
-      await montar();
-      await clicar("Buscar cliente");
       await digitar(ID_BUSCA, "an");
       await digitar(ID_BUSCA, "ana");
       expect(botaoDaAna()).toBeDefined();
@@ -159,6 +184,8 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     });
 
     it("a resposta de uma busca VELHA não apaga o 'Buscando…' da busca nova que ainda espera", async () => {
+      await montar();
+      buscar.mockClear();
       let resolverA!: (pagina: PaginaDeClientesEncontrados) => void;
       buscar.mockReturnValueOnce(
         new Promise<PaginaDeClientesEncontrados>((resolve) => {
@@ -166,8 +193,6 @@ describe("ClienteDaVenda: buracos de mutação", () => {
         }),
       );
       buscar.mockReturnValueOnce(new Promise(() => {}));
-      await montar();
-      await clicar("Buscar cliente");
       await digitar(ID_BUSCA, "an");
       await digitar(ID_BUSCA, "ana");
       expect(texto()).toContain("Buscando…");
@@ -181,10 +206,10 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     });
 
     it("busca que falha registra o erro no console (a lojista vê o aviso e o suporte vê a causa)", async () => {
+      await montar();
+      buscar.mockClear();
       const erro = new Error("rede caiu");
       buscar.mockRejectedValueOnce(erro);
-      await montar();
-      await clicar("Buscar cliente");
       await digitar(ID_BUSCA, "ana");
       expect(console.error).toHaveBeenCalledWith(
         expect.stringContaining("buscar cliente"),
@@ -193,18 +218,18 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     });
 
     it("só avisa 'Mostrando N de M' quando M é MAIOR que N: total menor que a lista não avisa", async () => {
-      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 0 });
       await montar();
-      await clicar("Buscar cliente");
+      buscar.mockClear();
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 0 });
       await digitar(ID_BUSCA, "ana");
       expect(botaoDaAna()).toBeDefined();
       expect(texto()).not.toContain("Mostrando");
     });
 
     it("a busca só sai depois de 300 ms parado no campo", async () => {
-      buscar.mockResolvedValue({ clientes: [], total: 0 });
       await montar();
-      await clicar("Buscar cliente");
+      buscar.mockClear();
+      buscar.mockResolvedValue({ clientes: [], total: 0 });
       await digitar(ID_BUSCA, "ana", 299);
       expect(buscar).not.toHaveBeenCalled();
       await act(async () => {
@@ -214,6 +239,8 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     });
 
     it("cliente sem nome aparece como 'Cliente' e é vinculado com esse nome; sem telefone usa o e-mail", async () => {
+      await montar();
+      buscar.mockClear();
       buscar.mockResolvedValueOnce({
         clientes: [
           {
@@ -225,8 +252,6 @@ describe("ClienteDaVenda: buracos de mutação", () => {
         ],
         total: 1,
       });
-      await montar();
-      await clicar("Buscar cliente");
       await digitar(ID_BUSCA, "sem");
       const linha = [...hospedeiro.querySelectorAll("li button")][0];
       expect(linha?.textContent).toContain("Cliente");
@@ -247,9 +272,9 @@ describe("ClienteDaVenda: buracos de mutação", () => {
     });
 
     it("com telefone E e-mail a linha mostra o telefone; escolher leva de volta ao cupom", async () => {
-      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await montar();
-      await clicar("Buscar cliente");
+      buscar.mockClear();
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await digitar(ID_BUSCA, "ana");
       expect(botaoDaAna()?.textContent).toContain("11999990000");
       expect(botaoDaAna()?.textContent).not.toContain("ana@prova.teste");
@@ -266,14 +291,40 @@ describe("ClienteDaVenda: buracos de mutação", () => {
   });
 
   describe("sem cliente e voltar", () => {
-    it("'Confirmar sem cliente' desvincula e volta ao cupom, nessa ordem", async () => {
+    it("'Sem cliente' em um toque desvincula e volta ao cupom, nessa ordem", async () => {
       await montar();
+      expect(texto()).not.toContain("Continuar sem identificar?");
       await clicar("Sem cliente");
-      await clicar("Confirmar sem cliente");
       expect(despachar.mock.calls).toEqual([
         [{ tipo: "cliente_definido", cliente: { tipo: "sem_cliente" } }],
         [{ tipo: "etapa_pedida", etapa: "cupom" }],
       ]);
+    });
+
+    it("com cliente vinculado, o botão muda para 'Tirar cliente' e desvincula em um toque", async () => {
+      await montar({
+        tipo: "cadastrado",
+        userId: "u-ana",
+        nome: "Ana Prova",
+        whatsapp: null,
+      });
+      await clicar("Tirar cliente");
+      expect(despachar.mock.calls).toEqual([
+        [{ tipo: "cliente_definido", cliente: { tipo: "sem_cliente" } }],
+        [{ tipo: "etapa_pedida", etapa: "cupom" }],
+      ]);
+    });
+
+    it("com cliente na venda, a lista diz de quem é, mesmo ele fora da lista", async () => {
+      await montar();
+      expect(texto()).not.toContain("Nesta venda:");
+      await montar({
+        tipo: "cadastrado",
+        userId: "u-antigo",
+        nome: "Caio Prova",
+        whatsapp: null,
+      });
+      expect(texto()).toContain("Nesta venda: Caio Prova");
     });
 
     it("'Voltar à venda' só volta ao cupom: não mexe no cliente", async () => {
@@ -283,30 +334,11 @@ describe("ClienteDaVenda: buracos de mutação", () => {
         [{ tipo: "etapa_pedida", etapa: "cupom" }],
       ]);
     });
-
-    it("com cliente cadastrado na venda, o aviso nomeia a pessoa; sem cliente, diz que não há ninguém", async () => {
-      await montar({
-        tipo: "cadastrado",
-        userId: "u-ana",
-        nome: "Ana Prova",
-        whatsapp: null,
-      });
-      await clicar("Sem cliente");
-      expect(texto()).toContain(
-        "A venda ainda está com Ana Prova — confirme para desvincular.",
-      );
-    });
-
-    it("sem cliente na venda, o aviso diz que a venda entra sem ninguém", async () => {
-      await montar({ tipo: "sem_cliente" });
-      await clicar("Sem cliente");
-      expect(texto()).toContain("A venda entra sem nenhum cliente vinculado.");
-      expect(texto()).not.toContain("A venda ainda está com");
-    });
   });
 
   describe("modo de abertura e campos preenchidos", () => {
-    it("cliente avulso na venda abre direto no avulso, com nome e WhatsApp preenchidos", async () => {
+    it("cliente avulso na venda abre direto no avulso preenchido, e 'Voltar à lista' carrega a lista", async () => {
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await montar({
         tipo: "avulso",
         nome: "Beto Prova",
@@ -315,14 +347,16 @@ describe("ClienteDaVenda: buracos de mutação", () => {
       expect(campo(ID_NOME).value).toBe("Beto Prova");
       expect(campo(ID_FONE).value).toBe("(11) 99999-0000");
       expect(campo(ID_BUSCA)).toBeNull();
-      expect(botao("Cliente avulso").getAttribute("aria-pressed")).toBe("true");
-      expect(botao("Buscar cliente").getAttribute("aria-pressed")).toBe(
-        "false",
-      );
-      expect(botao("Sem cliente").getAttribute("aria-pressed")).toBe("false");
+      expect(buscar).not.toHaveBeenCalled();
+
+      await clicar("Voltar à lista");
+      expect(campo(ID_BUSCA)).not.toBeNull();
+      expect(buscar).toHaveBeenCalledExactlyOnceWith("");
+      expect(botaoDaAna()).toBeDefined();
     });
 
-    it("cliente cadastrado na venda abre direto na busca", async () => {
+    it("cliente cadastrado na venda abre direto na lista com a cliente atual marcada", async () => {
+      buscar.mockResolvedValueOnce({ clientes: [ANA], total: 1 });
       await montar({
         tipo: "cadastrado",
         userId: "u-ana",
@@ -331,15 +365,15 @@ describe("ClienteDaVenda: buracos de mutação", () => {
       });
       expect(campo(ID_BUSCA)).not.toBeNull();
       expect(campo(ID_NOME)).toBeNull();
-      expect(botao("Buscar cliente").getAttribute("aria-pressed")).toBe("true");
+      expect(botaoDaAna()?.getAttribute("aria-current")).toBe("true");
     });
 
-    it("sem cliente na venda abre no 'continuar sem identificar'", async () => {
+    it("sem cliente na venda abre direto na lista com busca, sem cartão 'Continuar sem identificar?'", async () => {
       await montar({ tipo: "sem_cliente" });
-      expect(texto()).toContain("Continuar sem identificar?");
-      expect(botao("Sem cliente").getAttribute("aria-pressed")).toBe("true");
-      expect(campo(ID_BUSCA)).toBeNull();
+      expect(texto()).not.toContain("Continuar sem identificar?");
+      expect(campo(ID_BUSCA)).not.toBeNull();
       expect(campo(ID_NOME)).toBeNull();
+      expect(buscar).toHaveBeenCalledWith("");
     });
   });
 

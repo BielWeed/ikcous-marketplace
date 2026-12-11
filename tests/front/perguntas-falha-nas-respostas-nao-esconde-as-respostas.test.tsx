@@ -49,12 +49,6 @@ vi.mock("@/lib/supabase", () => ({
     from: (tabela: string) => {
       if (tabela === "vw_questions_public") return builderSimples(h.perguntas);
       if (tabela === "answers") return builderSimples(h.respostas);
-      if (tabela === "vw_produtos_public") {
-        return builderSimples(() => ({
-          data: { nome: "Bolsa", imagem_url: "bolsa.jpg" },
-          error: null,
-        }));
-      }
       throw new Error(`Consulta inesperada: ${tabela}`);
     },
   },
@@ -276,8 +270,6 @@ describe("useQuestions — falha nas respostas não publica uma lista incompleta
       id: "pergunta-1",
       userId: undefined,
       productId,
-      productName: "Bolsa",
-      productImage: "bolsa.jpg",
       customerName: "Marina",
       customerAvatar: undefined,
       question: "Tem em azul?",

@@ -25,6 +25,8 @@ interface LocalBufferedInputProps
   > {
   readonly value: string | number;
   readonly onFlush: (val: string) => void;
+  /** Avisa a cada digitação com o valor já normalizado pela máscara, sem esperar `delay`. */
+  readonly onValorVivo?: (val: string) => void;
   readonly useShadcn?: boolean;
   readonly delay?: number;
   readonly validate?: (val: string) => string | null;
@@ -59,6 +61,8 @@ interface LocalBufferedInputProps
    * digitado ("verão 10") enquanto outro texto ("VERAO10") era gravado.
    */
   readonly normalizarAoSair?: (val: string) => string;
+  /** Quando muda, sincroniza o texto local com `value` mesmo com foco (ex.: limpar após Enter/Aplicar). */
+  readonly versaoExterna?: number;
 }
 
 // Com erro, o campo aponta para a mensagem (leitor de tela a lê junto do
@@ -71,7 +75,10 @@ const descritoPor = (
 
 // O envio atrasado pode sobreviver a uma troca de provedor. Tanto ele como os
 // eventos do campo usam o registro da versão já montada, não o da tecla antiga.
-function useRegistroDeRascunho(campo: string) {
+function useRegistroDeRascunho(
+  campo: string,
+  descarregarPendente: () => boolean,
+) {
   const informar = useContext(RascunhosBufferizados);
   const registroAtual = useRef(informar);
   const pendente = useRef(false);
@@ -79,18 +86,26 @@ function useRegistroDeRascunho(campo: string) {
   useEffect(() => {
     registroAtual.current = informar;
     if (pendente.current) informar?.(campo, true);
+    const desregistrar = informar?.registrarDescarregador?.(
+      campo,
+      descarregarPendente,
+    );
 
     return () => {
+      desregistrar?.();
       if (pendente.current) informar?.(campo, false);
       registroAtual.current = null;
     };
-  }, [campo, informar]);
+  }, [campo, informar, descarregarPendente]);
 
-  return (valor: boolean) => {
-    if (pendente.current === valor) return;
-    pendente.current = valor;
-    registroAtual.current?.(campo, valor);
-  };
+  return useCallback(
+    (valor: boolean) => {
+      if (pendente.current === valor) return;
+      pendente.current = valor;
+      registroAtual.current?.(campo, valor);
+    },
+    [campo],
+  );
 }
 
 const formatPhone = (
@@ -99,13 +114,18 @@ const formatPhone = (
   preservarExcesso = false,
   ignorarTeclaExtra = false,
 ) => {
-  // Não retire o +55 de um número longo demais: o restante poderia parecer
-  // outro telefone com código de país e acabar aceito pelo validador.
-  if (preservarExcesso && val.trimStart().startsWith("+55")) {
-    const digitos = val.replace(/\D/g, "");
-    if (digitos.length > 13) return digitos;
-  }
   const digitos = digitosDoTelefoneDoCampo(val, anterior);
+  // Não retire o +55 de um número longo demais: o restante poderia parecer
+  // outro telefone com código de país e acabar aceito pelo validador. O zero
+  // de tronco após +55 ("+55 (011) 99999-8888", 14 dígitos crus → 11 nacionais)
+  // não conta como excesso.
+  if (
+    preservarExcesso &&
+    val.trimStart().startsWith("+55") &&
+    digitos.length > 11
+  ) {
+    return val.replace(/\D/g, "");
+  }
   // Só para a tecla extra: o DDD 55 não pode virar código de país. A
   // colagem mantém o excedente para o validador, sem cortar dígitos.
   const clean =
@@ -242,6 +262,7 @@ const decimalToCurrencyDisplay = (val: string, permiteNegativo = false) => {
 export const LocalBufferedInput = memo(function LocalBufferedInput({
   value,
   onFlush,
+  onValorVivo,
   useShadcn = false,
   delay = 200,
   className,
@@ -254,6 +275,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
   zeroVazio = false,
   zeroDigitadoVale = false,
   normalizarAoSair,
+  versaoExterna,
   ...props
 }: LocalBufferedInputProps) {
   const formatValue = useCallback(
@@ -280,16 +302,39 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
   const [error, setError] = useState<string | null>(null);
   const erroId = useId();
   const onFlushRef = useRef(onFlush);
-  const informarRascunho = useRegistroDeRascunho(erroId);
+  const pendenteParaEntregarRef = useRef<(() => void) | null>(null);
+  const descarregarPendente = useCallback(() => {
+    const entregar = pendenteParaEntregarRef.current;
+    if (!entregar) return false;
+    entregar();
+    return true;
+  }, []);
+  const informarRascunho = useRegistroDeRascunho(erroId, descarregarPendente);
   const isFocusedRef = useRef(false);
   const editandoDecimal = useRef(false);
   const digitouNestaEdicao = useRef(false);
   const zeroDecimalSemValor = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const versaoExternaAnteriorRef = useRef(versaoExterna);
 
   useEffect(() => {
     onFlushRef.current = onFlush;
   }, [onFlush]);
+
+  useEffect(() => {
+    if (versaoExterna === versaoExternaAnteriorRef.current) return;
+    versaoExternaAnteriorRef.current = versaoExterna;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendenteParaEntregarRef.current = null;
+    editandoDecimal.current = false;
+    digitouNestaEdicao.current = false;
+    zeroDecimalSemValor.current = false;
+    setLocalVal(formatValue(value));
+    informarRascunho(false);
+  }, [versaoExterna, value, formatValue, informarRascunho]);
 
   useEffect(() => {
     if (
@@ -318,6 +363,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
       if (timerRef.current) {
         clearTimeout(timerRef.current);
       }
+      pendenteParaEntregarRef.current = null;
     };
   }, []);
 
@@ -425,16 +471,28 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
         // Mantém "0,0" até a próxima tecla, sem salvar preço zero.
         if (!zeroDecimalSemValor.current) val = "";
         rawVal = "";
+      } else if (
+        permiteNegativo &&
+        !editandoDecimal.current &&
+        rawVal === "-0.00" &&
+        (tipo ? tipo.startsWith("delete") : textoBruto.length < localVal.length)
+      ) {
+        // Apagar dígitos até zerar um valor negativo não pode prender o campo
+        // em "-0,00": fica só o sinal "-" (que o próximo Backspace apaga).
+        val = "-";
+        rawVal = "-";
       }
     }
 
     setLocalVal(val);
+    onValorVivo?.(rawVal);
     setError(validate?.(rawVal) ?? null);
 
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    pendenteParaEntregarRef.current = null;
     if (
       decimalNaDigitacao &&
       (editandoDecimal.current || rawVal.startsWith("-"))
@@ -445,10 +503,16 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
     }
 
     informarRascunho(val.trim() !== formatValue(value).trim());
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
+    const entregarPendente = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendenteParaEntregarRef.current = null;
       entregarValor(rawVal);
-    }, delay);
+    };
+    pendenteParaEntregarRef.current = entregarPendente;
+    timerRef.current = setTimeout(entregarPendente, delay);
   };
 
   const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
@@ -464,6 +528,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    pendenteParaEntregarRef.current = null;
     const val =
       localVal !== undefined && localVal !== null ? localVal.toString() : "";
     let rawVal = val;
@@ -509,7 +574,11 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
       !e.nativeEvent.isComposing &&
       timerRef.current !== null
     ) {
-      flushBufferedValue();
+      if (pendenteParaEntregarRef.current) {
+        pendenteParaEntregarRef.current();
+      } else {
+        flushBufferedValue();
+      }
     }
     if (props.onKeyDown) {
       props.onKeyDown(e);
@@ -623,7 +692,14 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
   const [error, setError] = useState<string | null>(null);
   const erroId = useId();
   const onFlushRef = useRef(onFlush);
-  const informarRascunho = useRegistroDeRascunho(erroId);
+  const pendenteParaEntregarRef = useRef<(() => void) | null>(null);
+  const descarregarPendente = useCallback(() => {
+    const entregar = pendenteParaEntregarRef.current;
+    if (!entregar) return false;
+    entregar();
+    return true;
+  }, []);
+  const informarRascunho = useRegistroDeRascunho(erroId, descarregarPendente);
   const isFocusedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -645,6 +721,7 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
       if (timerRef.current) {
         clearTimeout(timerRef.current);
       }
+      pendenteParaEntregarRef.current = null;
     };
   }, []);
 
@@ -663,13 +740,21 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
 
     if (timerRef.current) {
       clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
+    pendenteParaEntregarRef.current = null;
 
     informarRascunho(val.trim() !== value.trim());
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
+    const entregarPendente = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendenteParaEntregarRef.current = null;
       entregarValor(val);
-    }, delay);
+    };
+    pendenteParaEntregarRef.current = entregarPendente;
+    timerRef.current = setTimeout(entregarPendente, delay);
   };
 
   const handleFocus = (e: React.FocusEvent<HTMLTextAreaElement>) => {
@@ -685,6 +770,7 @@ export const LocalBufferedTextarea = memo(function LocalBufferedTextarea({
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    pendenteParaEntregarRef.current = null;
     const val =
       localVal !== undefined && localVal !== null ? localVal.toString() : "";
     entregarValor(val);

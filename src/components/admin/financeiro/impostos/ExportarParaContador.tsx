@@ -32,8 +32,11 @@ export interface PeriodoDoCsv {
   readonly referencia: string;
 }
 
-/** O que o gerador precisa além do período: o extrato e as guias do período. */
-export type LinhasDoCsv = Pick<EntradaDoCsvDoContador, "extrato" | "guias">;
+/** O que o gerador precisa além do período: extrato, guias e cancelamentos. */
+export type LinhasDoCsv = Pick<
+  EntradaDoCsvDoContador,
+  "extrato" | "guias" | "cancelamentos"
+>;
 
 interface Props {
   /** Lê as linhas do período. Deve rejeitar (nunca devolver parcial) se a leitura falhar. */
@@ -108,7 +111,7 @@ function baixarCsv(nomeDoArquivo: string, texto: string) {
   } finally {
     link.remove();
     // Aguarda o navegador iniciar o download antes de liberar o endereço.
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 }
 

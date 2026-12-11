@@ -62,6 +62,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { AvisoDeCaixaFechado } from "./AvisoDeCaixaFechado";
 import "./pdv.css";
 
@@ -183,9 +184,11 @@ export function FechamentoDaVenda({
     conferido.total === total;
   // Com uma falha que NÃO convida a tentar de novo (23505: chave já
   // queimada; 42501: sem permissão), reenviar o MESMO clique só repete a
-  // mesma recusa — o botão fica desabilitado e a saída passa a ser
-  // "Começar uma venda nova" (chave nova) ou entrar de novo na conta.
+  // mesma recusa — o botão fica desabilitado e a saída passa a ser corrigir
+  // na venda, "Começar uma venda nova" (chave nova) ou entrar de novo na conta.
   const podeTentarDeNovo = falhaDoEnvio?.podeTentarDeNovo ?? true;
+  const corrigirNaVenda =
+    !podeTentarDeNovo && Boolean(estado.erro?.includes("Volte à venda"));
   const faltaConferir = pedeConferencia && !conferiu;
 
   // TROCO NA TELA (decisão do sócio, 12/11/2026): com Dinheiro, a lojista pode
@@ -212,25 +215,47 @@ export function FechamentoDaVenda({
   // aviso não bloqueia nada e um aviso falso é pior que nenhum. Resposta de uma
   // escolha antiga (trocou para Pix antes de chegar) é descartada.
   const [caixaFechado, setCaixaFechado] = useState(false);
+  const [conferindoCaixa, setConferindoCaixa] = useState(false);
+  const [caixaFechouAoRegistrar, setCaixaFechouAoRegistrar] = useState(false);
+  const geracaoDaConsultaCaixaRef = useRef(0);
+  const avisoDoCaixaRef = useRef<HTMLDivElement>(null);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (estado.pagamento !== "cash" || !consultarCaixa) return;
     let valendo = true;
+    const rodada = ++geracaoDaConsultaCaixaRef.current;
     consultarCaixa().then(
       (situacao) => {
-        if (valendo) setCaixaFechado(situacao === "fechado");
+        if (valendo && rodada === geracaoDaConsultaCaixaRef.current) {
+          setCaixaFechado(situacao === "fechado");
+        }
       },
       () => {},
     );
     return () => {
       valendo = false;
+      geracaoDaConsultaCaixaRef.current += 1;
       setCaixaFechado(false);
+      setCaixaFechouAoRegistrar(false);
     };
   }, [estado.pagamento, consultarCaixa]);
   const mostraCaixaFechado =
     caixaFechado && estado.pagamento === "cash" && aoAbrirCaixa !== undefined;
+  useEffect(() => {
+    if (caixaFechouAoRegistrar && mostraCaixaFechado) {
+      avisoDoCaixaRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [caixaFechouAoRegistrar, mostraCaixaFechado]);
+  const ocupado = estado.enviando || conferindoCaixa;
   const desabilitado =
     !validacao.ok ||
-    estado.enviando ||
+    ocupado ||
     isOffline ||
     !podeTentarDeNovo ||
     faltaConferir ||
@@ -249,7 +274,7 @@ export function FechamentoDaVenda({
   // resolve, e `limparCupom` apaga itens, cliente, pagamento, desconto e o
   // rascunho salvo, sem desfazer. Um toque acidental perdia a venda inteira:
   // pergunta antes, dizendo o que se perde. Voltar é o padrão.
-  const { confirmar, dialogo } = useConfirmarAcao();
+  const { confirmar, dialogo } = useConfirmarAcao({ antesDaGuarda: true });
   async function aoClicarComecarVendaNova(): Promise<void> {
     const confirmado = await confirmar({
       titulo: "Apagar a venda em andamento?",
@@ -276,7 +301,39 @@ export function FechamentoDaVenda({
     }
     registrandoRef.current = true;
     try {
-      despachar({ tipo: "envio_iniciado" });
+      if (
+        estado.pagamento === "cash" &&
+        consultarCaixa &&
+        aoAbrirCaixa !== undefined &&
+        !caixaFechado
+      ) {
+        const rodada = ++geracaoDaConsultaCaixaRef.current;
+        setConferindoCaixa(true);
+        let situacao: SituacaoDoCaixa | null = null;
+        try {
+          situacao = await consultarCaixa();
+        } catch {
+          // Sem internet ou falha na consulta: mantém o comportamento atual
+          // e não trava o registro da venda.
+        } finally {
+          if (montadoRef.current) setConferindoCaixa(false);
+        }
+        if (
+          !montadoRef.current ||
+          rodada !== geracaoDaConsultaCaixaRef.current
+        ) {
+          return;
+        }
+        if (situacao === "fechado") {
+          setCaixaFechado(true);
+          setCaixaFechouAoRegistrar(true);
+          return;
+        }
+      }
+      setCaixaFechouAoRegistrar(false);
+      // Depois de um `await` o React juntaria "enviando" com o recibo: o aviso
+      // de sair da tela tem de valer antes de o pedido sair.
+      flushSync(() => despachar({ tipo: "envio_iniciado" }));
       await aoRegistrarVenda();
     } catch (erro) {
       // Rede caindo, 22023/23505/42501/PGRST202 do servidor — D3 é
@@ -344,15 +401,33 @@ export function FechamentoDaVenda({
             </div>
           )}
           {falhaDoEnvio && !falhaDoEnvio.podeTentarDeNovo && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={aoClicarComecarVendaNova}
-              className="pdv-secondary"
-            >
-              <ShoppingCart aria-hidden="true" className="pdv-purple size-5" />
-              Começar uma venda nova
-            </Button>
+            <div className="pdv-stack">
+              {corrigirNaVenda && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    despachar({ tipo: "etapa_pedida", etapa: "cupom" })
+                  }
+                  className="pdv-secondary"
+                >
+                  <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
+                  Voltar à venda para corrigir
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={aoClicarComecarVendaNova}
+                className="pdv-secondary"
+              >
+                <ShoppingCart
+                  aria-hidden="true"
+                  className="pdv-purple size-5"
+                />
+                Começar uma venda nova
+              </Button>
+            </div>
           )}
           {dialogo}
           {isOffline && (
@@ -432,7 +507,7 @@ export function FechamentoDaVenda({
               </label>
               <LocalBufferedInput
                 id="desconto-da-venda"
-                disabled={estado.enviando}
+                disabled={ocupado}
                 value={descontoStr}
                 mask="currency"
                 delay={0}
@@ -455,7 +530,7 @@ export function FechamentoDaVenda({
                 <LocalBufferedInput
                   id="motivo-do-desconto"
                   maxLength={2000}
-                  disabled={estado.enviando}
+                  disabled={ocupado}
                   value={motivoStr}
                   delay={0}
                   onFlush={(valor) => {
@@ -484,7 +559,7 @@ export function FechamentoDaVenda({
                 <button
                   key={valor}
                   type="button"
-                  disabled={estado.enviando}
+                  disabled={ocupado}
                   aria-pressed={estado.pagamento === valor}
                   onClick={() =>
                     despachar({ tipo: "pagamento_escolhido", pagamento: valor })
@@ -509,10 +584,12 @@ export function FechamentoDaVenda({
           </div>
 
           {mostraCaixaFechado && (
-            <AvisoDeCaixaFechado
-              aoAbrirCaixa={aoAbrirCaixa}
-              desabilitado={estado.enviando}
-            />
+            <div ref={avisoDoCaixaRef}>
+              <AvisoDeCaixaFechado
+                aoAbrirCaixa={aoAbrirCaixa}
+                desabilitado={ocupado}
+              />
+            </div>
           )}
 
           {mostraTroco && (
@@ -525,7 +602,7 @@ export function FechamentoDaVenda({
                   <LocalBufferedInput
                     key={versaoDoCampoRecebido}
                     id="dinheiro-recebido"
-                    disabled={estado.enviando}
+                    disabled={ocupado}
                     value={recebidoTexto}
                     mask="currency"
                     zeroVazio
@@ -545,7 +622,7 @@ export function FechamentoDaVenda({
                       key={centavos}
                       type="button"
                       variant="outline"
-                      disabled={estado.enviando}
+                      disabled={ocupado}
                       aria-label={`A cliente deu R$ ${nota}`}
                       onClick={() => {
                         setRecebidoTexto((centavos / 100).toFixed(2));
@@ -576,6 +653,7 @@ export function FechamentoDaVenda({
                 <input
                   id="conferi-o-pagamento"
                   type="checkbox"
+                  disabled={ocupado}
                   checked={conferiu}
                   aria-describedby="conferi-o-pagamento-ajuda"
                   onChange={(e) =>
@@ -632,7 +710,34 @@ export function FechamentoDaVenda({
                   </span>
                 </p>
               )}
-              {!desabilitado && !faltaReceber && (
+              {!isOffline &&
+                validacao.ok &&
+                !faltaConferir &&
+                !ocupado &&
+                !podeTentarDeNovo && (
+                  <p className="pdv-muted flex items-center gap-2">
+                    <AlertTriangle
+                      aria-hidden="true"
+                      className="pdv-orange size-4 shrink-0"
+                    />
+                    {falhaDoEnvio?.precisaEntrarDeNovo
+                      ? "Saia e entre de novo na conta para registrar."
+                      : corrigirNaVenda
+                        ? "Volte à venda para corrigir o aviso acima."
+                        : "Não dá para registrar esta tentativa de novo. Veja o aviso acima."}
+                  </p>
+                )}
+              {!desabilitado && !faltaReceber && caixaFechouAoRegistrar && (
+                <p className="pdv-muted flex items-center gap-2">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="pdv-orange size-4 shrink-0"
+                  />
+                  O caixa fechou em outro aparelho. Veja o aviso acima ou toque
+                  em Registrar venda de novo para registrar mesmo assim.
+                </p>
+              )}
+              {!desabilitado && !faltaReceber && !caixaFechouAoRegistrar && (
                 <p className="pdv-green flex items-center gap-2">
                   <Check aria-hidden="true" className="size-4 shrink-0" />
                   {pedeConferencia
@@ -668,7 +773,11 @@ export function FechamentoDaVenda({
               ) : (
                 <Check aria-hidden="true" className="size-5" />
               )}
-              {estado.enviando ? "Registrando…" : "Registrar venda"}
+              {conferindoCaixa
+                ? "Conferindo caixa…"
+                : estado.enviando
+                  ? "Registrando…"
+                  : "Registrar venda"}
             </Button>
             {isOffline && (
               <p className="pdv-muted">

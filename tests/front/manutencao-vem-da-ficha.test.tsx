@@ -126,6 +126,7 @@ vi.mock("@/hooks/useSwipeBack", () => ({ useSwipeBack: vi.fn() }));
 vi.mock("@/hooks/useCart", () => ({
   useCartState: () => ({ cartCount: 0 }),
   useCartActions: () => ({ addToCart: vi.fn() }),
+  useCart: () => ({ renovarCarrinhoPeloCatalogo: vi.fn() }),
 }));
 vi.mock("@/hooks/useFavorites", () => ({
   useFavorites: () => ({

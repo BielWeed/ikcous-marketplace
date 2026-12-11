@@ -1,4 +1,5 @@
 import { aplicarCorDaLoja } from "@/config/branding";
+import { atualizarPagamentoDaLojaPeloBanco } from "@/config/configuracaoDaLoja";
 import {
   ContextoDoFreteDaLoja,
   contextoDaLojaParaFrete,
@@ -108,6 +109,13 @@ interface StoreContextType {
   catalogoErro: boolean;
   /** Só fica true após aplicar uma resposta da rede nesta montagem, nunca do cofre. */
   catalogoDaRedeAplicado: boolean;
+  /**
+   * `id` do produto cuja última releitura pontual (`relerProduto`) falhou por
+   * rede/servidor, ou `null` quando a conferência deu certo ou ainda não
+   * falhou. Limpa no próximo sucesso da releitura, na chegada do catálogo da
+   * rede ou em evento ao vivo daquele produto. Campo ACRESCENTADO e opcional.
+   */
+  produtoReleituraErro?: string | null;
   /**
    * `true` enquanto `products` é só a PRIMEIRA página do catálogo: 1ª visita
    * (nada na tela) de loja com mais de uma página. A vitrine mostra a página
@@ -737,6 +745,39 @@ export function mesclarTocadosNoVoo(
   return resultado;
 }
 
+/**
+ * Lê `pagamento_online` e `mp_public_key` apenas das colunas cruas do banco
+ * (snake_case). Falha fechada: tipo errado ou ausência não entra no objeto,
+ * deixando a ficha do HTML (ou falha fechada) decidir.
+ */
+function pagamentoPublicoDaLinha(
+  data: Record<string, unknown>,
+): Pick<StoreConfig, "pagamentoOnline" | "mpPublicKey"> {
+  const resultado: Pick<StoreConfig, "pagamentoOnline" | "mpPublicKey"> = {};
+  if (typeof data.pagamento_online === "boolean") {
+    resultado.pagamentoOnline = data.pagamento_online;
+  }
+  if (data.mp_public_key === null) {
+    resultado.mpPublicKey = null;
+  } else if (typeof data.mp_public_key === "string") {
+    const chave = data.mp_public_key.trim();
+    resultado.mpPublicKey = chave ? chave : null;
+  }
+  return resultado;
+}
+
+/** Nunca grava `pagamentoOnline`/`mpPublicKey` no cofre offline: cache velho não liga pagamento sem confirmação do banco. */
+function semPagamentoPublico(
+  configParaCofre: StoreConfig,
+): Omit<StoreConfig, "pagamentoOnline" | "mpPublicKey"> {
+  const {
+    pagamentoOnline: _pagamentoOnline,
+    mpPublicKey: _mpPublicKey,
+    ...resto
+  } = configParaCofre;
+  return resto;
+}
+
 export function StoreProvider({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
@@ -792,6 +833,9 @@ export function StoreProvider({
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [catalogoErro, setCatalogoErro] = useState(false);
   const [catalogoDaRedeAplicado, setCatalogoDaRedeAplicado] = useState(false);
+  const [produtoReleituraErro, setProdutoReleituraErro] = useState<
+    string | null
+  >(null);
   // Ver `catalogoParcial` em StoreContextType. O ref acompanha o estado para
   // quem decide fora do render (nova tentativa automática, leitura do cofre).
   const [catalogoParcial, setCatalogoParcial] = useState(false);
@@ -905,7 +949,12 @@ export function StoreProvider({
           // Já há configuração na tela: a rede ruim não deixa a loja "pelada".
           configResolvidaRef.current = true;
           setConfigIndisponivel(false);
-          const { id: _id, ...configData } = cachedConfig;
+          const {
+            id: _id,
+            pagamentoOnline: _pagamentoOnline,
+            mpPublicKey: _mpPublicKey,
+            ...configData
+          } = cachedConfig;
           const merged = { ...defaultStoreConfig, ...configData };
           // shareText com nome efetivo — mesmo contrato do mapConfig (o
           // cache pode ter texto cru gravado pelo realtimeSyncEngine).
@@ -1261,6 +1310,7 @@ export function StoreProvider({
       // entrega). Vitrine: os booleanos da leitura publica; painel: as datas.
       // Ausente (banco atrasado) nem entra, e ausencia le como liberado.
       ...liberacoesDaLinha(data),
+      ...pagamentoPublicoDaLinha(data),
     };
   }, []);
 
@@ -1370,11 +1420,17 @@ export function StoreProvider({
           configResolvidaRef.current = true;
           if (!insertError && newData) {
             const mapped = mapConfig(newData);
+            if (montadoRef.current) {
+              atualizarPagamentoDaLojaPeloBanco(mapped);
+            }
             setConfig((prev) => {
               if (geracao !== geracaoDaConfigRef.current) return prev;
               if (configIgual(mapped, prev)) return prev;
               vaultRef.current
-                ?.put("store_config", { id: "singleton", ...mapped })
+                ?.put("store_config", {
+                  id: "singleton",
+                  ...semPagamentoPublico(mapped),
+                })
                 .catch(() => {});
               return mapped;
             });
@@ -1384,6 +1440,9 @@ export function StoreProvider({
       } else if (data && ordem >= leituraAplicadaDaConfigRef.current) {
         leituraAplicadaDaConfigRef.current = ordem;
         const mapped = mapConfig(data);
+        if (montadoRef.current) {
+          atualizarPagamentoDaLojaPeloBanco(mapped);
+        }
         setConfig((prev) => {
           if (geracao !== geracaoDaConfigRef.current) return prev;
           if (configIgual(mapped, prev)) return prev;
@@ -1395,7 +1454,10 @@ export function StoreProvider({
           DataVault.init()
             .then((vault) => {
               if (geracao !== geracaoDaConfigRef.current) return;
-              return vault.put("store_config", { id: "singleton", ...mapped });
+              return vault.put("store_config", {
+                id: "singleton",
+                ...semPagamentoPublico(mapped),
+              });
             })
             .catch((err) =>
               console.warn(
@@ -1659,6 +1721,7 @@ export function StoreProvider({
         timerDoCatalogoRef.current = null;
       }
       setCatalogoErro(false);
+      setProdutoReleituraErro(null);
 
       const mapped = comOQueOTempoRealTocou(
         (data as any[]).map((item: any) => mapProductFromDB(item)),
@@ -1785,6 +1848,7 @@ export function StoreProvider({
         (eventosAoVivoPorProdutoRef.current.get(id) ?? 0) !==
           eventosDoProdutoNaPartida ||
         eventosAoVivoSemProdutoRef.current !== eventosSemProdutoNaPartida;
+      let redeConfirmada = false;
       try {
         // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
         // painel, sem os excluídos); a cliente, só os à venda.
@@ -1805,6 +1869,10 @@ export function StoreProvider({
         );
         // Falha não é "o produto sumiu": a tela fica com o que tem.
         if (error) throw error;
+        redeConfirmada = true;
+        if (montadoRef.current) {
+          setProdutoReleituraErro((atual) => (atual === id ? null : atual));
+        }
         if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
         if (tempoRealPassouNaFrente()) return;
         const relido = data ? mapProductFromDB(data) : null;
@@ -1839,6 +1907,14 @@ export function StoreProvider({
         else await vault.deleteById("products", id);
       } catch (err) {
         console.warn("[StoreContext] produto não relido:", err);
+        if (
+          !redeConfirmada &&
+          montadoRef.current &&
+          consultaNaPartida === consultaDoCatalogoRef.current &&
+          !tempoRealPassouNaFrente()
+        ) {
+          setProdutoReleituraErro(id);
+        }
       }
     },
     [usaFontePainel],
@@ -2067,6 +2143,9 @@ export function StoreProvider({
         }
 
         if (!current()) return false;
+        const liberacoes = liberacoesDaLinha(gravado);
+        const pagamentoPublico = pagamentoPublicoDaLinha(gravado);
+        atualizarPagamentoDaLojaPeloBanco(pagamentoPublico);
         geracaoDaConfigRef.current += 1;
         setConfig((prev) => {
           if (!current()) return prev;
@@ -2079,9 +2158,17 @@ export function StoreProvider({
             secondaryColor: _secondaryColor,
             accentColor: _accentColor,
             brandingAssets: _brandingAssets,
+            pagamentoOnline: _pagamentoOnline,
+            mpPublicKey: _mpPublicKey,
             ...otherUpdates
           } = updates;
-          const newConfig = { ...prev, ...otherUpdates, ...identityUpdates };
+          const newConfig = {
+            ...prev,
+            ...otherUpdates,
+            ...identityUpdates,
+            ...liberacoes,
+            ...pagamentoPublico,
+          };
           // Persist to DataVault
           // Pelo singleton e com erro logado (revisão 20260825-1050).
           if (!current()) return prev;
@@ -2090,7 +2177,7 @@ export function StoreProvider({
               if (current())
                 return vault.put("store_config", {
                   id: "singleton",
-                  ...newConfig,
+                  ...semPagamentoPublico(newConfig),
                 });
             })
             .catch((err) => {
@@ -2230,6 +2317,9 @@ export function StoreProvider({
           // em voo: sobe a geração (antes de aplicar) para a resposta velha
           // ser descartada e relida, em vez de restaurar o valor antigo.
           geracaoDaConfigRef.current += 1;
+          if (montadoRef.current) {
+            atualizarPagamentoDaLojaPeloBanco(mapped);
+          }
           setConfig((prev) => (configIgual(mapped, prev) ? prev : mapped));
           applyBranding(corPrimariaEfetiva(mapped));
           // Configuração de verdade chegou pelo tempo real (evento ao vivo ou
@@ -2274,6 +2364,9 @@ export function StoreProvider({
 
         if (event.eventType === "DELETE" && eventoId) {
           produtosTocadosNaConsultaRef.current?.set(eventoId, null);
+          setProdutoReleituraErro((atual) =>
+            atual === eventoId ? null : atual,
+          );
           setProducts(
             (prev) =>
               mesclarProdutoNaLista(prev, {
@@ -2291,6 +2384,9 @@ export function StoreProvider({
           const atualizado = await vault.getById<Product>("products", eventoId);
           if (atualizado) {
             produtosTocadosNaConsultaRef.current?.set(eventoId, atualizado);
+            setProdutoReleituraErro((atual) =>
+              atual === eventoId ? null : atual,
+            );
             setProducts(
               (prev) =>
                 mesclarProdutoNaLista(prev, {
@@ -2313,6 +2409,7 @@ export function StoreProvider({
           paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
+        setProdutoReleituraErro(null);
         setProducts(freshProducts);
       } catch (err) {
         // Leitura do cofre falhou -- manter o que já está na tela é
@@ -2381,6 +2478,7 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      produtoReleituraErro,
       catalogoParcial,
       configIndisponivel,
       updateConfig,
@@ -2397,6 +2495,7 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      produtoReleituraErro,
       catalogoParcial,
       configIndisponivel,
       updateConfig,

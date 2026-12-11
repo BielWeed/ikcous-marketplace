@@ -1382,7 +1382,7 @@ describe("middleware — prévia do link: preço de vitrine (menor preço das va
     }
   }
 
-  it("base 50, P a 40 e G a 90, as duas com estoque -> R$ 40,00 (o que o card e a página mostram)", async () => {
+  it("base 50, P a 40 e G a 90, as duas com estoque -> a partir de R$ 40,00 (o que o card e a página mostram)", async () => {
     const perguntas: URL[] = [];
     const titulo = await tituloDaPrevia(
       "p40g90",
@@ -1395,7 +1395,7 @@ describe("middleware — prévia do link: preço de vitrine (menor preço das va
       },
       (url) => perguntas.push(url),
     );
-    expect(titulo).toBe("Camiseta Lisa - R$ 40,00 | Loja Vitrine");
+    expect(titulo).toBe("Camiseta Lisa - a partir de R$ 40,00 | Loja Vitrine");
     // A MESMA leitura da página do produto: variações daquele produto, só as
     // quatro colunas que a regra de preço usa.
     const dasVariacoes = perguntas.find(

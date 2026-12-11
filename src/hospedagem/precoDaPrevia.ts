@@ -7,6 +7,7 @@
 // Roda na BORDA: só importa por caminho relativo, sem API de navegador
 // (`tests/front/porteiro-grafo-da-borda-so-modulos-puros.test.ts`).
 import { precoDeVitrine, precosPossiveis } from "../lib/preco-de-vitrine";
+import { produtoDisponivel } from "../lib/vitrine";
 
 // As quatro colunas que a regra de preço lê — a mesma leitura pública (chave
 // anônima) que a página do produto faz em `product_variants`.
@@ -49,46 +50,62 @@ function variacaoDaLinha(linha: Record<string, unknown>) {
   };
 }
 
+export interface PrecoComFaixaDaPrevia {
+  preco: number;
+  aPartirDe: boolean;
+}
+
 /**
- * O preço da prévia: o de vitrine do produto, dado o preço base e as linhas
- * de `product_variants` que vieram do banco. Sem linhas utilizáveis (consulta
- * que falhou, lista vazia, formato inesperado) devolve o próprio preço base —
- * a prévia NUNCA piora por causa das variações. O chamador decide se o número
- * é exibível (só > 0 aparece).
+ * O preço da prévia com a faixa (`aPartirDe`): o de vitrine do produto, dado o
+ * preço base e as linhas de `product_variants` que vieram do banco. Sem linhas
+ * utilizáveis (consulta que falhou, lista vazia, formato inesperado) devolve o
+ * próprio preço base sem "a partir de" — a prévia NUNCA piora por causa das
+ * variações. O chamador decide se o número é exibível (só > 0 aparece).
  */
-export function precoDaPrevia(precoBase: number, linhas: unknown): number {
-  if (!Array.isArray(linhas)) return precoBase;
+export function precoComFaixaDaPrevia(
+  precoBase: number,
+  linhas: unknown,
+): PrecoComFaixaDaPrevia {
+  if (!Array.isArray(linhas)) return { preco: precoBase, aPartirDe: false };
   const variants = linhas.filter(ehRegistro).map(variacaoDaLinha);
-  if (variants.length === 0) return precoBase;
+  if (variants.length === 0) return { preco: precoBase, aPartirDe: false };
   const produto = { price: precoBase, originalPrice: null, variants };
   if (
     precosPossiveis(produto, true).length === 0 &&
     precosPossiveis(produto, false).length === 0
   ) {
-    return Number.NaN;
+    return { preco: Number.NaN, aPartirDe: false };
   }
-  return precoDeVitrine(produto).preco;
+  const vitrine = precoDeVitrine(produto);
+  return { preco: vitrine.preco, aPartirDe: vitrine.aPartirDe };
 }
 
 /**
- * A peça está esgotada para a prévia? A MESMA conta da página do produto
- * (`ProductView`, selo "Esgotado" quando o estoque é <= 0): com variação ligada,
- * o estoque é a soma das ligadas (`mapProductFromDB`); sem nenhuma ligada, é o
- * `estoque` do produto. Variações desconhecidas (consulta que falhou) ou
- * `estoque` ausente/não numérico = não afirma esgotado: a prévia mostra o preço,
- * como antes, em vez de anunciar "Esgotado" sem prova.
+ * O preço da prévia: o de vitrine do produto, dado o preço base e as linhas
+ * de `product_variants` que vieram do banco.
+ */
+export function precoDaPrevia(precoBase: number, linhas: unknown): number {
+  return precoComFaixaDaPrevia(precoBase, linhas).preco;
+}
+
+/**
+ * A peça está esgotada para a prévia? A MESMA conta da vitrine e da página do
+ * produto (`produtoDisponivel` em `src/lib/vitrine.ts`): com variação ligada,
+ * CADA grupo (ex.: Cor e Tamanho em cadastro legado) precisa ter ao menos uma
+ * opção com estoque; sem nenhuma ligada, vale o `estoque` do produto.
+ * Variações desconhecidas (consulta que falhou) ou `estoque` ausente/não
+ * numérico = não afirma esgotado: a prévia mostra o preço, como antes, em vez
+ * de anunciar "Esgotado" sem prova.
  */
 export function esgotadoNaPrevia(
   estoqueBase: unknown,
   linhas: unknown,
 ): boolean {
   if (!Array.isArray(linhas)) return false;
-  const ligadas = linhas
-    .filter(ehRegistro)
-    .map(variacaoDaLinha)
-    .filter((v) => v.active);
-  if (ligadas.length > 0)
-    return ligadas.reduce((soma, v) => soma + v.stockIncrement, 0) <= 0;
+  const variants = linhas.filter(ehRegistro).map(variacaoDaLinha);
+  if (variants.some((v) => v.active)) {
+    return !produtoDisponivel({ stock: 0, variants });
+  }
   if (estoqueBase === null || estoqueBase === undefined || estoqueBase === "")
     return false;
   const estoque = Number(estoqueBase);

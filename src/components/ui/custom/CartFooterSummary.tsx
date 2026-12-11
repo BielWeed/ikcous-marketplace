@@ -1,9 +1,10 @@
+import { FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS } from "@/lib/loja-se-preparando";
 import { medirRodapeCliente } from "@/lib/medir-rodape-cliente";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { View } from "@/types";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
 interface CartFooterSummaryProps {
@@ -19,6 +20,7 @@ interface CartFooterSummaryProps {
    *  muda quando o frete fica pronto. */
   total: number | null;
   conferindoCarrinho?: boolean;
+  lojaSePreparando?: boolean;
   onNavigate: (view: View) => void;
 }
 
@@ -30,9 +32,12 @@ export function CartFooterSummary({
   retiradaNaLoja = false,
   total,
   conferindoCarrinho = false,
+  lojaSePreparando = false,
   onNavigate,
 }: CartFooterSummaryProps) {
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const idAvisoLojaSePreparando = useId();
+  const conferindo = !lojaSePreparando && conferindoCarrinho;
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -147,15 +152,23 @@ export function CartFooterSummary({
 
           {/* O total tem um anúncio próprio; a conferência é anunciada fora do botão ocupado. */}
           <span aria-live="polite" className="sr-only">
-            {conferindoCarrinho ? ROTULO_DA_CONFERENCIA : null}
+            {conferindo ? ROTULO_DA_CONFERENCIA : null}
           </span>
           {/* Main Action */}
           <button
-            aria-busy={conferindoCarrinho || undefined}
-            onClick={() => onNavigate("checkout")}
-            className="flex h-[52px] min-w-0 flex-1 basis-[184px] items-center justify-center gap-3 rounded-2xl bg-foreground px-5 text-[15px] font-semibold text-background transition-colors hover:bg-foreground/90 active:scale-[0.98]"
+            type="button"
+            disabled={lojaSePreparando}
+            aria-describedby={
+              lojaSePreparando ? idAvisoLojaSePreparando : undefined
+            }
+            aria-busy={conferindo || undefined}
+            onClick={() => {
+              if (lojaSePreparando) return;
+              onNavigate("checkout");
+            }}
+            className="flex h-[52px] min-w-0 flex-1 basis-[184px] items-center justify-center gap-3 rounded-2xl bg-foreground px-5 text-[15px] font-semibold text-background transition-colors hover:bg-foreground/90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {conferindoCarrinho ? (
+            {conferindo ? (
               <span className="leading-tight">{ROTULO_DA_CONFERENCIA}</span>
             ) : (
               <>
@@ -164,6 +177,14 @@ export function CartFooterSummary({
               </>
             )}
           </button>
+          {lojaSePreparando && (
+            <p
+              id={idAvisoLojaSePreparando}
+              className="w-full text-[13px] leading-snug text-muted-foreground"
+            >
+              {FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS}
+            </p>
+          )}
         </div>
       </motion.div>
     </div>,

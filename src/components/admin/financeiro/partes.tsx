@@ -29,7 +29,7 @@ export interface ConfirmacaoFinanceira {
   readonly sentido?: 1 | -1 | 0;
   readonly linhas?: readonly {
     readonly rotulo: string;
-    readonly texto: string;
+    readonly texto: ReactNode;
   }[];
   readonly nota?: string;
 }
@@ -619,4 +619,24 @@ export function Etiqueta({
       {children}
     </span>
   );
+}
+
+/**
+ * Rola até o primeiro campo com erro na ordem do formulário e leva o foco a
+ * ele, para tocar em Salvar com erro fora da tela não parecer botão parado.
+ */
+export function focarPrimeiroCampoComErro(ids: readonly string[]): boolean {
+  const naTela = ids
+    .map((id) => document.getElementById(id))
+    .filter((el): el is HTMLElement => el !== null)
+    .sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    );
+  for (const el of naTela) {
+    if ("disabled" in el && (el as HTMLInputElement).disabled) continue;
+    el.scrollIntoView?.({ block: "center" });
+    el.focus?.();
+    return true;
+  }
+  return false;
 }

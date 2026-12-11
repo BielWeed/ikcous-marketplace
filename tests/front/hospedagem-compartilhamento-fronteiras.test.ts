@@ -73,11 +73,14 @@ const produtoBase = {
   imagem_urls: null,
 };
 
-/** Cada chamada recebe o MESMO JSON, numa resposta nova (corpo de leitura única). */
+/** Cada chamada recebe o produto ou lista vazia para variações (corpo de leitura única). */
 function fetchDe(lista: unknown, init: ResponseInit = {}) {
-  return vi.fn(
-    async () => new Response(JSON.stringify(lista), { status: 200, ...init }),
-  );
+  return vi.fn(async (url: string | URL | Request) => {
+    if (String(url).includes("/rest/v1/product_variants")) {
+      return new Response("[]", { status: 200, ...init });
+    }
+    return new Response(JSON.stringify(lista), { status: 200, ...init });
+  });
 }
 
 async function previa(

@@ -307,10 +307,23 @@ describe("AdminProductFormView — restaurar rascunho mantém a exclusão de var
     armazem.set(CHAVE_EDICAO, JSON.stringify(campos({ name: "Nome editado" })));
     await montar();
     await restaurar();
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await salvar();
 
     expect(updateProduct).toHaveBeenCalledOnce();
+    expect(hospedeiro.textContent).not.toContain("Salvo · voltando à lista");
+    expect(armazem.has(CHAVE_EDICAO)).toBe(true);
+    expect(botaoPorTexto("Salvar alterações")?.disabled).toBe(false);
+  });
+
+  it("sem conexão não chama o salvar e mantém o rascunho", async () => {
+    fetchProduct.mockResolvedValue(produtoDoBanco([]));
+    armazem.set(CHAVE_EDICAO, JSON.stringify(campos({ name: "Nome editado" })));
+    await montar();
+    await restaurar();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await salvar();
+
+    expect(updateProduct).not.toHaveBeenCalled();
     expect(hospedeiro.textContent).not.toContain("Salvo · voltando à lista");
     expect(armazem.has(CHAVE_EDICAO)).toBe(true);
     expect(botaoPorTexto("Salvar alterações")?.disabled).toBe(false);

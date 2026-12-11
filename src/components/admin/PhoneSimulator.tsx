@@ -98,31 +98,38 @@ export const PhoneSimulator = memo(function PhoneSimulator({
     });
   }, [formData.variants, previewSelectedVariants]);
 
-  const displayPrice = React.useMemo(() => {
-    if (
-      selectedVariant?.priceOverride !== undefined &&
-      selectedVariant.priceOverride !== null
-    ) {
-      return selectedVariant.priceOverride.toString();
-    }
-    return formData.price;
-  }, [formData.price, selectedVariant]);
-
+  const precoBase = Number.parseFloat(formData.price || "0");
+  const precoBaseValido = Number.isFinite(precoBase) ? precoBase : 0;
+  const precoOriginalInformado = formData.originalPrice
+    ? Number.parseFloat(formData.originalPrice)
+    : null;
   const precoDoCartao = precoDeVitrine({
-    price: Number.parseFloat(formData.price || "0"),
-    originalPrice: formData.price
-      ? Number.parseFloat(formData.originalPrice)
-      : null,
+    price: precoBaseValido,
+    originalPrice: precoOriginalInformado,
     variants: [...formData.variants],
   });
 
+  // Na página da loja (`ProductView`), antes de escolher uma variação vale
+  // `precoDeVitrine`; depois de escolher, vale a variação selecionada.
+  const precoDaPagina = selectedVariant
+    ? (selectedVariant.priceOverride ?? precoBaseValido)
+    : precoDoCartao.preco;
+  const aPartirDeNaPagina = !selectedVariant && precoDoCartao.aPartirDe;
+  const precoOriginalDaPagina = selectedVariant
+    ? precoOriginalInformado !== null &&
+      Number.isFinite(precoOriginalInformado) &&
+      Math.round(precoOriginalInformado * 100) > Math.round(precoDaPagina * 100)
+      ? precoOriginalInformado
+      : null
+    : precoDoCartao.precoOriginal;
+
   // Percentual do selo "% OFF", já arredondado. 0 = sem selo: De 100 por 99,70
   // arredonda para 0 e o cartão da loja não mostra "0% OFF" (`discount > 0`).
-  const percentualDoSelo = (() => {
-    const original = Number.parseFloat(formData.originalPrice);
-    const preco = Number.parseFloat(displayPrice);
-    return percentualDeDesconto(original, preco);
-  })();
+  const percentualDoSelo = selectedVariant
+    ? precoOriginalDaPagina !== null
+      ? percentualDeDesconto(precoOriginalDaPagina, precoDaPagina)
+      : 0
+    : precoDoCartao.desconto;
 
   const validImages = React.useMemo(() => {
     const baseImages = (formData.images || []).filter(
@@ -406,6 +413,7 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                                     CLASSE_SELO_DESCONTO,
                                   )}
                                 >
+                                  {precoDoCartao.aPartirDe ? "até " : ""}
                                   {precoDoCartao.desconto}% OFF
                                 </span>
                               )}
@@ -573,6 +581,7 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                             CLASSE_SELO_DESCONTO,
                           )}
                         >
+                          {aPartirDeNaPagina ? "até " : ""}
                           {percentualDoSelo}% OFF
                         </span>
                       )}
@@ -596,17 +605,13 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                     </h1>
 
                     {/* Price Details */}
-                    {formData.originalPrice &&
-                    Number.parseFloat(formData.originalPrice) >
-                      Number.parseFloat(displayPrice) ? (
+                    {precoOriginalDaPagina !== null ? (
                       <div className="flex flex-col">
                         <span className="text-[8px] font-black uppercase leading-none tracking-widest text-zinc-400">
                           De:{" "}
                           <span className="line-through">
                             R${" "}
-                            {Number.parseFloat(
-                              formData.originalPrice,
-                            ).toLocaleString("pt-BR", {
+                            {precoOriginalDaPagina.toLocaleString("pt-BR", {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
                             })}
@@ -618,26 +623,20 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                             CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
                           )}
                         >
-                          Por: R${" "}
-                          {Number.parseFloat(displayPrice).toLocaleString(
-                            "pt-BR",
-                            {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            },
-                          )}
+                          {aPartirDeNaPagina ? "A partir de " : "Por: "}R${" "}
+                          {precoDaPagina.toLocaleString("pt-BR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </span>
                       </div>
                     ) : (
                       <span className="text-base font-black leading-none tracking-tighter text-zinc-900">
-                        R${" "}
-                        {Number.parseFloat(displayPrice || "0").toLocaleString(
-                          "pt-BR",
-                          {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          },
-                        )}
+                        {aPartirDeNaPagina && "A partir de "}R${" "}
+                        {precoDaPagina.toLocaleString("pt-BR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
                       </span>
                     )}
 

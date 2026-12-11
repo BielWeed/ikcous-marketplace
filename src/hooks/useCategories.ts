@@ -755,6 +755,16 @@ export function useCategories() {
           const fresh = ordenarCategorias(
             await vaultRef.current.getAllOrThrow<Category>("categories"),
           );
+          // A lista do Realtime vale também para telas que montarem nos
+          // próximos 60 s (janela do throttle) e para `categoriasEmMemoria()`.
+          // Só atualiza quando o cache já existia: em cofre frio o Realtime
+          // pode gravar um registro solto antes da primeira carga da rede.
+          if (globalCategoriesCache !== null) {
+            globalCategoriesCache = fresh;
+            if (lastCategoriesFetchTime > 0) {
+              lastCategoriesFetchTime = Date.now();
+            }
+          }
           setCategories(fresh);
         } catch (err) {
           // Leitura do cofre falhou -- manter o que já está na tela é

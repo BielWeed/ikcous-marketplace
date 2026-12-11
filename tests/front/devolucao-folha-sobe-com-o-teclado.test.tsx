@@ -6,11 +6,12 @@
 // à área visível (mesmo `useAlturaDoTeclado` da folha de resposta e da do
 // Financeiro), e a caixa em foco é trazida à vista dentro do corpo que rola.
 //
-// A folha de devolução vira janela CENTRADA a partir de `sm:`; por isso o
-// deslocamento vai por variável CSS lida só nas classes do celular, e não por
-// `bottom` inline (que venceria o `sm:bottom-auto` e esticaria a janela). O
-// jsdom não calcula layout: aqui se prova o contrato (variáveis + classes); a
-// medida de pixels foi feita no Chromium real.
+// Com teclado aberto, o modo centralizado `sm:` é adiado para `lg:` — senão,
+// no celular deitado (>= 640px), `sm:bottom-auto` e `sm:max-h-[85dvh]`
+// anulavam a subida. O deslocamento continua por variáveis CSS (nada de
+// `bottom`/`maxHeight` inline, que venceriam `lg:bottom-auto` no computador).
+// O jsdom não calcula layout: aqui se prova o contrato (variáveis + classes);
+// a medida de pixels foi feita no Chromium real.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -159,7 +160,7 @@ describe("SolicitarDevolucaoSheet com o teclado aberto", () => {
     );
   });
 
-  it("as classes do celular leem as variáveis e o desenho de janela (sm:) fica intacto", async () => {
+  it("com teclado aberto, sm: não anula a subida no celular deitado e lg: preserva o computador", async () => {
     mockTeclado = 320;
     mockVisivel = 480;
     await montar();
@@ -168,18 +169,27 @@ describe("SolicitarDevolucaoSheet com o teclado aberto", () => {
     expect(classes).toContain(
       "max-h-[min(92dvh,var(--altura-da-folha,92dvh))]",
     );
-    // a janela centrada no computador não lê o teclado
-    expect(classes).toContain("sm:bottom-auto");
-    expect(classes).toContain("sm:max-h-[85dvh]");
-    // e nada de `bottom`/`maxHeight` inline, que venceria o `sm:`
+    // sm: (>= 640px) anularia a subida no celular deitado
+    expect(classes).not.toContain("sm:bottom-auto");
+    expect(classes).not.toContain("sm:top-1/2");
+    expect(classes).not.toContain("sm:max-h-[85dvh]");
+    // a janela centrada no computador (>= 1024px) continua intacta
+    expect(classes).toContain("lg:bottom-auto");
+    expect(classes).toContain("lg:top-1/2");
+    expect(classes).toContain("lg:max-h-[85dvh]");
+    // e nada de `bottom`/`maxHeight` inline, que venceria o `lg:`
     expect(folha().style.bottom).toBe("");
     expect(folha().style.maxHeight).toBe("");
   });
 
-  it("sem teclado, não define variável nenhuma", async () => {
+  it("sem teclado, não define variável nenhuma e mantém o modo centralizado em sm:", async () => {
     await montar();
     expect(folha().style.getPropertyValue("--teclado-da-folha")).toBe("");
     expect(folha().style.getPropertyValue("--altura-da-folha")).toBe("");
+    const classes = folha().className.split(/\s+/);
+    expect(classes).toContain("sm:bottom-auto");
+    expect(classes).toContain("sm:top-1/2");
+    expect(classes).toContain("sm:max-h-[85dvh]");
   });
 
   it("ao focar a caixa de texto, ela é trazida à vista depois de ~150ms", async () => {

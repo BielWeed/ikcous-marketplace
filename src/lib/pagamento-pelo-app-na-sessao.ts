@@ -1,3 +1,4 @@
+import { assinarConfiguracaoDaLoja } from "@/config/configuracaoDaLoja";
 import { pagamentoOnlineLigado } from "@/lib/flags";
 import { useSyncExternalStore } from "react";
 
@@ -26,8 +27,10 @@ import { useSyncExternalStore } from "react";
 let recusadoPelaLoja = false;
 const ouvintes = new Set<() => void>();
 
-export function pagamentoPeloAppNaSessao(): boolean {
-  return !recusadoPelaLoja && pagamentoOnlineLigado();
+export function pagamentoPeloAppNaSessao(confirmadoNoBanco?: boolean): boolean {
+  if (recusadoPelaLoja) return false;
+  if (typeof confirmadoNoBanco === "boolean") return confirmadoNoBanco;
+  return pagamentoOnlineLigado();
 }
 
 /** O servidor recusou o pedido ou a cobrança porque a loja pausou o pagamento pelo app. */
@@ -45,16 +48,20 @@ export function esquecerRecusaDoPagamentoPeloApp(): void {
 
 function assinar(ouvinte: () => void): () => void {
   ouvintes.add(ouvinte);
+  const desassinarConfig =
+    typeof assinarConfiguracaoDaLoja === "function"
+      ? assinarConfiguracaoDaLoja(ouvinte)
+      : undefined;
   return () => {
     ouvintes.delete(ouvinte);
+    desassinarConfig?.();
   };
 }
 
-/** O pagamento pelo app vale nesta sessão? Re-renderiza quando a recusa chega. */
-export function usePagamentoPeloAppNaSessao(): boolean {
-  return useSyncExternalStore(
-    assinar,
-    pagamentoPeloAppNaSessao,
-    pagamentoPeloAppNaSessao,
-  );
+/** O pagamento pelo app vale nesta sessão? Re-renderiza quando a recusa ou a config do banco chega. */
+export function usePagamentoPeloAppNaSessao(
+  confirmadoNoBanco?: boolean,
+): boolean {
+  const ler = () => pagamentoPeloAppNaSessao(confirmadoNoBanco);
+  return useSyncExternalStore(assinar, ler, ler);
 }

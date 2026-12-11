@@ -18,12 +18,18 @@ import { aoIniciarAposAtualizacao } from "@/components/pwa/ao-iniciar-apos-atual
 import { applyThemeColor, branding } from "@/config/branding";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { instalarConsumidorDoAtalhoDoIcone } from "@/lib/atalho-do-icone";
-import { esquecerChaveDoPedidoDe } from "@/lib/chave-do-pedido";
+import {
+  esquecerChaveDoPedidoDe,
+  haChaveDoPedidoVigente,
+} from "@/lib/chave-do-pedido";
 import {
   destinoPosLogin,
+  entradaDoPainelEmManutencao,
+  idDeDevolucaoDoPainel,
   idDeEndereco,
   idDePedidoDoPainel,
   idDeProdutoDoPainel,
+  idDeUsuarioDoPainel,
   idDoDestinoPosLogin,
   painelSemContaPedeEntrada,
 } from "@/lib/destinoPosLogin";
@@ -53,6 +59,7 @@ import {
 import { esquecerReciboDeVisitanteDoCheckout } from "@/lib/recibo-do-checkout";
 import { esquecerRolagemDoProdutoAberto } from "@/lib/rolagemDaEntradaNova";
 import { rolarAoCatalogo } from "@/lib/rolar-ao-catalogo";
+import { uuidDeUsuarioValido } from "@/lib/uuid-valido";
 
 // Mesmo padrão de useUpdateCheck/recuperacao-chunk: o `define` mora no build;
 // fora dele (runner de teste), o app segue de pé.
@@ -94,12 +101,16 @@ import { useCacheWarmer } from "@/hooks/useCacheWarmer";
 import { useDeferredRender } from "@/hooks/useDeferredRender";
 import { useDescartarCodigoParaCadastro } from "@/hooks/useDescartarCodigoParaCadastro";
 import { useFavorites } from "@/hooks/useFavorites";
+import { useIrAoCarrinhoRelido } from "@/hooks/useIrAoCarrinhoRelido";
 import { useNetworkAdaptive } from "@/hooks/useNetworkAdaptive";
 import { usePredictiveNavigation } from "@/hooks/usePredictiveNavigation";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { useViewTransition } from "@/hooks/useViewTransition";
-import { consumirVoltarDaFolhaAntesDaGuarda } from "@/hooks/useVoltarFechaAFolha";
+import {
+  consumirVoltarDaFolhaAntesDaGuarda,
+  haFolhaDeVoltarAberta,
+} from "@/hooks/useVoltarFechaAFolha";
 import { useWebVitals } from "@/hooks/useWebVitals";
 
 function DeferredTabContent({
@@ -166,6 +177,16 @@ function TabWrapper({
     </div>
   );
 }
+
+// Abas principais da cliente rolam dentro do <TabWrapper>
+// (`.active-scroll-container`), enquanto `<main>` recebe `overflow-y-hidden`.
+const ABAS_PRINCIPAIS_CLIENTE: readonly View[] = [
+  "home",
+  "favorites",
+  "cart",
+  "orders",
+  "profile",
+];
 
 // Nome falado da tela principal ao trocar de tela (região de aviso do App).
 // As outras telas ficam sem nome: o aviso fica vazio.
@@ -276,7 +297,7 @@ function AdminAccessDenied({
 import { modoManutencao } from "@/config/configuracaoDaLoja";
 import { corPrimariaEfetiva } from "@/config/cor-da-loja";
 import { NOMES_DO_PAINEL, type TelaDoPainel } from "@/config/nomes-do-painel";
-import { TELAS_DE_ENTRADA } from "@/config/rotas";
+import { TELAS_COM_ID_NA_URL, TELAS_DE_ENTRADA } from "@/config/rotas";
 import { CartProvider } from "@/contexts/CartContext";
 import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { StoreProvider, useStore } from "@/contexts/StoreContext";
@@ -602,7 +623,11 @@ const getNavigationDirection = (
   if (from === "account-settings" && to === "profile") return "back";
   if (from === "user-profile" && to === "profile") return "back";
   if (from === "recently-viewed" && to === "profile") return "back";
-  if (from === "auth" && (to === "home" || to === "profile")) return "back";
+  if (
+    (from === "auth" || from === "login") &&
+    (to === "home" || to === "profile")
+  )
+    return "back";
   if (from === "admin" && to === "profile") return "back";
   if (from.startsWith("admin") && to === "profile") return "back";
 
@@ -622,18 +647,7 @@ const ADMIN_TABS_SET = new Set([
   "admin-settings",
 ]);
 
-const VIEWS_COM_ID_NA_URL = new Set<View>([
-  "product-detail",
-  "user-profile",
-  "order-details",
-  "admin-product-form",
-  "admin-coupon-form",
-  "admin-user-detail",
-  "admin-orders",
-  "admin-devolucoes",
-  "admin-push",
-  "address-form",
-]);
+const VIEWS_COM_ID_NA_URL = TELAS_COM_ID_NA_URL;
 
 const limparEstadoDoHistorico = (
   state: unknown,
@@ -669,18 +683,24 @@ const AppBadgeSynchronizer = React.memo(function AppBadgeSynchronizer() {
   return null;
 });
 
-// Entrega o carrinho ATUAL a quem só precisa LER no toque (handleQuickBuy),
-// sem inscrever o AppContent inteiro nas mudanças do carrinho -- o mesmo
-// motivo do AppBadgeSynchronizer acima.
+// Entrega o carrinho ATUAL e a releitura de catálogo a quem só precisa LER no
+// toque (handleQuickBuy), sem inscrever o AppContent inteiro nas mudanças do
+// carrinho -- o mesmo motivo do AppBadgeSynchronizer acima.
 const CarrinhoAtual = React.memo(function CarrinhoAtual({
   aoMudar,
+  aoRegistrarReleitura,
 }: {
   readonly aoMudar: (cart: readonly CartItem[]) => void;
+  readonly aoRegistrarReleitura: (ir: (depois: () => void) => void) => void;
 }) {
   const { cart } = useCartState();
+  const irAoCarrinhoRelido = useIrAoCarrinhoRelido();
   useEffect(() => {
     aoMudar(cart);
   }, [aoMudar, cart]);
+  useEffect(() => {
+    aoRegistrarReleitura(irAoCarrinhoRelido);
+  }, [aoRegistrarReleitura, irAoCarrinhoRelido]);
   return null;
 });
 
@@ -691,6 +711,7 @@ const AppContent = () => {
     adminStatus,
     adminVerificacaoFalhou,
     loading: authLoading,
+    restaurarDestinoGoogle,
   } = useAuth();
   const {
     products,
@@ -704,9 +725,26 @@ const AppContent = () => {
   const carrinhoAtualRef = useRef<readonly CartItem[]>([]);
   // Esvaziar o carrinho de novo não desfaz o início de outra compra.
   const carrinhoJaTeveItensRef = useRef(false);
+  const irAoCarrinhoRelidoRef = useRef<((ir: () => void) => void) | null>(null);
+  const comprandoRapidoRef = useRef(false);
+  const teveItensNaCompraRapidaRef = useRef(false);
+  const rodadaDeCompraRapidaRef = useRef(0);
+  const compraRapidaConsumidaRef = useRef(0);
+  const [compraRapidaPronta, setCompraRapidaPronta] = useState(0);
+  const guardarIrAoCarrinhoRelido = useCallback(
+    (ir: (depois: () => void) => void) => {
+      irAoCarrinhoRelidoRef.current = ir;
+    },
+    [],
+  );
   const guardarCarrinhoAtual = useCallback((cart: readonly CartItem[]) => {
     carrinhoAtualRef.current = cart;
-    if (cart?.length) carrinhoJaTeveItensRef.current = true;
+    if (cart?.length) {
+      carrinhoJaTeveItensRef.current = true;
+      if (comprandoRapidoRef.current) {
+        teveItensNaCompraRapidaRef.current = true;
+      }
+    }
   }, []);
   const {
     favorites,
@@ -722,9 +760,7 @@ const AppContent = () => {
   const [, setVisualBottomOffset] = useState(0);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
 
-  const isMainTab = ["home", "favorites", "cart", "orders", "profile"].includes(
-    currentView,
-  );
+  const isMainTab = ABAS_PRINCIPAIS_CLIENTE.includes(currentView);
   const [transitionScroll, setTransitionScroll] = useState({
     oldScroll: 0,
     newScroll: 0,
@@ -816,9 +852,10 @@ const AppContent = () => {
     if (pedido) {
       setCheckoutRetomadaId(pedido);
       setRetomadaDaRecarga(true);
-    } else if (!cargaNoCheckout) {
+    } else if (!cargaNoCheckout && !modoManutencao()) {
       // A página carregou FORA do checkout: um registro que sobrou na aba
-      // não tem mais tela para voltar.
+      // não tem mais tela para voltar. Em manutenção a vitrine não abre e o
+      // pedido pendente do checkout precisa sobreviver até a loja voltar.
       esquecerTodosOsPedidosPendentesDoCheckout();
       esquecerReciboDeVisitanteDoCheckout();
     }
@@ -853,6 +890,7 @@ const AppContent = () => {
   const [pendingNavigation, setPendingNavigation] = useState<{
     view: View;
     id?: string;
+    category?: string;
     // O aviso nasceu de um Voltar do aparelho: o navegador JÁ recuou para a
     // entrada de destino. "Descartar e Sair" não pode empurrar o destino de
     // novo (a pilha ganharia uma cópia e o Voltar seguinte reabriria o
@@ -1027,6 +1065,11 @@ const AppContent = () => {
   useLayoutEffect(() => {
     adminStatusRef.current = adminStatus;
   }, [adminStatus]);
+
+  const restaurarDestinoGoogleRef = useRef(restaurarDestinoGoogle);
+  useLayoutEffect(() => {
+    restaurarDestinoGoogleRef.current = restaurarDestinoGoogle;
+  }, [restaurarDestinoGoogle]);
 
   // Lido pelo Voltar do aparelho (syncWithUrl, "popstate"): uma retomada de
   // pagamento ainda ligada faz do checkout vazio uma tela com motivo de abrir.
@@ -1268,6 +1311,7 @@ const AppContent = () => {
         trocarEntradaDeLogin?: boolean;
         substituirEntrada?: boolean;
         abrirRecuperacao?: boolean;
+        category?: string;
       },
     ) => {
       // Pedido NO AR (caça 8, 03/11/2026): sair do checkout agora desmontaria a
@@ -1286,6 +1330,10 @@ const AppContent = () => {
         toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
         return;
       }
+      const categoriaDestino = view === "home" ? opts?.category : undefined;
+      const mesmaCategoriaNaHome =
+        categoriaDestino === undefined ||
+        selectedCategoryRef.current === categoriaDestino;
       setCheckoutRetomadaId(opts?.retomarPedidoId ?? null);
       setRetomadaDaRecarga(false);
       navegouAntesDaRecargaRef.current = true;
@@ -1304,12 +1352,15 @@ const AppContent = () => {
       // nunca desmontava o formulário, mas já tinha desligado a guarda.
       if (
         currentViewRef.current === view &&
-        selectedProductIdRef.current === (id || null)
+        selectedProductIdRef.current === (id || null) &&
+        mesmaCategoriaNaHome
       ) {
         cancelarPreloadPendente({ view, id });
-        const scrollContainer = view.startsWith("admin")
-          ? document.querySelector(".active-scroll-container")
-          : mainRef.current;
+        const scrollContainer =
+          view.startsWith("admin") || ABAS_PRINCIPAIS_CLIENTE.includes(view)
+            ? (document.querySelector(".active-scroll-container") ??
+              mainRef.current)
+            : mainRef.current;
         if (scrollContainer) {
           scrollContainer.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -1317,23 +1368,28 @@ const AppContent = () => {
       }
 
       if (bloquearSaidaDoFormularioRef.current && !bypassDirtyCheck) {
-        setPendingNavigation({ view, id });
+        setPendingNavigation({ view, id, category: categoriaDestino });
         return;
       }
 
       // Recarga: sair do checkout (toque do cliente — "Ver meus pedidos",
       // "Voltar", a aba) larga o pedido em pagamento, e entrar num checkout
       // NOVO (sem retomada) não pode herdar um registro que sobrou — senão o
-      // F5 do checkout novo cairia no pedido velho.
+      // F5 do checkout novo cairia no pedido velho. Em manutenção o checkout
+      // não está no ar, então navegar ali não apaga o pedido pendente.
       if (
-        view === "checkout"
+        !modoManutencao() &&
+        (view === "checkout"
           ? !opts?.retomarPedidoId
-          : currentViewRef.current === "checkout"
+          : currentViewRef.current === "checkout")
       ) {
         esquecerTodosOsPedidosPendentesDoCheckout();
       }
 
-      if (view === "checkout" || currentViewRef.current === "checkout") {
+      if (
+        !modoManutencao() &&
+        (view === "checkout" || currentViewRef.current === "checkout")
+      ) {
         esquecerReciboDeVisitanteDoCheckout();
       }
 
@@ -1433,10 +1489,25 @@ const AppContent = () => {
 
       // Handle click on same active tab/view (Scroll to Top)
       if (!isReallyDifferent) {
+        if (
+          targetView === "home" &&
+          categoriaDestino !== undefined &&
+          selectedCategoryRef.current !== categoriaDestino
+        ) {
+          cancelarPreloadPendente({ view: targetView, id });
+          handleCategoryChange(categoriaDestino);
+          if (categoriaDestino !== "Todas") {
+            rolarAoCatalogo();
+          }
+          return;
+        }
         cancelarPreloadPendente({ view: targetView, id });
-        const scrollContainer = targetView.startsWith("admin")
-          ? document.querySelector(".active-scroll-container")
-          : mainRef.current;
+        const scrollContainer =
+          targetView.startsWith("admin") ||
+          ABAS_PRINCIPAIS_CLIENTE.includes(targetView)
+            ? (document.querySelector(".active-scroll-container") ??
+              mainRef.current)
+            : mainRef.current;
         if (scrollContainer) {
           scrollContainer.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -1452,18 +1523,59 @@ const AppContent = () => {
       // abaixo continua valendo.
       if (!isDifferentView && targetView === "admin-devolucoes") {
         cancelarPreloadPendente({ view: targetView, id });
+        selectedProductIdRef.current = id || null;
         setSelectedProductId(id || null);
         const path = id ? `/${targetView}?id=${id}` : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          const nextState = { view: targetView, id, from: currView };
-          globalThis.history.pushState(nextState, "", path);
-          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
-            nextState,
-            targetView,
-            id,
-          );
+          const estadoAtual = globalThis.history.state;
+          const naMesmaRota = globalThis.location.pathname === `/${targetView}`;
+          if (!id && naMesmaRota) {
+            if (estadoAtual?.from === targetView) {
+              // Ficha aberta a partir da lista: devolve a entrada `?id=` em
+              // vez de empilhar `/admin-devolucoes` por cima (senão o Voltar
+              // seguinte reabria a ficha que acabou de ser fechada).
+              backOverrideRef.current = null;
+              setBackOverride(null);
+              if (bypassDirtyCheck) {
+                setIsAdminDirty(false);
+                bloquearSaidaDoFormularioRef.current = false;
+              }
+              globalThis.history.back();
+            } else {
+              // Ficha aberta por link direto ou outra tela: substitui `?id=`
+              // pela lista preservando o `from` original.
+              const nextState = { view: targetView, from: estadoAtual?.from };
+              globalThis.history.replaceState(nextState, "", path);
+              estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+                nextState,
+                targetView,
+                null,
+              );
+            }
+          } else if (id && naMesmaRota && estadoAtual?.id) {
+            // Trocar de ficha já aberta substitui `?id=` preservando o `from`.
+            const nextState = {
+              view: targetView,
+              id,
+              from: estadoAtual?.from ?? currView,
+            };
+            globalThis.history.replaceState(nextState, "", path);
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              nextState,
+              targetView,
+              id,
+            );
+          } else {
+            const nextState = { view: targetView, id, from: currView };
+            globalThis.history.pushState(nextState, "", path);
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              nextState,
+              targetView,
+              id,
+            );
+          }
         }
         return;
       }
@@ -1605,6 +1717,14 @@ const AppContent = () => {
           }
         }
 
+        if (targetView === "home" && categoriaDestino !== undefined) {
+          selectedCategoryRef.current = categoriaDestino;
+          setSelectedCategory(categoriaDestino);
+          if (categoriaDestino !== "Todas") {
+            rolarAoCatalogo();
+          }
+        }
+
         // Sync URL without full reload
         let path =
           targetView === "home" ? caminhoDaHomeRef.current() : `/${targetView}`;
@@ -1631,7 +1751,7 @@ const AppContent = () => {
           }
           // Só o login precisa saber se a tela de onde a pessoa saiu tem uma
           // entrada ANTES dela (ver a troca da entrada de login, abaixo).
-          if (targetView === "auth") {
+          if (targetView === "auth" || targetView === "login") {
             state.haEntradaAntes = Boolean(globalThis.history.state?.from);
           }
           // Depois do login a entrada /auth não pode ficar no histórico: o
@@ -1648,20 +1768,52 @@ const AppContent = () => {
           const entradaDoLogin = globalThis.history.state;
           const substituindoEntradaDeLogin =
             opts?.trocarEntradaDeLogin &&
-            ((fromView === "auth" &&
+            (((fromView === "auth" ||
+              fromView === "login" ||
+              /^\/(?:auth|login)\/?$/i.test(globalThis.location.pathname)) &&
               targetView !== "auth" &&
-              entradaDoLogin?.view === "auth") ||
+              targetView !== "login" &&
+              (entradaDoLogin?.view === "auth" ||
+                entradaDoLogin?.view === "login")) ||
               (fromView === "admin-login" &&
                 targetView !== "admin-login" &&
                 (entradaDoLogin?.view === "admin-login" ||
                   /^\/admin-login\/?$/i.test(globalThis.location.pathname))));
           if (substituindoEntradaDeLogin) {
-            state.from = entradaDoLogin?.from;
-            if (entradaDoLogin?.from === targetView) {
-              if (entradaDoLogin?.haEntradaAntes) state.loginTrocado = true;
-              else state.from = undefined;
+            if (entradaDoLogin?.retornoGoogle === true) {
+              // Retorno do Google: a entrada atrás de /auth é fora da loja
+              // (accounts.google.com). Garante uma base da loja antes do
+              // destino (ou o Home Trap se o destino já for a vitrine) para
+              // que o Voltar do celular fique dentro da loja.
+              if (targetView === "home") {
+                state.from = undefined;
+                state.trap = true;
+                globalThis.history.replaceState(
+                  { view: "home", trap: true, isBase: true },
+                  "",
+                  path,
+                );
+                globalThis.history.pushState(state, "", path);
+              } else {
+                state.from = "home";
+                globalThis.history.replaceState(
+                  { view: "home" },
+                  "",
+                  caminhoDaHomeRef.current(),
+                );
+                globalThis.history.pushState(state, "", path);
+              }
+            } else {
+              state.from = entradaDoLogin?.from;
+              if (entradaDoLogin?.from === targetView) {
+                if (entradaDoLogin?.haEntradaAntes) state.loginTrocado = true;
+                else {
+                  state.from = undefined;
+                  state.loginTrocadoSemOrigem = true;
+                }
+              }
+              globalThis.history.replaceState(state, "", path);
             }
-            globalThis.history.replaceState(state, "", path);
           } else if (
             fromView === "profile" &&
             targetView === "auth" &&
@@ -1685,6 +1837,14 @@ const AppContent = () => {
             // toma a entrada dela, para o Voltar não deixar um cart duplicado.
             // Vale pelo endereço, não por `state.view`: o carrinho aberto direto
             // (atalho do ícone, aviso de carrinho esquecido) entra sem `view`.
+            globalThis.history.replaceState(state, "", path);
+          } else if (
+            fromView === "checkout" &&
+            targetView !== "checkout" &&
+            globalThis.history.state?.modal === "checkout-enviando"
+          ) {
+            // A guarda do envio ficou no topo após concluir o pedido: o destino
+            // ocupa o lugar dela para não deixar entradas extras de /checkout.
             globalThis.history.replaceState(state, "", path);
           } else if (opts?.substituirEntrada) {
             // A seta Voltar sem tela de origem (link direto, aviso do
@@ -1805,6 +1965,7 @@ const AppContent = () => {
       saveCurrentScroll,
       cargaNoCheckout,
       cancelarPreloadPendente,
+      handleCategoryChange,
     ],
   );
 
@@ -1941,8 +2102,8 @@ const AppContent = () => {
   // recarregar apagaria o que a lojista digitou e não salvou).
   useEffect(() => {
     return instalarConsumidorDoAtalhoDoIcone({
-      navegar: (view) => {
-        void handleNavigate(view);
+      navegar: (view, id, opcoes) => {
+        void handleNavigate(view, id, false, opcoes);
       },
     });
   }, [handleNavigate]);
@@ -2047,6 +2208,12 @@ const AppContent = () => {
     // `history.back()` quando o TOPO do histórico foi de fato empurrado por
     // um override (`state.modal` presente); qualquer outro override (como o
     // de sucesso/pagamento) cai no caminho de sempre, mais abaixo.
+    if (globalThis.history.state?.folhaDePolitica === true) {
+      swipeBackActiveRef.current = false;
+      globalThis.history.back();
+      return;
+    }
+
     if (backOverrideRef.current && globalThis.history.state?.modal) {
       globalThis.history.back();
       globalThis.scrollTo(0, 0);
@@ -2137,18 +2304,30 @@ const AppContent = () => {
       // idempotência própria é necessária: se a chamada #1 tiver sido engolida
       // (transição travada, guarda com ref defasado), `history.state` continua
       // sendo o do login e a chamada #2 refaz o trabalho sozinha.
+      restaurarDestinoGoogleRef.current?.();
       let estadoNoLogin = globalThis.history.state;
       const conta = userRef.current;
+      const emManutencaoAgora = modoManutencao();
       const veioDoPainel =
-        globalThis.location.pathname === "/auth" &&
+        /^\/(?:auth|login)\/?$/i.test(globalThis.location.pathname) &&
         new URLSearchParams(globalThis.location.search).get("origem") ===
           "painel";
+      const destinoComEstadoAtual = destinoPosLogin(estadoNoLogin, {
+        emManutencao: emManutencaoAgora,
+      });
       if (!veioDoPainel || !conta) {
         retornoDaRecuperacaoRef.current = null;
       } else if (origem === "recuperacao") {
         retornoDaRecuperacaoRef.current = conta.id;
       } else if (redefinicaoEmCursoRef.current === conta.id) {
         return;
+      } else if (
+        emManutencaoAgora &&
+        estadoNoLogin?.retornoGoogle !== true &&
+        destinoComEstadoAtual !== null &&
+        !destinoComEstadoAtual.startsWith("admin")
+      ) {
+        retornoDaRecuperacaoRef.current = conta.id;
       }
 
       if (conta && retornoDaRecuperacaoRef.current === conta.id) {
@@ -2168,8 +2347,15 @@ const AppContent = () => {
         globalThis.history.replaceState(estadoNoLogin, "");
       }
 
-      const destino = destinoPosLogin(estadoNoLogin);
-      if (destino !== null) {
+      const destinoCalculado = destinoPosLogin(estadoNoLogin, {
+        emManutencao: emManutencaoAgora,
+      });
+      if (destinoCalculado !== null) {
+        const destino =
+          estadoNoLogin?.retornoGoogle === true &&
+          destinoCalculado.startsWith("admin")
+            ? "profile"
+            : destinoCalculado;
         // O `id` do perfil pedido segue no state do login (o gate grava
         // {view:"auth", id, requested}) e precisa ser lido AQUI, antes de
         // `handleNavigate` sobrescrever o state com o pushState do destino.
@@ -2195,6 +2381,10 @@ const AppContent = () => {
 
   const handleAdminLoginSuccess = useCallback(() => {
     handleNavigate("admin", undefined, false, { trocarEntradaDeLogin: true });
+  }, [handleNavigate]);
+
+  const handleAcessarPainel = useCallback(() => {
+    void handleNavigate("admin");
   }, [handleNavigate]);
 
   const handleAdminUserDetailBack = useCallback(() => {
@@ -2435,7 +2625,13 @@ const AppContent = () => {
       // a pessoa que reabre o app em `/` com a troca de senha pela metade
       // cairia logada, sem ter trocado a senha esquecida.
       if (globalThis.location.pathname !== "/auth") {
-        globalThis.history.replaceState({ view: "auth" }, "", "/auth");
+        // Preserva query e hash (#access_token=...&type=recovery ou ?code=...)
+        // até o cliente de autenticação concluir o consumo do link.
+        globalThis.history.replaceState(
+          { view: "auth" },
+          "",
+          `/auth${globalThis.location.search}${globalThis.location.hash}`,
+        );
       }
       setCurrentView("auth");
     }
@@ -2451,7 +2647,15 @@ const AppContent = () => {
       // O endereço também vai para /auth: a sincronização com a URL (efeito
       // logo abaixo) lê o caminho e, fora de /auth, devolveria a vitrine.
       if (globalThis.location.pathname !== "/auth") {
-        globalThis.history.replaceState({ view: "auth" }, "", "/auth");
+        const origemPainel =
+          linkDeRecuperacaoVencido &&
+          new URLSearchParams(globalThis.location.search).get("origem") ===
+            "painel";
+        globalThis.history.replaceState(
+          { view: "auth" },
+          "",
+          origemPainel ? "/auth?origem=painel" : "/auth",
+        );
       }
       setCurrentView("auth");
     }
@@ -2463,7 +2667,10 @@ const AppContent = () => {
     // navegador, mais abaixo). O padrão é "efeito" de propósito — reproduz
     // o comportamento de antes de este parâmetro existir, para qualquer
     // chamada futura que não o informe.
-    const syncWithUrl = (origem: "popstate" | "efeito" = "efeito") => {
+    const syncWithUrl = (
+      origem: "popstate" | "efeito" = "efeito",
+      viaBackOverride = false,
+    ) => {
       saveCurrentScroll();
       let path = (
         globalThis.location.pathname.slice(1) || "home"
@@ -2507,24 +2714,42 @@ const AppContent = () => {
           !authLoading &&
           !user
         ) {
-          // O endereço em edição precisa atravessar o login com seu id.
-          // Se o parâmetro for inválido, o destino seguro continua o Perfil,
-          // não o formulário sem id (que é de cadastro).
-          const idDoEndereco =
-            targetView === "address-form"
-              ? idDeEndereco(
-                  new URLSearchParams(globalThis.location.search).get("id"),
-                )
-              : undefined;
+          const pedida = targetView;
+          const idBruto = new URLSearchParams(globalThis.location.search).get(
+            "id",
+          );
+          let estadoDoLogin: Record<string, unknown> = { view: "auth" };
+          if (pedida === "account-settings" || pedida === "profile") {
+            estadoDoLogin = { view: "auth", requested: pedida };
+          } else if (pedida === "address-form") {
+            // Sem `?id=` é cadastro de endereço novo; com `?id=` válido retoma
+            // a edição. Com `?id=` presente mas inválido, mantém a guarda e cai
+            // no Perfil para não transformar edição quebrada em cadastro novo.
+            if (idBruto === null) {
+              estadoDoLogin = { view: "auth", requested: "address-form" };
+            } else {
+              const idDoEndereco = idDeEndereco(idBruto);
+              if (idDoEndereco !== undefined) {
+                estadoDoLogin = {
+                  view: "auth",
+                  requested: "address-form",
+                  id: idDoEndereco,
+                };
+              }
+            }
+          } else if (pedida === "user-profile") {
+            const idDoPerfil = uuidDeUsuarioValido(idBruto);
+            if (idDoPerfil !== undefined) {
+              estadoDoLogin = {
+                view: "auth",
+                requested: "user-profile",
+                id: idDoPerfil,
+              };
+            }
+          }
           targetView = "auth";
           if (globalThis.location.pathname !== "/auth") {
-            globalThis.history.replaceState(
-              idDoEndereco === undefined
-                ? { view: "auth" }
-                : { view: "auth", requested: "address-form", id: idDoEndereco },
-              "",
-              "/auth",
-            );
+            globalThis.history.replaceState(estadoDoLogin, "", "/auth");
           }
         }
 
@@ -2535,9 +2760,9 @@ const AppContent = () => {
         if (painelSemContaPedeEntrada(targetView, { authLoading, user })) {
           const pedida = targetView;
           // O `?id=` do aviso some com a troca da URL por `/auth` logo abaixo
-          // (os parâmetros só são lidos mais adiante): lê AQUI, antes. Só a
-          // ficha de pedido (só se for um uuid, `idDePedidoDoPainel`) e o
-          // produto em edição (idem, `idDeProdutoDoPainel`) o usam;
+          // (os parâmetros só são lidos mais adiante): lê AQUI, antes. Só as
+          // fichas com UUID (`admin-orders`, `admin-product-form`,
+          // `admin-devolucoes` e `admin-user-detail`) o usam;
           // `handleAuthSuccess` o devolve à mesma tela e a entrada de login
           // é substituída pelo destino, então o id não fica guardado.
           const idDaUrl = new URLSearchParams(globalThis.location.search).get(
@@ -2548,6 +2773,10 @@ const AppContent = () => {
             idDaTela = idDePedidoDoPainel(idDaUrl);
           } else if (pedida === "admin-product-form") {
             idDaTela = idDeProdutoDoPainel(idDaUrl);
+          } else if (pedida === "admin-devolucoes") {
+            idDaTela = idDeDevolucaoDoPainel(idDaUrl);
+          } else if (pedida === "admin-user-detail") {
+            idDaTela = idDeUsuarioDoPainel(idDaUrl);
           }
           targetView = "auth";
           if (globalThis.location.pathname !== "/auth") {
@@ -2618,7 +2847,7 @@ const AppContent = () => {
         // insatisfazível bem no caminho que ela existe para cobrir (apertar
         // Voltar do navegador até cair em `/auth` já logado).
         if (
-          targetView === "auth" &&
+          (targetView === "auth" || targetView === "login") &&
           !authLoading &&
           user &&
           !isPasswordRecovery &&
@@ -2626,13 +2855,89 @@ const AppContent = () => {
           redefinicaoEmCursoRef.current !== user.id &&
           (origem === "popstate" || !isTransitioningRef.current)
         ) {
-          targetView = "profile";
-          if (globalThis.location.pathname !== "/profile") {
-            globalThis.history.replaceState(
-              { view: "profile" },
-              "",
-              "/profile",
-            );
+          if (origem === "efeito") {
+            restaurarDestinoGoogleRef.current?.();
+          }
+          const emManutencaoAgora = modoManutencao();
+          const estadoNoLogin =
+            origem === "efeito" ? globalThis.history.state : null;
+          const veioDoGoogle = estadoNoLogin?.retornoGoogle === true;
+          const veioDoPainelNaUrl =
+            origem === "efeito" &&
+            !veioDoGoogle &&
+            new URLSearchParams(globalThis.location.search).get("origem") ===
+              "painel";
+          const destinoCalculado =
+            origem === "efeito"
+              ? (destinoPosLogin(estadoNoLogin, {
+                  emManutencao: emManutencaoAgora,
+                }) ?? "profile")
+              : "profile";
+          if (
+            emManutencaoAgora &&
+            veioDoPainelNaUrl &&
+            !destinoCalculado.startsWith("admin") &&
+            adminStatus === "unknown" &&
+            !adminVerificacaoFalhou
+          ) {
+            return;
+          }
+          const destino =
+            veioDoGoogle && destinoCalculado.startsWith("admin")
+              ? "profile"
+              : emManutencaoAgora &&
+                  veioDoPainelNaUrl &&
+                  !destinoCalculado.startsWith("admin") &&
+                  isAdmin
+                ? "admin"
+                : destinoCalculado;
+          const idDoDestino =
+            origem === "efeito"
+              ? idDoDestinoPosLogin(destino, estadoNoLogin)
+              : undefined;
+          const pathDestino =
+            destino === "home"
+              ? caminhoDaHomeRef.current()
+              : VIEWS_COM_ID_NA_URL.has(destino) && idDoDestino
+                ? `/${destino}?id=${idDoDestino}`
+                : `/${destino}`;
+          targetView = destino;
+          if (
+            globalThis.location.pathname + globalThis.location.search !==
+              pathDestino ||
+            veioDoGoogle
+          ) {
+            if (veioDoGoogle && destino !== "home") {
+              globalThis.history.replaceState(
+                { view: "home" },
+                "",
+                caminhoDaHomeRef.current(),
+              );
+              globalThis.history.pushState(
+                idDoDestino === undefined
+                  ? { view: destino, from: "home" }
+                  : { view: destino, id: idDoDestino, from: "home" },
+                "",
+                pathDestino,
+              );
+            } else {
+              const novoEstado: Record<string, unknown> =
+                idDoDestino === undefined
+                  ? { view: destino }
+                  : { view: destino, id: idDoDestino };
+              if (origem === "efeito" && !veioDoGoogle && estadoNoLogin?.from) {
+                novoEstado.from = estadoNoLogin.from;
+                if (estadoNoLogin.from === destino) {
+                  if (estadoNoLogin.haEntradaAntes) {
+                    novoEstado.loginTrocado = true;
+                  } else {
+                    novoEstado.from = undefined;
+                    novoEstado.loginTrocadoSemOrigem = true;
+                  }
+                }
+              }
+              globalThis.history.replaceState(novoEstado, "", pathDestino);
+            }
           }
         }
 
@@ -2646,6 +2951,8 @@ const AppContent = () => {
         // (recarga com pedido guardado) e o toque em "Finalizar compra" não
         // passam por aqui, e quem já está no checkout (tela de pagamento ou de
         // sucesso, com o carrinho já esvaziado) nunca é expulsa dele.
+        let veioDeCheckoutVazio = false;
+        let checkoutVazioTinhaEntradaAntes = false;
         if (
           targetView === "checkout" &&
           origem === "popstate" &&
@@ -2653,8 +2960,24 @@ const AppContent = () => {
           carrinhoAtualRef.current.length === 0 &&
           checkoutRetomadaIdRef.current === null
         ) {
+          const estadoOriginalDoCheckout = globalThis.history.state;
+          veioDeCheckoutVazio = true;
+          checkoutVazioTinhaEntradaAntes = Boolean(
+            estadoOriginalDoCheckout?.from ||
+              estadoOriginalDoCheckout?.modal === "checkout-enviando",
+          );
           targetView = "cart";
-          globalThis.history.replaceState({ view: "cart" }, "", "/cart");
+          globalThis.history.replaceState(
+            {
+              view: "cart",
+              checkoutVazioTrocado: true,
+              ...(checkoutVazioTinhaEntradaAntes
+                ? { from: "cart", checkoutVazioComOrigem: true }
+                : {}),
+            },
+            "",
+            "/cart",
+          );
         }
 
         const urlParams = new URLSearchParams(globalThis.location.search);
@@ -2675,7 +2998,7 @@ const AppContent = () => {
         }
         const queryId = urlParams.get("id");
         const stateId = globalThis.history.state?.id;
-        const nextSelectedProductId =
+        let nextSelectedProductId =
           queryId ||
           stateId ||
           (targetView !== "product-detail" &&
@@ -2706,13 +3029,15 @@ const AppContent = () => {
             targetView === "favorites" ||
             targetView === "search") &&
           currentViewRef.current === "product-detail";
-        const finalSelectedProductId = isGoingBackToHomeFromProduct
+        let finalSelectedProductId = isGoingBackToHomeFromProduct
           ? null
           : nextSelectedProductId;
 
         // Recarga: o Voltar do navegador que sai do checkout larga o pedido
-        // em pagamento — a mesma limpeza da saída por `handleNavigate`.
+        // em pagamento — a mesma limpeza da saída por `handleNavigate`. Em
+        // manutenção o checkout não está no ar, então não apaga o pedido.
         if (
+          !modoManutencao() &&
           origem === "popstate" &&
           currentViewRef.current === "checkout" &&
           targetView !== "checkout"
@@ -2726,21 +3051,104 @@ const AppContent = () => {
           currentViewRef.current === targetView &&
           selectedProductIdRef.current === finalSelectedProductId
         ) {
-          // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
-          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
-            globalThis.history.state,
-            targetView,
-            finalSelectedProductId,
-          );
-          if (origem === "popstate") {
+          const estadoAnterior = estadoAtualDoHistoricoRef.current;
+          const estadoNovo = globalThis.history.state;
+          const mesmaTelaSemCamada =
+            origem === "popstate" &&
+            !viaBackOverride &&
+            !haFolhaDeVoltarAberta() &&
+            estadoAnterior?.view === targetView &&
+            (estadoAnterior?.id ?? null) === (finalSelectedProductId ?? null) &&
+            estadoNovo?.folhaDePolitica !== true &&
+            !estadoNovo?.modal;
+
+          // Voltar físico/gesto do celular sobre entradas repetidas do
+          // checkout vazio / carrinho depois de concluir um pedido: pula as
+          // entradas duplicadas até a tela anterior (ou troca pela Home se não
+          // houver tela anterior da loja), evitando toques mortos.
+          if (
+            mesmaTelaSemCamada &&
+            targetView === "cart" &&
+            (veioDeCheckoutVazio ||
+              estadoAnterior?.checkoutVazioTrocado === true)
+          ) {
+            const temEntradaAnteriorNaLoja = veioDeCheckoutVazio
+              ? checkoutVazioTinhaEntradaAntes
+              : estadoNovo?.checkoutVazioComOrigem === true ||
+                Boolean(estadoNovo?.from);
+            if (temEntradaAnteriorNaLoja) {
+              estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+                estadoNovo,
+                targetView,
+                finalSelectedProductId,
+              );
+              cancelarPreloadPendente({
+                view: targetView,
+                id: finalSelectedProductId ?? undefined,
+              });
+              globalThis.history.back();
+              return;
+            }
+            targetView = "home";
+            nextSelectedProductId = null;
+            finalSelectedProductId = null;
+            globalThis.history.replaceState(
+              { view: "home" },
+              "",
+              caminhoDaHomeRef.current(),
+            );
+          } else if (
+            mesmaTelaSemCamada &&
+            estadoAnterior?.loginTrocado === true &&
+            estadoNovo?.loginTrocado !== true
+          ) {
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              estadoNovo,
+              targetView,
+              finalSelectedProductId,
+            );
             cancelarPreloadPendente({
               view: targetView,
               id: finalSelectedProductId ?? undefined,
             });
+            globalThis.history.back();
+            return;
+          } else if (
+            mesmaTelaSemCamada &&
+            estadoAnterior?.loginTrocadoSemOrigem === true &&
+            estadoNovo?.loginTrocadoSemOrigem !== true &&
+            targetView !== "home"
+          ) {
+            if (!modoManutencao() && currentViewRef.current === "checkout") {
+              navegouAntesDaRecargaRef.current = true;
+              esquecerTodosOsPedidosPendentesDoCheckout();
+              esquecerReciboDeVisitanteDoCheckout();
+            }
+            targetView = "home";
+            nextSelectedProductId = null;
+            finalSelectedProductId = null;
+            globalThis.history.replaceState(
+              { view: "home" },
+              "",
+              caminhoDaHomeRef.current(),
+            );
           } else {
-            isTransitioningRef.current = false;
+            // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              estadoNovo,
+              targetView,
+              finalSelectedProductId,
+            );
+            if (origem === "popstate") {
+              cancelarPreloadPendente({
+                view: targetView,
+                id: finalSelectedProductId ?? undefined,
+              });
+            } else {
+              isTransitioningRef.current = false;
+            }
+            return;
           }
-          return;
         }
 
         if (origem === "popstate") {
@@ -2960,6 +3368,7 @@ const AppContent = () => {
       //      é barrado (envio no ar), a sequência não muda e o caminho segue
       //      como sempre.
       let overrideComecouNavegacao = false;
+      const usouBackOverride = Boolean(backOverrideRef.current);
       if (backOverrideRef.current) {
         console.log("[App] Intercepting popstate via backOverrideRef");
         isTransitioningRef.current = true;
@@ -3027,7 +3436,7 @@ const AppContent = () => {
       }
 
       // 3. Sync state with current URL (a menos que o override já navegou)
-      if (!overrideComecouNavegacao) syncWithUrl("popstate");
+      if (!overrideComecouNavegacao) syncWithUrl("popstate", usouBackOverride);
 
       // Reset to forward for next transitions
       const resetTimerId = setTimeout(() => {
@@ -3049,6 +3458,7 @@ const AppContent = () => {
     user,
     isAdmin,
     adminStatus,
+    adminVerificacaoFalhou,
     isPasswordRecovery,
     startTransition,
     isTransitionSupported,
@@ -3337,8 +3747,65 @@ const AppContent = () => {
     [addToCart],
   );
 
+  const userIdParaCompraRapidaRef = useRef<string | null>(null);
+  useEffect(() => {
+    userIdParaCompraRapidaRef.current = user?.id ?? null;
+  }, [user?.id]);
+
+  // Se a cliente sair da tela (ou abrir outro produto) enquanto a releitura do
+  // "Comprar" está em curso, cancela o pulo para não arrastá-la ao checkout.
+  useEffect(() => {
+    if (!comprandoRapidoRef.current) return;
+    rodadaDeCompraRapidaRef.current += 1;
+    comprandoRapidoRef.current = false;
+    teveItensNaCompraRapidaRef.current = false;
+  }, [currentView, selectedProductId]);
+
+  // Decide ir ao checkout no commit SEGUINTE ao fim da releitura, depois que
+  // `CarrinhoAtual` já refletiu o carrinho atualizado em `carrinhoAtualRef`.
+  useEffect(() => {
+    if (
+      compraRapidaPronta === 0 ||
+      compraRapidaPronta === compraRapidaConsumidaRef.current
+    ) {
+      return;
+    }
+    compraRapidaConsumidaRef.current = compraRapidaPronta;
+    const estavaEmCurso = comprandoRapidoRef.current;
+    const teveItens = teveItensNaCompraRapidaRef.current;
+    comprandoRapidoRef.current = false;
+    teveItensNaCompraRapidaRef.current = false;
+    if (!estavaEmCurso) return;
+    // Se a releitura removeu tudo (item pausado ou esgotado), não abre um
+    // checkout vazio — o CartContext já avisou a cliente.
+    if (teveItens && carrinhoAtualRef.current.length === 0) return;
+    void handleNavigate("checkout");
+  }, [compraRapidaPronta, handleNavigate]);
+
+  const irAoCheckoutDepoisDeReler = useCallback(() => {
+    // Pedido em curso: não relê para não girar a chave do pedido (mesma regra
+    // do botão Finalizar compra em CartView.tsx).
+    if (haChaveDoPedidoVigente(userIdParaCompraRapidaRef.current)) {
+      void handleNavigate("checkout");
+      return;
+    }
+    const reler = irAoCarrinhoRelidoRef.current;
+    if (!reler) {
+      void handleNavigate("checkout");
+      return;
+    }
+    comprandoRapidoRef.current = true;
+    teveItensNaCompraRapidaRef.current = carrinhoAtualRef.current.length > 0;
+    const minhaRodada = ++rodadaDeCompraRapidaRef.current;
+    reler(() => {
+      if (rodadaDeCompraRapidaRef.current !== minhaRodada) return;
+      setCompraRapidaPronta((n) => n + 1);
+    });
+  }, [handleNavigate]);
+
   const handleQuickBuy = useCallback(
     (product: Product, variantId?: string) => {
+      if (comprandoRapidoRef.current) return;
       // Caça 30 (06/11): com a última unidade JÁ no carrinho o addToCart
       // recusa a segunda e avisa "1 unidade em estoque" em vermelho, e o
       // checkout abria com o aviso por cima. Linha que já está no limite do
@@ -3361,7 +3828,7 @@ const AppContent = () => {
           carrinho.filter((item) => chaveDoItem(item) !== chave),
         );
         if (linha.quantity >= cabe) {
-          handleNavigate("checkout");
+          irAoCheckoutDepoisDeReler();
           return;
         }
       }
@@ -3369,10 +3836,10 @@ const AppContent = () => {
       // Esgotado de verdade (nada entrou e a linha não está no carrinho): fica
       // na vitrine com o aviso do addToCart, em vez de abrir um checkout vazio.
       if (entrou <= 0 && !linha) return;
-      handleNavigate("checkout");
       if (entrou > 0) haptic.success();
+      irAoCheckoutDepoisDeReler();
     },
-    [addToCart, handleNavigate],
+    [addToCart, irAoCheckoutDepoisDeReler],
   );
 
   const renderCustomerSecondaryView = () => {
@@ -3459,6 +3926,7 @@ const AppContent = () => {
               // anterior atravessam para a tela do novo.
               key: `product-detail-${product.id}`,
               product: product,
+              jaConferidoNaRede: !getProductById(products, product.id),
               // Pelos ids guardados, como o toque decide: `favorites` só tem o
               // que o catálogo já trouxe, e o produto lido sozinho ficaria vazio.
               isFavorite: isFavorite(product.id),
@@ -3636,19 +4104,23 @@ const AppContent = () => {
     }
   };
 
+  const emManutencaoDoCliente =
+    modoManutencao() &&
+    !currentView.startsWith("admin") &&
+    !entradaDoPainelEmManutencao(
+      currentView,
+      globalThis.history.state,
+      globalThis.location.search,
+    );
+
   const renderCustomerContent = () => {
-    if (modoManutencao() && currentView !== "admin-login") {
-      // Sem sessão, a entrada pelo painel usa /auth e guarda o destino em
-      // `requested`. O /auth aberto pela vitrine continua em manutenção.
-      const entrada = currentView === "auth" ? globalThis.history.state : null;
-      const destino = entrada?.requested;
-      if (
-        entrada?.view !== "auth" ||
-        typeof destino !== "string" ||
-        !destino.startsWith("admin")
-      ) {
-        return <MaintenanceView whatsappDaLoja={config.whatsappNumber} />;
-      }
+    if (emManutencaoDoCliente) {
+      return (
+        <MaintenanceView
+          whatsappDaLoja={config.whatsappNumber}
+          onAcessarPainel={isAdmin ? handleAcessarPainel : undefined}
+        />
+      );
     }
 
     const adminViews: View[] = [
@@ -3725,6 +4197,14 @@ const AppContent = () => {
     else if (currentView === "cart" || currentView === "orders")
       activeTabIdx = 2;
     else if (currentView === "profile") activeTabIdx = 3;
+
+    // A key troca junto com a tela (e com o id nas telas parametrizadas) para
+    // que navegar para outra tela secundária depois de um erro monte um limite
+    // limpo, sem ficar preso no erro anterior nem desmontar SearchView quando
+    // selectedProductId zera ao voltar de product-detail.
+    const chaveDaTelaSecundaria = VIEWS_COM_ID_NA_URL.has(currentView)
+      ? `${currentView}:${selectedProductId ?? ""}`
+      : currentView;
 
     return (
       <div className="relative flex size-full min-h-full flex-1 flex-col">
@@ -4018,7 +4498,13 @@ const AppContent = () => {
                   currentView,
                 )}
               >
-                {renderCustomerSecondaryView()}
+                <LocalErrorBoundary
+                  key={chaveDaTelaSecundaria}
+                  variante="cliente"
+                  telaAtiva={!isMainTab}
+                >
+                  {renderCustomerSecondaryView()}
+                </LocalErrorBoundary>
               </PaginaDoComputador>
             </div>
           )
@@ -4036,7 +4522,13 @@ const AppContent = () => {
                   currentView,
                 )}
               >
-                {renderCustomerSecondaryView()}
+                <LocalErrorBoundary
+                  key={chaveDaTelaSecundaria}
+                  variante="cliente"
+                  telaAtiva={!isMainTab}
+                >
+                  {renderCustomerSecondaryView()}
+                </LocalErrorBoundary>
               </PaginaDoComputador>
             </SecondaryViewMotionShell>
           </React.Suspense>
@@ -4089,7 +4581,10 @@ const AppContent = () => {
         {NOME_DA_TELA.get(currentView) ?? ""}
       </div>
       <AppBadgeSynchronizer />
-      <CarrinhoAtual aoMudar={guardarCarrinhoAtual} />
+      <CarrinhoAtual
+        aoMudar={guardarCarrinhoAtual}
+        aoRegistrarReleitura={guardarIrAoCarrinhoRelido}
+      />
       {/* Barra de rota SOB DEMANDA: o Suspense só monta depois que a
           primeira navegação pedir a barra (barraDeRotaJaPedida), para não
           pedir o chunk das animações no boot por conta própria (F1). Depois
@@ -4102,7 +4597,7 @@ const AppContent = () => {
           <RouteLoadingProgress active={isRouteLoading} />
         </React.Suspense>
       )}
-      {!currentView.startsWith("admin") && (
+      {!currentView.startsWith("admin") && !emManutencaoDoCliente && (
         // Componente (não div literal): é este elemento o stacking context
         // que compete na raiz contra o sheet portalado no body — o degrau
         // transitório do toast mora nele (ver BarraSuperiorCliente.tsx).
@@ -4233,7 +4728,7 @@ const AppContent = () => {
         )}
       </main>
 
-      {currentView === "home" && !isKeyboardOpen && (
+      {currentView === "home" && !isKeyboardOpen && !emManutencaoDoCliente && (
         <React.Suspense fallback={null}>
           <CartReminder
             onAction={() => handleNavigate("cart")}
@@ -4242,36 +4737,41 @@ const AppContent = () => {
         </React.Suspense>
       )}
 
-      {!currentView.startsWith("admin") && !isKeyboardOpen && (
-        <>
-          <React.Suspense fallback={null}>
-            <PushNotificationBanner
-              currentView={currentView}
-              isKeyboardOpen={isKeyboardOpen}
-              onVisibleChange={setConviteVisivel}
-            />
-          </React.Suspense>
-          {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
+      {!currentView.startsWith("admin") &&
+        !isKeyboardOpen &&
+        !emManutencaoDoCliente && (
+          <>
+            <React.Suspense fallback={null}>
+              <PushNotificationBanner
+                currentView={currentView}
+                isKeyboardOpen={isKeyboardOpen}
+                onVisibleChange={setConviteVisivel}
+              />
+            </React.Suspense>
+            {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
                 safe-area + fundo, e as mesmas classes md: da barra real,
                 para o desktop não ver a faixa virar pílula): a barra é
                 fixed e não salta, mas sem reserva o toque no lugar do
                 carrinho cedia no card por baixo durante a janela do chunk
                 (achado b3 do laudo). As classes são cópia literal do
                 <nav> de BottomNav.tsx — se ele mudar, este fallback muda. */}
-          <React.Suspense
-            fallback={
-              <nav
-                aria-label="Navegação principal"
-                className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
-              >
-                <div className="h-[64px]" />
-              </nav>
-            }
-          >
-            <BottomNav currentView={currentView} onNavigate={handleNavigate} />
-          </React.Suspense>
-        </>
-      )}
+            <React.Suspense
+              fallback={
+                <nav
+                  aria-label="Navegação principal"
+                  className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
+                >
+                  <div className="h-[64px]" />
+                </nav>
+              }
+            >
+              <BottomNav
+                currentView={currentView}
+                onNavigate={handleNavigate}
+              />
+            </React.Suspense>
+          </>
+        )}
 
       <AlertDialog
         open={!!pendingNavigation}
@@ -4348,6 +4848,9 @@ const AppContent = () => {
                       pendingNavigation.view,
                       pendingNavigation.id,
                       true,
+                      pendingNavigation.category !== undefined
+                        ? { category: pendingNavigation.category }
+                        : undefined,
                     );
                   }
                   setPendingNavigation(null);

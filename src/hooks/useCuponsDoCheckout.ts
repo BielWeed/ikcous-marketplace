@@ -41,6 +41,7 @@ interface Parametros {
 }
 
 const PAUSA_DO_SUBTOTAL_MS = 400;
+const INTERVALO_VOLTA_A_ABA_MS = 20_000;
 
 /** Cliente sem Supabase (build sem banco, dublês de teste): nem tenta. */
 function semCliente(): boolean {
@@ -61,56 +62,77 @@ export function useCuponsDoCheckout({ subtotal, userId, ligado }: Parametros) {
   const contaRef = useRef<string | null>(userId);
   const ausenteRef = useRef(semCliente());
   const subtotalRef = useRef(subtotal);
+  const situacaoRef = useRef<SituacaoDosCupons>(situacao);
+  const ultimaBuscaRef = useRef(0);
   useEffect(() => {
     subtotalRef.current = subtotal;
   }, [subtotal]);
+  useEffect(() => {
+    situacaoRef.current = situacao;
+  }, [situacao]);
 
-  const buscar = useCallback(async (valor: number) => {
-    const rodada = ++rodadaRef.current;
-    try {
-      // Prazo: rede pendurada não pode deixar o esqueleto girando sem botão.
-      // Estourar cai no `catch` e vira "erro" (com "Tentar de novo").
-      const { data, error } = await aguardarComPrazo(
-        // `rpc` devolve um construtor "thenable", não uma Promise.
-        Promise.resolve(
-          supabase.rpc("cupons_do_checkout", {
-            p_subtotal: arredondarParaCentavos(
-              Math.max(Number.isFinite(valor) ? valor : 0, 0),
-            ),
-          }),
-        ),
-        PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
-        erroDeConsultaSemResposta,
-      );
-      if (rodada !== rodadaRef.current) return;
-      if (error) {
-        if (ehRpcAusente(error as { code?: string; status?: number })) {
-          ausenteRef.current = true;
+  const buscar = useCallback(
+    async (valor: number, opcoes?: { readonly silenciosa?: boolean }) => {
+      const rodada = ++rodadaRef.current;
+      ultimaBuscaRef.current = Date.now();
+      try {
+        // Prazo: rede pendurada não pode deixar o esqueleto girando sem botão.
+        // Estourar cai no `catch` e vira "erro" (com "Tentar de novo").
+        const { data, error } = await aguardarComPrazo(
+          // `rpc` devolve um construtor "thenable", não uma Promise.
+          Promise.resolve(
+            supabase.rpc("cupons_do_checkout", {
+              p_subtotal: arredondarParaCentavos(
+                Math.max(Number.isFinite(valor) ? valor : 0, 0),
+              ),
+            }),
+          ),
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+          erroDeConsultaSemResposta,
+        );
+        if (rodada !== rodadaRef.current) return;
+        if (error) {
+          if (ehRpcAusente(error as { code?: string; status?: number })) {
+            ausenteRef.current = true;
+            setCupons((antes) => (antes.length === 0 ? antes : []));
+            setSituacao("indisponivel");
+            return;
+          }
+          // Releitura silenciosa (volta à aba) com o mesmo subtotal não apaga
+          // a lista já válida na tela por uma piscada passageira de rede.
+          if (opcoes?.silenciosa && situacaoRef.current === "pronto") {
+            return;
+          }
+          // A lista de antes era de OUTRO subtotal ("faltam R$ X" velho): sai
+          // da tela e fica o "Tentar de novo" (revisão, M3).
           setCupons((antes) => (antes.length === 0 ? antes : []));
-          setSituacao("indisponivel");
+          setSituacao("erro");
           return;
         }
-        // A lista de antes era de OUTRO subtotal ("faltam R$ X" velho): sai
-        // da tela e fica o "Tentar de novo" (revisão, M3).
+        setCupons(lerCuponsDoCheckout(data));
+        setSituacao("pronto");
+      } catch (erro) {
+        if (rodada !== rodadaRef.current) return;
+        if (
+          opcoes?.silenciosa &&
+          ehConsultaSemResposta(erro) &&
+          situacaoRef.current === "pronto"
+        ) {
+          return;
+        }
         setCupons((antes) => (antes.length === 0 ? antes : []));
-        setSituacao("erro");
-        return;
+        // Sem resposta no prazo é falha de REDE: a seção oferece "Tentar de novo".
+        if (ehConsultaSemResposta(erro)) {
+          setSituacao("erro");
+          return;
+        }
+        // Lançar (em vez de devolver `error`) é defeito de programação ou
+        // cliente sem Supabase (testes) — a seção fica só com o campo.
+        setSituacao("indisponivel");
       }
-      setCupons(lerCuponsDoCheckout(data));
-      setSituacao("pronto");
-    } catch (erro) {
-      if (rodada !== rodadaRef.current) return;
-      setCupons((antes) => (antes.length === 0 ? antes : []));
-      // Sem resposta no prazo é falha de REDE: a seção oferece "Tentar de novo".
-      if (ehConsultaSemResposta(erro)) {
-        setSituacao("erro");
-        return;
-      }
-      // Lançar (em vez de devolver `error`) é defeito de programação ou
-      // cliente sem Supabase (testes) — a seção fica só com o campo.
-      setSituacao("indisponivel");
-    }
-  }, []);
+    },
+    [],
+  );
 
   // Conta nova: a lista da conta anterior some NA HORA.
   useEffect(() => {
@@ -134,6 +156,49 @@ export function useCuponsDoCheckout({ subtotal, userId, ligado }: Parametros) {
     return () => clearTimeout(espera);
     // `userId` entra para a conta nova buscar de novo.
   }, [subtotal, userId, ligado, buscar]);
+
+  // Volta à aba ou volta da conexão: atualiza a lista mantendo o que já está
+  // na tela até a resposta chegar; se a carga anterior falhou, retenta na hora.
+  useEffect(() => {
+    if (!ligado || ausenteRef.current) return;
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const aoMudarVisibilidade = () => {
+      if (document.visibilityState !== "visible" || ausenteRef.current) return;
+      if (
+        ultimaBuscaRef.current === 0 ||
+        Date.now() - ultimaBuscaRef.current < INTERVALO_VOLTA_A_ABA_MS
+      ) {
+        return;
+      }
+      void buscar(subtotalRef.current, {
+        silenciosa: situacaoRef.current === "pronto",
+      });
+    };
+    const aoVoltarOnline = () => {
+      if (ausenteRef.current) return;
+      if (situacaoRef.current === "erro") {
+        void buscar(subtotalRef.current);
+        return;
+      }
+      if (
+        ultimaBuscaRef.current === 0 ||
+        Date.now() - ultimaBuscaRef.current < INTERVALO_VOLTA_A_ABA_MS
+      ) {
+        return;
+      }
+      void buscar(subtotalRef.current, {
+        silenciosa: situacaoRef.current === "pronto",
+      });
+    };
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
+    window.addEventListener("online", aoVoltarOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
+      window.removeEventListener("online", aoVoltarOnline);
+    };
+  }, [ligado, buscar]);
 
   const tentarDeNovo = useCallback(() => {
     if (!ligado || ausenteRef.current) return;

@@ -8,7 +8,10 @@ import {
   QuadradinhoDoIcone,
 } from "@/components/checkout/CartoesDeResumo";
 import { ConviteDoComprovante } from "@/components/checkout/ConviteDoComprovante";
-import { CuponsDoCheckout } from "@/components/checkout/CuponsDoCheckout";
+import {
+  AvisoDeCupomNaBarra,
+  CuponsDoCheckout,
+} from "@/components/checkout/CuponsDoCheckout";
 import type { CartaoEmCurso } from "@/components/checkout/PagamentoComCartao";
 import {
   AVISO_PIX_SEM_SESSAO,
@@ -45,6 +48,7 @@ import {
   AddressForm,
   type AlteracoesDoEndereco,
   type DadosDoFormularioDeEndereco,
+  type EnderecoInicialDoRascunho,
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
@@ -68,6 +72,7 @@ import {
   type ConfrontoDaEdicaoDoEndereco,
   useAddresses,
 } from "@/hooks/useAddresses";
+import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useAuth } from "@/hooks/useAuth";
 import { formatarCep, useBuscaCep } from "@/hooks/useBuscaCep";
 import { useCart } from "@/hooks/useCart";
@@ -195,6 +200,10 @@ import {
   limparPedidoSemResposta,
 } from "@/lib/pedido-sem-resposta";
 import {
+  podeRetomarPagamento,
+  statusPodeRetomarPagamento,
+} from "@/lib/pode-retomar-pagamento";
+import {
   PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -208,6 +217,7 @@ import {
   rascunhoTemConteudo,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
+import { limparRascunhoDoEndereco } from "@/lib/rascunho-do-endereco";
 import {
   esquecerReciboDoCheckout,
   guardarReciboDoCheckout,
@@ -255,6 +265,7 @@ import type {
   CartItem,
   Customer,
   PaymentMethod,
+  PaymentStatus,
   ShippingOption,
   View,
 } from "@/types";
@@ -403,6 +414,70 @@ const CAMPOS_DO_ENDERECO_DO_CEP: readonly CampoDoEnderecoDoCep[] = [
   "city",
   "state",
 ];
+const CAMPOS_DE_ENDERECO_DO_VISITANTE: ReadonlySet<string> = new Set([
+  "cep",
+  "street",
+  "number",
+  "neighborhood",
+  "city",
+  "state",
+  "complement",
+]);
+
+function rascunhoTemEnderecoDoVisitante(r: RascunhoDoCheckout): boolean {
+  return (
+    r.enderecoDoVisitante === true ||
+    (r.contaDosDados === null &&
+      (nomeTemConteudoVisivel(r.numero) ||
+        nomeTemConteudoVisivel(r.complemento)))
+  );
+}
+
+function extrairRascunhoDeEndereco(
+  valores: Pick<
+    CheckoutFormValues,
+    | "cep"
+    | "street"
+    | "number"
+    | "neighborhood"
+    | "city"
+    | "state"
+    | "complement"
+  >,
+  { incluirCep = true }: { incluirCep?: boolean } = {},
+): EnderecoInicialDoRascunho | undefined {
+  const limpar = (valor?: string) =>
+    valor && nomeTemConteudoVisivel(valor) ? valor.trim() : "";
+  const cepDigitos = incluirCep ? soDigitos(valores.cep ?? "").slice(0, 8) : "";
+  const cep = cepDigitos ? formatarCep(cepDigitos).formatado : "";
+  const street = limpar(valores.street);
+  const number = limpar(valores.number);
+  const neighborhood = limpar(valores.neighborhood);
+  const city = limpar(valores.city);
+  const stateLimpo = limpar(valores.state);
+  const state = stateLimpo ? normalizarUf(stateLimpo) : "";
+  const complement = limpar(valores.complement);
+  if (
+    !cep &&
+    !street &&
+    !number &&
+    !neighborhood &&
+    !city &&
+    !state &&
+    !complement
+  ) {
+    return undefined;
+  }
+  return {
+    cep,
+    street,
+    number,
+    neighborhood,
+    city,
+    state,
+    complement,
+  };
+}
 
 // Ordem de tabulação do formulário. Usada para levar o foco ao PRIMEIRO campo
 // com erro quando o pedido é recusado por preenchimento (laudo de
@@ -847,6 +922,35 @@ const ehErroDeFreteDesatualizado = (error: unknown): boolean => {
 };
 
 /**
+ * Só esquece a chave de idempotência quando a recusa é provadamente definitiva
+ * (regra do banco, `P0001` com mensagem) E esta chave nasceu NESTA tentativa
+ * (nunca reutilizada de tentativa anterior incerta nem reenvio congelado).
+ * Nunca esquece em rede/timeout, `conferir_antes`, `reenviar_mesma_compra`,
+ * `TOTAL_DO_PEDIDO_INDISPONIVEL` ou resultado incerto/criado.
+ */
+export const podeEsquecerChaveNaRecusa = (
+  error: unknown,
+  saida: RecusaDoPedido,
+  opcoes: { reenvio: boolean; chaveReutilizada: boolean },
+): boolean => {
+  if (opcoes.reenvio || opcoes.chaveReutilizada) return false;
+  if (
+    saida.acao === "reenviar_mesma_compra" ||
+    saida.resultado === "incerto" ||
+    saida.resultado === "criado"
+  ) {
+    return false;
+  }
+  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (detalhes.code !== "P0001") return false;
+  if (typeof detalhes.message !== "string" || detalhes.message.trim() === "") {
+    return false;
+  }
+  if (ehErroDeFreteDesatualizado(error)) return true;
+  return saida.acao !== "conferir_antes";
+};
+
+/**
  * FORMAS DE PAGAMENTO POR LOJA (25/09/2026, migration 20261174000000): mesma
  * corrida rara do frete acima, do lado do pagamento — a lojista desliga uma
  * forma ENTRE a checagem local e o clique chegar à RPC. Por TEXTO, não por
@@ -1217,6 +1321,16 @@ export function CheckoutViewDaConta({
   // Só o destino do portal muda: lista, valores, avisos e Finalizar continuam
   // sendo os mesmos nós e o mesmo handler. O formulário/Brick não se move.
   const telaDeComputador = useTelaDeComputador();
+  const tecladoAberto = useAlturaDoTeclado().altura > 0;
+  const [conferenciaDoCupomFalhou, setConferenciaDoCupomFalhou] =
+    useState(false);
+  const [tentativaDeConferenciaDoCupom, setTentativaDeConferenciaDoCupom] =
+    useState(0);
+  const [cupomRemovidoAuto, setCupomRemovidoAuto] = useState<{
+    readonly codigo: string;
+    readonly porMinimo: boolean;
+    readonly versao: number;
+  } | null>(null);
   const [colunaDoResumo, setColunaDoResumo] = useState<HTMLElement | null>(
     null,
   );
@@ -1327,7 +1441,12 @@ export function CheckoutViewDaConta({
     onRealtimeEvent: (payload: any) => {
       if (payload?.eventType !== "UPDATE") return;
       const pedidoAtualizado = payload.new;
-      if (!pedidoAtualizado || pedidoAtualizado.id !== orderId) return;
+      if (
+        !pedidoAtualizado ||
+        !pedidoAcompanhado ||
+        pedidoAtualizado.id !== pedidoAcompanhado
+      )
+        return;
       if (
         pedidoAtualizado.status === "cancelled" &&
         pedidoAtualizado.payment_status === "pago"
@@ -1358,7 +1477,7 @@ export function CheckoutViewDaConta({
           pedidoAtualizado.payment_status === "expirado" &&
           statusPagamentoPix === null
         ) {
-          setPedidoMortoNoServidorId(orderId);
+          setPedidoMortoNoServidorId(pedidoAcompanhado);
         }
         if (
           pedidoAtualizado.gateway_payment_id === null &&
@@ -1768,9 +1887,22 @@ export function CheckoutViewDaConta({
   // WhatsApp", mais abaixo, e semeado pelo init quando a conta já é conhecida.
   const donoDosDadosRef = useRef<string | null | undefined>(undefined);
   const dadosDoVisitanteAlteradosEmRef = useRef<number | undefined>(undefined);
+  // Só reaproveita no cadastro "Novo endereço" o endereço que a própria
+  // visitante digitou neste aparelho — nunca CEP residual do localStorage nem
+  // dados de outra conta.
+  const enderecoDigitadoPeloVisitanteRef = useRef(false);
+  const [temEnderecoDoVisitante, setTemEnderecoDoVisitante] = useState(false);
+  const [cepDoVisitantePresente, setCepDoVisitantePresente] = useState(true);
   const marcarEdicaoDoVisitante = () => {
     if (donoDosDadosRef.current === null) {
       dadosDoVisitanteAlteradosEmRef.current = Date.now();
+    }
+  };
+  const marcarEnderecoDoVisitante = () => {
+    if (donoDosDadosRef.current === null) {
+      enderecoDigitadoPeloVisitanteRef.current = true;
+      setTemEnderecoDoVisitante(true);
+      setCepDoVisitantePresente(true);
     }
   };
   const editarTroco = (valor: string | null) => {
@@ -1848,6 +1980,11 @@ export function CheckoutViewDaConta({
           const rascunhoVale =
             !adiarRascunho &&
             dadosDoRascunhoValemPara(donoDosDados, contaDeAgora);
+          if (rascunhoVale && rascunhoTemEnderecoDoVisitante(rascunho)) {
+            enderecoDigitadoPeloVisitanteRef.current = true;
+            setTemEnderecoDoVisitante(true);
+            setCepDoVisitantePresente(Boolean(rascunho.cep));
+          }
           if (rascunho.trocoPara !== undefined) {
             trocoPendenteDoRascunhoRef.current = {
               valor: rascunho.trocoPara,
@@ -1932,6 +2069,8 @@ export function CheckoutViewDaConta({
     if (antes === undefined || antes === null || antes === agora) return;
     cupomPendenteDoRascunhoRef.current = null;
     cupomConferidoRef.current = null;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAppliedCoupon(null);
     setCouponError("");
     atualizarTroco(null);
@@ -2097,7 +2236,7 @@ export function CheckoutViewDaConta({
   // do servidor (a loja desligou com o checkout aberto — ver
   // `pagamento-pelo-app-na-sessao.ts`). Toda decisão desta tela sobre o
   // "No app" lê daqui, nunca direto da ficha.
-  const onlineLigado = usePagamentoPeloAppNaSessao();
+  const onlineLigado = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   const estadoDoCartao = useConfigDoCartao(onlineLigado);
   const configDoCartao =
     estadoDoCartao.estado === "pronto" ? estadoDoCartao.config : null;
@@ -2597,8 +2736,15 @@ export function CheckoutViewDaConta({
     readonly pedidoId: string;
     readonly userId: string;
     readonly valor: number;
-    readonly foraDoPrazo: boolean;
+    readonly tipo: "confirmado" | "fora-do-prazo" | "pedido-cancelado";
     readonly parcelamento: ParcelamentoConfirmado;
+  } | null>(null);
+  // Recarga sobre pedido expirado (ou cancelado aguardando) de pagamento online:
+  // mantém o acompanhamento ligado para pegar `pago_apos_expirar` sem montar
+  // `<PagamentoOnline>` (evitando POST à edge em pedido já encerrado).
+  const [pedidoMortoNaRecarga, setPedidoMortoNaRecarga] = useState<{
+    readonly pedidoId: string;
+    readonly eraPix: boolean;
   } | null>(null);
   const retomadaJaPaga =
     confirmacaoDaRecarga !== null &&
@@ -2693,7 +2839,7 @@ export function CheckoutViewDaConta({
     supabase
       .from("marketplace_orders")
       .select(
-        "total, metodo_online, gateway_payment_id, payment_status, status, user_id, parcelas",
+        "total, metodo_online, gateway_payment_id, payment_status, status, user_id, parcelas, expires_at",
       )
       .eq("id", retomarPedidoId)
       .maybeSingle()
@@ -2718,30 +2864,46 @@ export function CheckoutViewDaConta({
           falhar();
           return;
         }
-        if (retomadaDaRecarga) {
-          const {
-            user_id: dono,
-            payment_status: pagamento,
-            status: situacao,
-          } = data as {
-            user_id?: unknown;
-            payment_status?: unknown;
-            status?: unknown;
-          };
-          // O dono é conferido na LINHA, não só pela RLS: a política de
-          // leitura deixa o admin ver pedido alheio. Sem sessão, sem dono.
-          // Pedido de entrega tem `payment_status` NULL (ou
-          // `recebido_na_entrega`) — nunca passou por pagamento online.
-          if (
-            typeof dono !== "string" ||
-            dono !== idDoUsuarioDaRetomada ||
-            typeof pagamento !== "string" ||
-            pagamento === "recebido_na_entrega"
-          ) {
-            descartarCalado();
-            return;
-          }
-          if (pagamento === "pago" && situacao !== "cancelled") {
+        const linhaRetomada = data as {
+          user_id?: unknown;
+          payment_status?: unknown;
+          status?: unknown;
+        };
+        const dono =
+          typeof linhaRetomada.user_id === "string"
+            ? linhaRetomada.user_id
+            : null;
+        const pagamento = linhaRetomada.payment_status;
+        const situacao = linhaRetomada.status;
+        // O dono é conferido na LINHA, não só pela RLS: a política de leitura
+        // deixa o admin ver pedido alheio. Sem sessão, sem dono. Pedido de
+        // entrega tem `payment_status` NULL (ou `recebido_na_entrega`) — nunca
+        // passou por pagamento online.
+        const ehDoProprioDono =
+          dono !== null &&
+          idDoUsuarioDaRetomada !== undefined &&
+          dono === idDoUsuarioDaRetomada;
+        const ehPagamentoOnline =
+          typeof pagamento === "string" && pagamento !== "recebido_na_entrega";
+        if (retomadaDaRecarga && (!ehDoProprioDono || !ehPagamentoOnline)) {
+          descartarCalado();
+          return;
+        }
+        // Em qualquer retomada do próprio dono (não só na recarga): pedido já
+        // pago, pago fora do prazo ou cancelado com pagamento recebido abre a
+        // tela específica dele — nunca o texto genérico de "não está
+        // aguardando" (que induziria a pagar de novo) e nunca dados de outra
+        // conta.
+        if (dono !== null && dono === idDoUsuarioDaRetomada) {
+          const tipoDeDesfechoPago =
+            pagamento === "pago" && situacao === "cancelled"
+              ? ("pedido-cancelado" as const)
+              : pagamento === "pago"
+                ? ("confirmado" as const)
+                : pagamento === "pago_apos_expirar"
+                  ? ("fora-do-prazo" as const)
+                  : null;
+          if (tipoDeDesfechoPago !== null) {
             respondeu = true;
             clearTimeout(relogio);
             setFalhaDaRetomada(null);
@@ -2749,32 +2911,42 @@ export function CheckoutViewDaConta({
               pedidoId: pedidoRetomado,
               userId: dono,
               valor: Number((data as { total: unknown }).total ?? 0),
-              foraDoPrazo: false,
+              tipo: tipoDeDesfechoPago,
               parcelamento: parcelamentoDoCreditoPago(data),
             });
             fecharAJanela();
             return;
           }
-          // Pagou DEPOIS do prazo (r55-d): o dinheiro já saiu da conta da
-          // cliente e a loja decide o que fazer. A recarga mostra o aviso de
-          // "pagamento recebido, a loja vai te contatar" — o mesmo que a tela
-          // mostra quando vê a virada ao vivo —, não o texto genérico de
-          // "não está aguardando pagamento", que a levaria a pagar de novo.
-          // Só depois da conferência do dono (acima) e sem montar nada.
-          if (pagamento === "pago_apos_expirar") {
-            respondeu = true;
-            clearTimeout(relogio);
-            setFalhaDaRetomada(null);
-            setConfirmacaoDaRecarga({
-              pedidoId: pedidoRetomado,
-              userId: dono,
-              valor: Number((data as { total: unknown }).total ?? 0),
-              foraDoPrazo: true,
-              parcelamento: parcelamentoDoCreditoPago(data),
-            });
-            fecharAJanela();
-            return;
-          }
+        }
+        // Recarga sobre pedido expirado (ou cancelado aguardando) de pagamento
+        // online do próprio dono: mantém o acompanhamento (polling + tempo
+        // real) ligado para pegar `pago_apos_expirar`, como já acontece sem
+        // recarga, sem montar PagamentoOnline nem gerar nova cobrança.
+        if (
+          retomadaDaRecarga &&
+          (pagamento === "expirado" ||
+            (pagamento === "aguardando" && situacao === "cancelled"))
+        ) {
+          const metodoDaRecarga = (data as { metodo_online?: unknown })
+            .metodo_online;
+          respondeu = true;
+          clearTimeout(relogio);
+          setFalhaDaRetomada(null);
+          fecharAJanela();
+          setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
+          setMetodoDoPedido(
+            metodoDaRecarga === "credito" || metodoDaRecarga === "debito"
+              ? "cartao"
+              : "pix",
+          );
+          setPedidoMortoNoServidorId(pedidoRetomado);
+          setPedidoMortoNaRecarga({
+            pedidoId: pedidoRetomado,
+            eraPix: metodoDaRecarga === "pix",
+          });
+          setOrderId(pedidoRetomado);
+          setAguardandoPagamento(true);
+          return;
         }
         respondeu = true;
         clearTimeout(relogio);
@@ -2801,24 +2973,15 @@ export function CheckoutViewDaConta({
           setRetomadaBloqueadaPorSentinela(true);
           return;
         }
-        // Pedido que já não espera pagamento (pago, cancelado, expirado — a
-        // lista de pedidos pode estar desatualizada): nada monta, nada chama
-        // a edge. Só valores CONHECIDOS bloqueiam; campo ausente segue para a
-        // edge, que recusa o que não é cobrável.
-        const { status, payment_status: statusPagamento } = data as {
+        const {
+          status,
+          payment_status: statusPagamento,
+          expires_at: expiraEm,
+        } = data as {
           status?: unknown;
           payment_status?: unknown;
+          expires_at?: unknown;
         };
-        if (
-          (typeof status === "string" && status !== "pending") ||
-          (typeof statusPagamento === "string" &&
-            statusPagamento !== "aguardando" &&
-            statusPagamento !== "recusado")
-        ) {
-          setRetomadaSemPagamentoPendente(true);
-          return;
-        }
-        setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
         const metodo = (data as { metodo_online?: unknown }).metodo_online;
         // Lacuna L2 (02/10/2026): reload no meio do 3DS (ou do "em análise")
         // com o id REAL da order de cartão na vaga. Antes, a retomada abria o
@@ -2833,9 +2996,10 @@ export function CheckoutViewDaConta({
         // do prazo (C6), "em análise" só com order, e a escolha da forma
         // quando a consulta prova a vaga morta/livre.
         //
-        // Só `aguardando` + `pending` (o domínio do `verificar`; fora dele a
-        // edge responde 409 terminal e a retomada de hoje já trata). Vaga
-        // VAZIA continua abrindo o formulário (nada a consultar).
+        // Só `aguardando` + status cobrável (o domínio de
+        // `motivoParaNaoVerificar` — fica antes do corte por `expires_at` de
+        // `podeRetomarPagamento` porque o `verificar` vale por até 24 h após
+        // o prazo). Vaga VAZIA continua abrindo o formulário.
         //
         // PORTÃO DE PUBLICAÇÃO: só em loja cujo `criar-pagamento` já aceita
         // `verificar` (C2 no ar, medido loja a loja). Sem o C2 a consulta volta
@@ -2846,11 +3010,38 @@ export function CheckoutViewDaConta({
           typeof gateway === "string" &&
           gateway !== "" &&
           statusPagamento === "aguardando" &&
-          status === "pending"
+          typeof status === "string" &&
+          statusPodeRetomarPagamento(status)
         ) {
+          setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
           setRetomadaBloqueadaPorSentinela(true);
           return;
         }
+        // Pedido que já não espera pagamento (pago, cancelado, expirado,
+        // estornado ou adiantado com prazo vencido — a lista de pedidos pode
+        // estar desatualizada): usa a mesma regra única `podeRetomarPagamento`;
+        // nada monta, nada chama a edge. Só valores CONHECIDOS bloqueiam;
+        // campo ausente (undefined) segue para a edge, que recusa o que não é
+        // cobrável.
+        const statusConhecido = typeof status === "string" ? status : "pending";
+        const pagamentoConhecido: PaymentStatus | null =
+          statusPagamento === undefined
+            ? "aguardando"
+            : typeof statusPagamento === "string"
+              ? (statusPagamento as PaymentStatus)
+              : null;
+        if (
+          !podeRetomarPagamento({
+            status: statusConhecido,
+            paymentStatus: pagamentoConhecido,
+            logado: true,
+            expiraEm: typeof expiraEm === "string" ? expiraEm : null,
+          })
+        ) {
+          setRetomadaSemPagamentoPendente(true);
+          return;
+        }
+        setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
         if (metodo === "credito" || metodo === "debito") {
           setMetodoDoPedido("cartao");
         } else if (metodo !== "pix") {
@@ -2889,6 +3080,15 @@ export function CheckoutViewDaConta({
   const [retomadaSemPagamentoPendente, setRetomadaSemPagamentoPendente] =
     useState(false);
   const [retomadaEscolhendoForma, setRetomadaEscolhendoForma] = useState(false);
+  // Pedido sob acompanhamento ativo (polling + tempo real): cobre tanto a tela
+  // de pagamento quanto a escolha da forma (`retomadaEscolhendoForma`), para
+  // que um desfecho final substitua a tela imediatamente em qualquer um deles.
+  const pedidoAcompanhado =
+    aguardandoPagamento && orderId !== ""
+      ? orderId
+      : retomadaEscolhendoForma && retomarPedidoId
+        ? retomarPedidoId
+        : "";
   // C4 (M1): a consulta do cartão em dúvida provou que a vaga não está mais
   // em dúvida (vazia, cartão morto, ou PIX). A retomada vai para a ESCOLHA da
   // forma — nunca monta pagamento sozinha (nenhuma cobrança sem toque); o
@@ -2977,7 +3177,7 @@ export function CheckoutViewDaConta({
   // saída do checkout (App) e com o logout, como todo registro.
   const pagoForaDoPrazoNaTela =
     statusPagamentoPix === "fora-do-prazo" ||
-    (retomadaJaPaga && confirmacaoDaRecarga?.foraDoPrazo === true);
+    (retomadaJaPaga && confirmacaoDaRecarga?.tipo === "fora-do-prazo");
   const pedidoSaiuDePendente =
     !pagoForaDoPrazoNaTela &&
     (statusPagamentoPix !== null ||
@@ -3011,15 +3211,27 @@ export function CheckoutViewDaConta({
   // Se a confirmação chegou antes do cancelamento, ela já pode ter deixado
   // um recibo. Apaga só o deste pedido e desta conta, sem consultar de novo.
   useEffect(() => {
+    const pedidoCanceladoAposPagamento =
+      statusPagamentoPix === "pedido-cancelado"
+        ? pedidoAcompanhado
+        : retomadaJaPaga && confirmacaoDaRecarga?.tipo === "pedido-cancelado"
+          ? confirmacaoDaRecarga.pedidoId
+          : "";
     if (
-      statusPagamentoPix === "pedido-cancelado" &&
-      orderId &&
+      pedidoCanceladoAposPagamento &&
       idDoUsuarioDaRetomada &&
-      lerReciboDoCheckout(idDoUsuarioDaRetomada) === orderId
+      lerReciboDoCheckout(idDoUsuarioDaRetomada) ===
+        pedidoCanceladoAposPagamento
     ) {
       esquecerReciboDoCheckout();
     }
-  }, [statusPagamentoPix, orderId, idDoUsuarioDaRetomada]);
+  }, [
+    statusPagamentoPix,
+    pedidoAcompanhado,
+    retomadaJaPaga,
+    confirmacaoDaRecarga,
+    idDoUsuarioDaRetomada,
+  ]);
   // Mesmo motivo do valorDoPedido: onClearCart() zera `cart` duas linhas
   // abaixo, e cancelar o pagamento precisa devolver estes itens depois. Um
   // ref (não estado) porque nada aqui precisa re-renderizar a tela.
@@ -3149,6 +3361,7 @@ export function CheckoutViewDaConta({
   const bairroAtual = form.watch("neighborhood");
   const cidadeAtual = form.watch("city");
   const estadoAtual = normalizarUf(form.watch("state") ?? "");
+  const complementoAtual = form.watch("complement");
   const faltaNome = !nomeAtual?.trim();
   const faltaWhatsapp = !celularBrasileiroCompleto(whatsappAtual);
   // RETIRADA NA LOJA (12/11/2026): com a retirada marcada, o CEP completo é
@@ -3342,7 +3555,10 @@ export function CheckoutViewDaConta({
   // O pedido já foi gravado com o desconto que valeu; não há o que conferir.
   const compraConcluida = showSuccess || aguardandoPagamento || orderId !== "";
   useEffect(() => {
-    if (!codigoDoCupom || compraConcluida) return;
+    if (!codigoDoCupom || compraConcluida) {
+      setConferenciaDoCupomFalhou(false);
+      return;
+    }
     // A conta que PEDIU esta conferência: resposta que chega com outra conta
     // na tela é descartada, e o dono carimbado é quem de fato validou.
     const contaQueConferiu = contaRef.current;
@@ -3353,8 +3569,10 @@ export function CheckoutViewDaConta({
       conferido.subtotal === subtotal &&
       conferido.conta === contaQueConferiu
     ) {
+      setConferenciaDoCupomFalhou(false);
       return;
     }
+    setConferenciaDoCupomFalhou(false);
     let vivo = true;
     (async () => {
       try {
@@ -3364,10 +3582,15 @@ export function CheckoutViewDaConta({
           // Sem resposta o desconto real é desconhecido: o Finalizar segue
           // travado (`cupomEmConferencia`) e a cliente precisa saber por quê.
           // Offline não avisa: a volta da rede repete a conferência sozinha.
-          if (!isOffline) setCouponError(AVISO_CUPOM_SEM_CONFERENCIA);
+          if (!isOffline) {
+            setConferenciaDoCupomFalhou(true);
+            setCouponError(AVISO_CUPOM_SEM_CONFERENCIA);
+          }
           return;
         }
         if (resultado.valid) {
+          setConferenciaDoCupomFalhou(false);
+          setCupomRemovidoAuto(null);
           setCouponError((atual) =>
             atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
           );
@@ -3385,10 +3608,19 @@ export function CheckoutViewDaConta({
             conta: contaQueConferiu,
           });
         } else {
+          setConferenciaDoCupomFalhou(false);
           cupomConferidoRef.current = null;
           setAppliedCoupon(null);
           esquecerCupomDoRascunho();
-          setCouponError(resultado.message || "Cupom inválido");
+          const motivo = resultado.message || "Cupom inválido";
+          const mensagem = `O cupom ${codigoDoCupom} foi removido: ${motivo}`;
+          setCouponError(mensagem);
+          setCupomRemovidoAuto((anterior) => ({
+            codigo: codigoDoCupom,
+            porMinimo: /m[ií]nimo|faltam/i.test(motivo),
+            versao: (anterior?.versao ?? 0) + 1,
+          }));
+          toast.info?.(mensagem);
         }
       } catch {
         // Defesa: o validateCoupon não lança; se um dia lançar, mantém.
@@ -3404,6 +3636,7 @@ export function CheckoutViewDaConta({
     isOffline,
     contaDoCheckout,
     compraConcluida,
+    tentativaDeConferenciaDoCupom,
   ]);
   // `contaDoCheckout` nos deps: convidado que entra na conta com o cupom na
   // tela revalida para a conta nova.
@@ -3420,6 +3653,8 @@ export function CheckoutViewDaConta({
   useEffect(() => {
     if (!cuponsDesligados || !cupomGuardado) return;
     setCupomTiradoPelaLoja(cupomGuardado.code);
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAppliedCoupon(null);
     setCouponError("");
     const rascunho = lerRascunhoDoCheckout(sessionStorageSeguro());
@@ -3483,6 +3718,9 @@ export function CheckoutViewDaConta({
           donoDosDadosRef.current === null
             ? dadosDoVisitanteAlteradosEmRef.current
             : undefined,
+        ...(enderecoDigitadoPeloVisitanteRef.current
+          ? { enderecoDoVisitante: true }
+          : {}),
         nome: valores.name ?? "",
         whatsapp: valores.whatsapp ?? "",
         cep: valores.cep ?? "",
@@ -3525,6 +3763,11 @@ export function CheckoutViewDaConta({
         donoDosDadosRef.current === null
       ) {
         dadosDoVisitanteAlteradosEmRef.current = Date.now();
+        if (CAMPOS_DE_ENDERECO_DO_VISITANTE.has(name)) {
+          enderecoDigitadoPeloVisitanteRef.current = true;
+          setTemEnderecoDoVisitante(true);
+          setCepDoVisitantePresente(true);
+        }
       }
       anteriores = { ...atuais };
       gravarRascunho(atuais);
@@ -3542,6 +3785,9 @@ export function CheckoutViewDaConta({
         donoDosDadosRef.current === null
           ? dadosDoVisitanteAlteradosEmRef.current
           : undefined,
+      ...(enderecoDigitadoPeloVisitanteRef.current
+        ? { enderecoDoVisitante: true }
+        : {}),
       nome: form.getValues("name") ?? "",
       whatsapp: form.getValues("whatsapp") ?? "",
       cep: form.getValues("cep") ?? "",
@@ -3738,8 +3984,11 @@ export function CheckoutViewDaConta({
   // que o 1º pedido gastou mudava a compra e o 2º nascia sem desconto. Mesmo
   // mecanismo do modal de endereço: uma entrada de guarda no histórico faz o
   // Voltar cair no override abaixo em vez de sair da página. O teto de 30 s do
-  // envio (`aguardarComPrazo`) garante que a guarda se solta; a entrada que
-  // sobra no histórico depois de uma falha só custa um toque a mais no Voltar.
+  // envio (`aguardarComPrazo`) garante que a guarda se solta; quando o envio
+  // falha e a tela volta ao formulário sem outro modal/override ativo, a
+  // entrada de guarda é retirada com `history.back()` (como no painel de
+  // resumo), preservando o `state.from` anterior para a seta Voltar e evitando
+  // empilhar entradas órfãs a cada erro.
   //
   // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
   // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
@@ -3750,31 +3999,55 @@ export function CheckoutViewDaConta({
   // topo quando o envio começa com o painel ainda aberto, sem empilhar lixo
   // extra nem disparar `history.back()` assíncrono contra o override do envio.
   const envioOuCartaoNoAr = isSubmitting || cartaoNoAr || isCancelandoPedido;
+  const reciboEmAberto = reciboPendente !== null && cart.length > 0;
   useEffect(() => {
-    if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
-      if (
-        hasPushedSummaryPanelState.current &&
-        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
-        globalThis.history.state?.modal === "checkout-summary"
-      ) {
-        globalThis.history.replaceState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
-        hasPushedSummaryPanelState.current = false;
-      } else {
-        globalThis.history.pushState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
+    if (envioOuCartaoNoAr) {
+      if (!hasPushedEnvioState.current) {
+        if (
+          hasPushedSummaryPanelState.current &&
+          !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+          globalThis.history.state?.modal === "checkout-summary"
+        ) {
+          globalThis.history.replaceState(
+            { modal: "checkout-enviando" },
+            "",
+            globalThis.location.pathname,
+          );
+          hasPushedSummaryPanelState.current = false;
+        } else {
+          globalThis.history.pushState(
+            { modal: "checkout-enviando" },
+            "",
+            globalThis.location.pathname,
+          );
+        }
+        hasPushedEnvioState.current = true;
       }
-      hasPushedEnvioState.current = true;
-    } else if (!envioOuCartaoNoAr) {
-      hasPushedEnvioState.current = false;
+      return;
     }
-  }, [envioOuCartaoNoAr]);
+
+    if (hasPushedEnvioState.current) {
+      hasPushedEnvioState.current = false;
+      if (
+        globalThis.history.state?.modal === "checkout-enviando" &&
+        !globalThis.history.state?.folhaDePolitica &&
+        !isAddressModalOpen &&
+        !painelDeResumoAberto &&
+        !showSuccess &&
+        !aguardandoPagamento &&
+        !reciboEmAberto
+      ) {
+        globalThis.history.back();
+      }
+    }
+  }, [
+    envioOuCartaoNoAr,
+    isAddressModalOpen,
+    painelDeResumoAberto,
+    showSuccess,
+    aguardandoPagamento,
+    reciboEmAberto,
+  ]);
 
   // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
   // voltar do Android sairia da tela de checkout (apagando o que o cliente
@@ -4348,16 +4621,46 @@ export function CheckoutViewDaConta({
     if (typeof dono === "string" && dono !== agora) {
       dadosDoVisitanteAlteradosEmRef.current = undefined;
       dadosPendentesDoRascunhoRef.current = null;
+      enderecoDigitadoPeloVisitanteRef.current = false;
+      setTemEnderecoDoVisitante(false);
+      setCepDoVisitantePresente(true);
+      cepAssociadoRef.current = null;
+      camposEditadosAMaoRef.current.clear();
       camposMexidosPelaClienteRef.current.clear();
       perfilVistoRef.current = { name: "", whatsapp: "" };
       form.setValue("name", "");
       form.setValue("whatsapp", "");
+      form.setValue("cep", "");
+      form.setValue("street", "");
+      form.setValue("number", "");
+      form.setValue("neighborhood", "");
+      form.setValue("city", "");
+      form.setValue("state", "");
+      form.setValue("complement", "");
     }
     donoDosDadosRef.current = agora;
+    // Ao entrar numa conta (com ou sem remontar), assume a posse do rascunho
+    // de visitante no armazenamento para que outra conta nunca possa lê-lo.
+    if (typeof agora === "string") {
+      const armazenamento = sessionStorageSeguro();
+      const rascunhoSalvo = lerRascunhoDoCheckout(armazenamento);
+      if (rascunhoSalvo && rascunhoSalvo.contaDosDados === null) {
+        salvarRascunhoDoCheckout(armazenamento, {
+          ...rascunhoSalvo,
+          contaDosDados: agora,
+          dadosDoVisitanteAlteradosEm: undefined,
+        });
+      }
+    }
     const pendente = dadosPendentesDoRascunhoRef.current;
     dadosPendentesDoRascunhoRef.current = null;
     if (pendente && dadosDoRascunhoValemPara(pendente.dono, agora)) {
       const r = pendente.rascunho;
+      if (rascunhoTemEnderecoDoVisitante(r)) {
+        enderecoDigitadoPeloVisitanteRef.current = true;
+        setTemEnderecoDoVisitante(true);
+        setCepDoVisitantePresente(Boolean(r.cep));
+      }
       const mexida = camposMexidosPelaClienteRef.current;
       if (r.nome && !mexida.has("name")) form.setValue("name", r.nome);
       if (r.whatsapp && !mexida.has("whatsapp")) {
@@ -4579,8 +4882,7 @@ export function CheckoutViewDaConta({
   // evita gastar uma consulta por 10s sabendo de antemão que ela nunca pode
   // confirmar nada, e documenta a decisão em vez de depender do RLS calado.
   useEffect(() => {
-    if (!aguardandoPagamento || !orderId || statusPagamentoPix || !user?.id)
-      return;
+    if (!pedidoAcompanhado || statusPagamentoPix || !user?.id) return;
 
     let parado = false;
     // Conta ticks do INTERVALO, não invocações de verificarPagamento — a
@@ -4634,7 +4936,7 @@ export function CheckoutViewDaConta({
           .select(
             "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
           )
-          .eq("id", orderId);
+          .eq("id", pedidoAcompanhado);
         const comSinal =
           typeof consulta.abortSignal === "function"
             ? consulta.abortSignal(controle.signal)
@@ -4662,7 +4964,7 @@ export function CheckoutViewDaConta({
         if (parado || controle.signal.aborted) return;
         if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
           if (leitura === leiturasDaVagaRef.current) {
-            setPedidoComSessaoRecusada(orderId);
+            setPedidoComSessaoRecusada(pedidoAcompanhado);
           }
           return "sessao_vencida" as const;
         }
@@ -4698,7 +5000,7 @@ export function CheckoutViewDaConta({
           data.payment_status === "expirado" ||
           (data.payment_status === "aguardando" && data.status === "cancelled")
         ) {
-          setPedidoMortoNoServidorId(orderId);
+          setPedidoMortoNoServidorId(pedidoAcompanhado);
         }
 
         // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
@@ -4724,7 +5026,7 @@ export function CheckoutViewDaConta({
         const cartao = cartaoEmCursoRef.current;
         if (
           cartao !== null &&
-          cartao.orderId === orderId &&
+          cartao.orderId === pedidoAcompanhado &&
           leitura > cartao.desdeLeitura &&
           data.payment_status === "aguardando" &&
           data.status === "pending" &&
@@ -4767,9 +5069,9 @@ export function CheckoutViewDaConta({
         // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
         const tentativaProvada =
           (cartao !== null &&
-            cartao.orderId === orderId &&
+            cartao.orderId === pedidoAcompanhado &&
             leitura > cartao.desdeLeitura) ||
-          cartaoEncerradoRef.current?.orderId === orderId;
+          cartaoEncerradoRef.current?.orderId === pedidoAcompanhado;
         const expirou = data.payment_status === "expirado";
         const cancelado =
           data.payment_status === "aguardando" && data.status === "cancelled";
@@ -4777,7 +5079,7 @@ export function CheckoutViewDaConta({
           tentativaProvada &&
           data.gateway_payment_id === null &&
           (expirou || cancelado) &&
-          pedidoComCobrancaIncertaRef.current !== orderId
+          pedidoComCobrancaIncertaRef.current !== pedidoAcompanhado
         ) {
           setErroPagamento((atual) =>
             // O terminal que já está na tela GANHA (revisão financeira do
@@ -4890,7 +5192,7 @@ export function CheckoutViewDaConta({
     // O realtime e a verificação manual do Pix pedem a mesma leitura
     // avulsa, sem contar como tick do intervalo.
     const lerAgora = (pedidoEsperado?: string) =>
-      pedidoEsperado === undefined || pedidoEsperado === orderId
+      pedidoEsperado === undefined || pedidoEsperado === pedidoAcompanhado
         ? verificarPagamento("imediata")
         : undefined;
     lerAVagaAgoraRef.current = lerAgora;
@@ -4906,7 +5208,7 @@ export function CheckoutViewDaConta({
         document.removeEventListener("visibilitychange", aoVoltarAFicarVisivel);
       }
     };
-  }, [aguardandoPagamento, orderId, statusPagamentoPix, user?.id]);
+  }, [pedidoAcompanhado, statusPagamentoPix, user?.id]);
 
   if (authLoading) {
     trocoVivoRef.current = null;
@@ -5213,21 +5515,30 @@ export function CheckoutViewDaConta({
     lojaSePreparando ||
     !!avisoDeTroco ||
     totalZero.bloqueiaFinalizar;
+  const faltaEnderecoDaConta =
+    entregaSemEnderecoDaConta &&
+    !addressesLoading &&
+    (enderecosLidosDaConta === user?.id || enderecosNaoCarregaram);
   // Com a identificação recolhida, o botão cinza precisa apontar o campo
   // pendente na própria barra, sem afrouxar a validação do pedido.
-  const pendenciaDeIdentificacao = !isValid
-    ? faltaNome
-      ? "Informe seu nome para finalizar"
-      : faltaWhatsapp
-        ? "Informe seu WhatsApp para finalizar"
-        : faltaCpf
-          ? "Informe o CPF de quem recebe para finalizar"
-          : resumoSoComCep && !enderecoConvidadoCompleto
-            ? ehRetirada
-              ? "Informe o CEP para finalizar"
-              : "Complete o endereço de entrega para finalizar"
-            : "Confira seus dados e entrega para finalizar"
-    : null;
+  const pendenciaDeIdentificacao =
+    !isValid || faltaEnderecoDaConta
+      ? faltaNome
+        ? "Informe seu nome para finalizar"
+        : faltaWhatsapp
+          ? "Informe seu WhatsApp para finalizar"
+          : faltaCpf
+            ? "Informe o CPF de quem recebe para finalizar"
+            : faltaEnderecoDaConta
+              ? enderecosNaoCarregaram
+                ? "Não carregamos seus endereços para finalizar"
+                : "Cadastre um endereço de entrega para finalizar"
+              : resumoSoComCep && !enderecoConvidadoCompleto
+                ? ehRetirada
+                  ? "Informe o CEP para finalizar"
+                  : "Complete o endereço de entrega para finalizar"
+                : "Confira seus dados e entrega para finalizar"
+      : null;
 
   // CUPOM NÃO MUDA COM O PEDIDO SAINDO (caça 4, C4): o pedido leva o desconto
   // do instante do toque em "Finalizar"; aplicar ou tirar cupom depois só
@@ -5244,10 +5555,28 @@ export function CheckoutViewDaConta({
     // chegar, é descartada, e a trava solta — senão o cupom tirado de propósito
     // (ou o outro, que ela tocou antes de tirar) se aplicaria sozinho.
     aplicacaoDoCupomEmVooRef.current = null;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAplicandoCupom(null);
     setAppliedCoupon(null);
     esquecerCupomDoRascunho();
     setCouponError("");
+  };
+
+  const tentarConferirCupomDeNovo = () => {
+    if (envioEmCurso() || !cupomEmConferencia) return;
+    setConferenciaDoCupomFalhou(false);
+    setCouponError((atual) =>
+      atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
+    );
+    setTentativaDeConferenciaDoCupom((n) => n + 1);
+  };
+
+  const rolarParaCupons = () => {
+    document.getElementById("titulo-cupons")?.scrollIntoView?.({
+      behavior: "smooth",
+      block: "center",
+    });
   };
 
   /**
@@ -5341,6 +5670,8 @@ export function CheckoutViewDaConta({
     cupomPendenteDoRascunhoRef.current = null;
     const minhaAplicacao = {};
     aplicacaoDoCupomEmVooRef.current = minhaAplicacao;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setCouponError("");
     setAplicandoCupom(code);
     // A conta que PEDIU a validação: se outra entrar enquanto a resposta não
@@ -5420,22 +5751,31 @@ export function CheckoutViewDaConta({
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     // A janela em que a cliente tocou em Salvar. O salvamento espera a rede
     // por até 15 s e o Voltar do aparelho fecha a janela nesse meio-tempo (só
     // o botão Cancelar é travado). Se ela já fechou — ou foi fechada e aberta
     // de novo — a resposta não é mais desta janela (r57-c).
     const minhaJanela = janelaDoEnderecoRef.current;
+    const contaNoEnvio = user?.id ?? null;
+    const alvoNoEnvio = editingAddressId;
     let result;
+    let salvou = false;
     if (editingAddressId) {
-      if (!confronto) return;
+      if (!confronto) return false;
       // Só o que a cliente mudou (a tela pode estar velha).
       const success = await updateAddress(
         editingAddressId,
         alteracoes ?? data,
         confronto,
       );
+      salvou = Boolean(success);
       if (success) {
+        limparRascunhoDoEndereco(
+          sessionStorageSeguro(),
+          contaNoEnvio,
+          alvoNoEnvio,
+        );
         result = addresses.find((a) => a.id === editingAddressId);
       }
     } else {
@@ -5444,6 +5784,42 @@ export function CheckoutViewDaConta({
         ...data,
         is_default: data.is_default ?? false,
       });
+      salvou = Boolean(result);
+      if (result) {
+        limparRascunhoDoEndereco(sessionStorageSeguro(), contaNoEnvio, null);
+      }
+      if (result && enderecoDigitadoPeloVisitanteRef.current) {
+        enderecoDigitadoPeloVisitanteRef.current = false;
+        setTemEnderecoDoVisitante(false);
+        setCepDoVisitantePresente(true);
+        cepAssociadoRef.current = null;
+        form.setValue("street", "");
+        form.setValue("number", "");
+        form.setValue("neighborhood", "");
+        form.setValue("city", "");
+        form.setValue("state", "");
+        form.setValue("complement", "");
+        const armazenamento = sessionStorageSeguro();
+        const rascunhoAtual = lerRascunhoDoCheckout(armazenamento);
+        if (rascunhoAtual) {
+          const atualizado: RascunhoDoCheckout = {
+            ...rascunhoAtual,
+            cep: "",
+            rua: "",
+            numero: "",
+            bairro: "",
+            cidade: "",
+            estado: "",
+            complemento: "",
+            enderecoDoVisitante: undefined,
+          };
+          if (rascunhoTemConteudo(atualizado)) {
+            salvarRascunhoDoCheckout(armazenamento, atualizado);
+          } else {
+            limparRascunhoDoCheckout(armazenamento);
+          }
+        }
+      }
     }
 
     // O endereço já ficou gravado (a lista o mostra), mas quem apertou Voltar
@@ -5451,7 +5827,7 @@ export function CheckoutViewDaConta({
     // gastando a entrada da página, não a da janela) nem de trocar o endereço
     // de entrega — e o frete junto — por conta própria.
     if (minhaJanela === null || janelaDoEnderecoRef.current !== minhaJanela) {
-      return;
+      return salvou;
     }
 
     if (result) {
@@ -5462,6 +5838,7 @@ export function CheckoutViewDaConta({
       // Auto-scroll back to summary section if needed
       globalThis.scrollTo({ top: 0, behavior: "smooth" });
     }
+    return salvou;
   };
 
   const handleEditAddress = (address: Address) => {
@@ -6361,6 +6738,17 @@ export function CheckoutViewDaConta({
         // Não ligar aguardandoPagamento: falta o total autoritativo.
         limparCompraCriada(error.pedidoId);
       }
+      const chaveEnviada =
+        typeof orderData.idempotencyKey === "string" &&
+        orderData.idempotencyKey !== ""
+          ? orderData.idempotencyKey
+          : undefined;
+      if (
+        chaveEnviada &&
+        podeEsquecerChaveNaRecusa(error, saida, { reenvio, chaveReutilizada })
+      ) {
+        gerenteDaChaveDe(pedido.contaEsperada).esquecer(chaveEnviada);
+      }
       // EMENDA R3-4 (CONTRATO-1.5.7.md §9): a config pode ter mudado numa
       // corrida rara ENTRE a checagem acima e o clique chegar ao banco — a
       // RPC recusa com o marcador FRETE_COTACAO_DESATUALIZADA. Mesma saída
@@ -6765,6 +7153,17 @@ export function CheckoutViewDaConta({
     // "noopener,noreferrer": mesma razão das duas funções de WhatsApp acima.
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+  // Loja em manutenção ou pausada no último clique: o pedido não nasceu,
+  // então a mensagem não cita número nem confirmação — apenas abre o contato.
+  const falarComALojaSobrePausa = () => {
+    if (!lojaTemWhatsappNoCheckout) return;
+    let phone = numeroLimpoDoCheckout;
+    if (phone.length === 11 || phone.length === 10) phone = `55${phone}`;
+    const mensagem =
+      "Olá! Tentei finalizar um pedido pelo app, mas a loja não está aceitando pedidos agora. Podem me ajudar?";
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
+    globalThis.open(url, "_blank", "noopener,noreferrer");
+  };
   // C4 (M1): o pedido vem por parâmetro — na retomada do cartão em dúvida o
   // `orderId` ainda não foi ligado (nada monta), e o pedido é o retomado.
   // Caça r0912 (achado 4): o texto segue o método do pedido — "ja_pago" é o
@@ -6908,18 +7307,20 @@ export function CheckoutViewDaConta({
     );
   }
 
-  if (retomadaJaPaga && confirmacaoDaRecarga?.foraDoPrazo) {
-    return (
-      <PagamentoForaDoPrazoView
-        orderId={confirmacaoDaRecarga.pedidoId}
-        valor={confirmacaoDaRecarga.valor}
-        parcelamento={confirmacaoDaRecarga.parcelamento}
-        onNavigate={onNavigate}
-      />
-    );
-  }
-
   if (retomadaJaPaga && confirmacaoDaRecarga) {
+    if (confirmacaoDaRecarga.tipo === "pedido-cancelado") {
+      return <PedidoCanceladoAposPagamentoView onNavigate={onNavigate} />;
+    }
+    if (confirmacaoDaRecarga.tipo === "fora-do-prazo") {
+      return (
+        <PagamentoForaDoPrazoView
+          orderId={confirmacaoDaRecarga.pedidoId}
+          valor={confirmacaoDaRecarga.valor}
+          parcelamento={confirmacaoDaRecarga.parcelamento}
+          onNavigate={onNavigate}
+        />
+      );
+    }
     return (
       <PagamentoConfirmadoView
         orderId={confirmacaoDaRecarga.pedidoId}
@@ -6949,6 +7350,58 @@ export function CheckoutViewDaConta({
         </Button>
       </div>
     );
+  }
+
+  // Estados finais detectados pelo acompanhamento (polling / tempo real) têm
+  // precedência sobre `retomadaEscolhendoForma` ("Como você quer pagar este
+  // pedido?") e sobre a tela de pagamento — evitando oferecer nova cobrança
+  // quando o pedido já foi pago, recebido fora do prazo, cancelado ou encerrado.
+  if (pedidoAcompanhado && statusPagamentoPix !== null) {
+    if (statusPagamentoPix === "pedido-cancelado") {
+      return <PedidoCanceladoAposPagamentoView onNavigate={onNavigate} />;
+    }
+
+    // CHECKOUT-090: pagamento confirmado — troca o QR (e o aviso de reserva
+    // de 30 minutos, que é justamente a frase que faz o cliente achar que
+    // falhou) pela confirmação. Ramos separados, ANTES do JSX do QR: os três
+    // (QR, confirmado, fora do prazo) nunca podem coexistir na tela.
+    if (statusPagamentoPix === "confirmado") {
+      return (
+        <PagamentoConfirmadoView
+          orderId={pedidoAcompanhado}
+          valor={valorDoPedido}
+          parcelamento={parcelamentoConfirmado}
+          previsaoDeEntrega={previsaoDeEntrega}
+          onNavigate={onNavigate}
+        />
+      );
+    }
+
+    if (statusPagamentoPix === "nao-concluido") {
+      return (
+        <AvisoDePixEncerrado
+          orderId={pedidoAcompanhado}
+          pagamentoNaoConcluido
+          onVerMeusPedidos={() => onNavigate("orders")}
+          onVoltarAoCarrinho={
+            itensDoPedidoParaRestaurarRef.current.length > 0
+              ? voltarAoCarrinhoComItensDoPedido
+              : undefined
+          }
+        />
+      );
+    }
+
+    if (statusPagamentoPix === "fora-do-prazo") {
+      return (
+        <PagamentoForaDoPrazoView
+          orderId={pedidoAcompanhado}
+          valor={valorDoPedido}
+          parcelamento={parcelamentoConfirmado}
+          onNavigate={onNavigate}
+        />
+      );
+    }
   }
 
   if (retomadaEscolhendoForma) {
@@ -7020,71 +7473,6 @@ export function CheckoutViewDaConta({
   }
 
   if (aguardandoPagamento && orderId) {
-    if (statusPagamentoPix === "pedido-cancelado") {
-      return (
-        <div className="pb-customer mx-auto w-full max-w-md space-y-4 px-3.5 pt-4 text-center">
-          <TituloQueRecebeOFoco
-            nivel={2}
-            className="text-lg font-bold text-zinc-900"
-          >
-            Pedido cancelado
-          </TituloQueRecebeOFoco>
-          <p className="text-sm text-zinc-600">
-            {PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} Veja os detalhes em Meus
-            pedidos.
-          </p>
-          <Button
-            onClick={() => onNavigate("orders")}
-            className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
-          >
-            Ver meus pedidos
-          </Button>
-        </div>
-      );
-    }
-
-    // CHECKOUT-090: pagamento confirmado — troca o QR (e o aviso de reserva
-    // de 30 minutos, que é justamente a frase que faz o cliente achar que
-    // falhou) pela confirmação. Ramos separados, ANTES do JSX do QR: os três
-    // (QR, confirmado, fora do prazo) nunca podem coexistir na tela.
-    if (statusPagamentoPix === "confirmado") {
-      return (
-        <PagamentoConfirmadoView
-          orderId={orderId}
-          valor={valorDoPedido}
-          parcelamento={parcelamentoConfirmado}
-          previsaoDeEntrega={previsaoDeEntrega}
-          onNavigate={onNavigate}
-        />
-      );
-    }
-
-    if (statusPagamentoPix === "nao-concluido") {
-      return (
-        <AvisoDePixEncerrado
-          orderId={orderId}
-          pagamentoNaoConcluido
-          onVerMeusPedidos={() => onNavigate("orders")}
-          onVoltarAoCarrinho={
-            itensDoPedidoParaRestaurarRef.current.length > 0
-              ? voltarAoCarrinhoComItensDoPedido
-              : undefined
-          }
-        />
-      );
-    }
-
-    if (statusPagamentoPix === "fora-do-prazo") {
-      return (
-        <PagamentoForaDoPrazoView
-          orderId={orderId}
-          valor={valorDoPedido}
-          parcelamento={parcelamentoConfirmado}
-          onNavigate={onNavigate}
-        />
-      );
-    }
-
     // C5 (front B2, 02/10/2026): cobrança de cartão em DÚVIDA nesta sessão —
     // nenhuma order confirmada chegou à tela, então nada de "em análise pelo
     // banco", e nada de "Tentar de novo" (o Brick pediria o cartão de novo:
@@ -7126,6 +7514,10 @@ export function CheckoutViewDaConta({
     // "não concluído", acima; este cobre o vencido/cancelado, e a caixa de
     // baixo (aviso do PIX ou "não concluído" do cartão) fala por si.
     const pedidoMortoNaTela = pedidoMortoNoServidorId === orderId;
+    const mortoNaRecarga =
+      pedidoMortoNaRecarga !== null && pedidoMortoNaRecarga.pedidoId === orderId
+        ? pedidoMortoNaRecarga
+        : null;
     return (
       // Mesma coluna do formulário (`mx-auto max-w-md`): sem ela, o cliente
       // saía de uma tela de 448px de largura e caía numa que esticava o texto
@@ -7170,7 +7562,35 @@ export function CheckoutViewDaConta({
             pode ser cancelado. Se você já pagou, fale com a loja.
           </p>
         )}
-        {erroPagamento?.cartaoEmAnalise ? (
+        {mortoNaRecarga ? (
+          mortoNaRecarga.eraPix ? (
+            <AvisoDePixEncerrado
+              orderId={orderId}
+              onVerMeusPedidos={() => onNavigate("orders")}
+            />
+          ) : (
+            <section
+              aria-label="Pedido encerrado"
+              className="mx-auto w-full max-w-md space-y-4 rounded-2xl border border-zinc-100 bg-white p-4 sm:p-6"
+            >
+              <h1 className="text-lg font-bold text-foreground">
+                Este pedido não está aguardando pagamento
+              </h1>
+              <p role="alert" className="text-sm text-amber-800">
+                O prazo para pagar acabou ou este pedido foi cancelado. Já
+                pagou? Não faça outro pedido. Confira em Meus pedidos se o
+                pagamento foi confirmado.
+              </p>
+              <Button
+                type="button"
+                onClick={() => onNavigate("orders")}
+                className="min-h-12 w-full rounded-xl bg-zinc-900 font-bold text-white hover:bg-zinc-800 active:bg-zinc-700"
+              >
+                Ver meus pedidos
+              </Button>
+            </section>
+          )
+        ) : erroPagamento?.cartaoEmAnalise ? (
           // B3 da revisão de risco pré-publicação (26/09/2026, reforçado na
           // rodada 2): NUNCA "Cancelar pedido" nem "Pagar com PIX" aqui — o
           // cartão pode ter sido cobrado ou ainda ser aprovado pelo banco, e
@@ -7677,6 +8097,21 @@ export function CheckoutViewDaConta({
   }
 
   if (isAddressModalOpen) {
+    const rascunhoDeEnderecoParaNovo =
+      editingAddressId === null && temEnderecoDoVisitante
+        ? extrairRascunhoDeEndereco(
+            {
+              cep: cepDigitadoNoFormulario,
+              street: ruaAtual,
+              number: numeroAtual,
+              neighborhood: bairroAtual,
+              city: cidadeAtual,
+              state: estadoAtual,
+              complement: complementoAtual,
+            },
+            { incluirCep: cepDoVisitantePresente },
+          )
+        : undefined;
     return (
       <AddressSelectionView
         editingAddressId={editingAddressId}
@@ -7686,6 +8121,8 @@ export function CheckoutViewDaConta({
         nomeDaConta={
           perfilDaConta?.full_name || user?.user_metadata?.name || ""
         }
+        rascunhoInicial={rascunhoDeEnderecoParaNovo}
+        usuarioId={user?.id ?? null}
       />
     );
   }
@@ -8678,8 +9115,10 @@ export function CheckoutViewDaConta({
                             }
                             // Este campo chama setValue diretamente em vez
                             // de passar pelo onChange do register.
-                            if (limpo !== cepAnterior)
+                            if (limpo !== cepAnterior) {
                               marcarEdicaoDoVisitante();
+                              marcarEnderecoDoVisitante();
+                            }
                             form.setValue("cep", formatado, {
                               shouldValidate: true,
                             });
@@ -9044,7 +9483,37 @@ export function CheckoutViewDaConta({
                         onChange={(e) => {
                           // Mesma máscara e mesmo "último CEP" do campo da
                           // visitante; sem a busca de rua (aqui não há rua).
-                          const { formatado } = formatarCep(e.target.value);
+                          const { limpo: digitos, formatado } = formatarCep(
+                            e.target.value,
+                          );
+                          const limpo = digitos.slice(0, 8);
+                          const cepAnterior = soDigitos(
+                            form.getValues("cep") ?? "",
+                          );
+                          if (
+                            cepAssociadoRef.current === null &&
+                            cepAnterior.length === 8
+                          ) {
+                            cepAssociadoRef.current = cepAnterior;
+                          }
+                          if (
+                            enderecoDigitadoPeloVisitanteRef.current &&
+                            (limpo === "" ||
+                              (limpo.length === 8 &&
+                                cepAssociadoRef.current !== null &&
+                                cepAssociadoRef.current !== limpo))
+                          ) {
+                            enderecoDigitadoPeloVisitanteRef.current = false;
+                            setTemEnderecoDoVisitante(false);
+                            setCepDoVisitantePresente(true);
+                            cepAssociadoRef.current = null;
+                            form.setValue("street", "");
+                            form.setValue("number", "");
+                            form.setValue("neighborhood", "");
+                            form.setValue("city", "");
+                            form.setValue("state", "");
+                            form.setValue("complement", "");
+                          }
                           form.setValue("cep", formatado, {
                             shouldValidate: true,
                           });
@@ -9193,6 +9662,15 @@ export function CheckoutViewDaConta({
               onTentarDeNovo={cuponsDoCheckout.tentarDeNovo}
               appliedCoupon={appliedCoupon}
               conferindo={cupomEmConferencia}
+              conferenciaFalhou={conferenciaDoCupomFalhou}
+              onTentarConferirDeNovo={tentarConferirCupomDeNovo}
+              codigoSugerido={cupomRemovidoAuto?.codigo}
+              versaoCodigoSugerido={cupomRemovidoAuto?.versao}
+              mostrarVoltarAoCarrinho={Boolean(cupomRemovidoAuto?.porMinimo)}
+              onVoltarAoCarrinho={() => {
+                haptic.light();
+                onNavigate("cart");
+              }}
               couponError={couponError}
               aplicando={aplicandoCupom}
               emEnvio={isSubmitting}
@@ -9856,7 +10334,7 @@ export function CheckoutViewDaConta({
             </div>
 
             <AnimatePresence>
-              {isPresent && isReady && (
+              {isPresent && isReady && (telaDeComputador || !tecladoAberto) && (
                 // POSICIONAMENTO NO DIV DE FORA, ANIMAÇÃO NO motion.div DE
                 // DENTRO — é como o carrinho (CartFooterSummary) e os favoritos
                 // (FavoritesView) fazem, e a separação não é estética: o
@@ -9897,6 +10375,7 @@ export function CheckoutViewDaConta({
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: "100%", opacity: 0 }}
                     transition={{ duration: 0.25, ease: "easeOut" }}
+                    data-checkout-barra-inferior=""
                     className={cn(
                       "w-full rounded-t-2xl border-t border-zinc-100 bg-white/95 p-3 px-4 shadow-[0_-10px_30px_rgba(0,0,0,0.08)] backdrop-blur-xl md:rounded-b-none md:rounded-t-2xl md:border-x md:border-b-0 md:border-t md:border-zinc-200/60",
                       "lg:rounded-none lg:border-0 lg:bg-transparent lg:p-6 lg:shadow-none lg:backdrop-blur-none",
@@ -10095,12 +10574,16 @@ export function CheckoutViewDaConta({
                                 ? "checkout-tel"
                                 : faltaCpf
                                   ? "checkout-cpf"
-                                  : !user
-                                    ? idDoPrimeiroCampoDeEnderecoQueFalta()
-                                    : resumoSoComCep &&
-                                        !enderecoConvidadoCompleto
-                                      ? "checkout-cep-conta"
-                                      : null;
+                                  : faltaEnderecoDaConta
+                                    ? enderecosNaoCarregaram
+                                      ? null
+                                      : "checkout-novo-endereco"
+                                    : !user
+                                      ? idDoPrimeiroCampoDeEnderecoQueFalta()
+                                      : resumoSoComCep &&
+                                          !enderecoConvidadoCompleto
+                                        ? "checkout-cep-conta"
+                                        : null;
                             if (campoPendente)
                               document.getElementById(campoPendente)?.focus();
                             else
@@ -10255,6 +10738,20 @@ export function CheckoutViewDaConta({
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                         Sem conexão — aguarde a internet voltar para continuar.
                       </p>
+                    )}
+                    {!isOffline && !isSubmitting && !lojaSePreparando && (
+                      <AvisoDeCupomNaBarra
+                        bloqueadoPorCupom={
+                          Boolean(aplicandoCupom) || cupomEmConferencia
+                        }
+                        conferenciaFalhou={conferenciaDoCupomFalhou}
+                        cupomRemovido={cupomRemovidoAuto}
+                        onIrParaCupons={rolarParaCupons}
+                        onVoltarAoCarrinho={() => {
+                          haptic.light();
+                          onNavigate("cart");
+                        }}
+                      />
                     )}
                     {mostrarAvisoDeConta && (
                       // Motivo visível da regra do convidado (decisão do
@@ -10413,10 +10910,14 @@ export function CheckoutViewDaConta({
                             setRecusaDoUltimoClique(null);
                           }}
                           onFalarComALoja={
-                            recusaDoUltimoClique.acao ===
-                              "reenviar_mesma_compra" &&
                             lojaTemWhatsappNoCheckout
-                              ? falarComALojaSemConfirmacao
+                              ? recusaDoUltimoClique.acao ===
+                                "reenviar_mesma_compra"
+                                ? falarComALojaSemConfirmacao
+                                : recusaDoUltimoClique.acao ===
+                                    "aguardar_a_loja"
+                                  ? falarComALojaSobrePausa
+                                  : undefined
                               : undefined
                           }
                         />
@@ -10781,6 +11282,30 @@ function ValorDoPagamentoConfirmado({
   );
 }
 
+function PedidoCanceladoAposPagamentoView({
+  onNavigate,
+}: Readonly<{ onNavigate: (view: View, productId?: string) => void }>) {
+  return (
+    <div className="pb-customer mx-auto w-full max-w-md space-y-4 px-3.5 pt-4 text-center">
+      <TituloQueRecebeOFoco
+        nivel={2}
+        className="text-lg font-bold text-zinc-900"
+      >
+        Pedido cancelado
+      </TituloQueRecebeOFoco>
+      <p className="text-sm text-zinc-600">
+        {PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} Veja os detalhes em Meus pedidos.
+      </p>
+      <Button
+        onClick={() => onNavigate("orders")}
+        className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+      >
+        Ver meus pedidos
+      </Button>
+    </div>
+  );
+}
+
 // CHECKOUT-090: tela de pagamento online confirmado. Em crédito parcelado,
 // o total do pedido não representa necessariamente o valor cobrado na fatura.
 interface PagamentoConfirmadoViewProps {
@@ -10979,10 +11504,14 @@ interface AddressSelectionViewProps {
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onCancel: () => void;
   /** Nome da conta: já vem em "Quem vai receber" do endereço novo. */
   nomeDaConta?: string;
+  /** Endereço digitado como visitante nesta aba, só para cadastro novo. */
+  rascunhoInicial?: EnderecoInicialDoRascunho;
+  /** Identidade da conta para isolar o rascunho em sessionStorage. */
+  usuarioId?: string | null;
 }
 
 function AddressSelectionView({
@@ -10991,6 +11520,8 @@ function AddressSelectionView({
   onNewAddressSubmit,
   onCancel,
   nomeDaConta,
+  rascunhoInicial,
+  usuarioId,
 }: Readonly<AddressSelectionViewProps>) {
   const enderecoEmEdicao = editingAddressId
     ? addresses.find((a) => a.id === editingAddressId)
@@ -11031,7 +11562,11 @@ function AddressSelectionView({
             </>
           ) : (
             <AddressForm
+              key={editingAddressId ?? "novo"}
               initialData={enderecoEmEdicao}
+              usuarioId={usuarioId ?? null}
+              enderecoId={editingAddressId}
+              rascunhoInicial={editingAddressId ? undefined : rascunhoInicial}
               onSubmit={onNewAddressSubmit}
               onCancel={onCancel}
               nomeDaConta={nomeDaConta}

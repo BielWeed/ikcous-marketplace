@@ -1059,8 +1059,10 @@ async function cotarUmaVez(
             .from('product_variants')
             .select('id, product_id, price_override')
             .in('id', variantIds)
-        if (error) console.error('[calculate-shipping] Error querying product variants:', error?.code ?? error)
-        else variantes = data || []
+        if (error) {
+            produtosIlegiveis = true
+            console.error('[calculate-shipping] Error querying product variants:', error?.code ?? error)
+        } else variantes = data || []
     }
     const variantesMap = new Map(variantes.map((v) => [idCanonico(v.id), v]))
 
@@ -1160,12 +1162,28 @@ async function cotarUmaVez(
         return respostaJson({ error: 'Não foi possível calcular o frete agora. Tente novamente em instantes.' }, 503)
     }
 
+    // Em "Só retiro" sem transportadora ligada a loja não entrega fora — só
+    // oferece retirada. Loja que entrega fora sem transportadora ligada mantém
+    // o comportamento atual.
+    const entregaForaComTransportadora = (): boolean => {
+        if (!lidas.ok) return false
+        const conjuntoAtual = conjuntoLigado(storeConfig, lidas.linhas)
+        const ligadosAtuais = conjuntoAtual.modo === 'legado'
+            ? conjuntoAtual.ligados.filter((p) => lidas.linhas.has(p) && tokenDe(lidas.linhas.get(p)?.credentials) !== null)
+            : conjuntoAtual.ligados
+        return ligadosAtuais.length > 0
+    }
+
     // O atalho de grátis por produto (`free-shipping-promo`) é NACIONAL — o
     // preset LOCAL usou `allFree` acima (free_shipping_min, sem mudança).
     // Aqui a estratégia é a NACIONAL (colunas novas, com o espelho legado
     // como queda): só dispara quando ela é `por_produto` E há item marcado.
     // Sem cache (a RPC resolve este id pela regra, como hoje).
-    if (estrategiaNacionalAtual.estrategia === 'por_produto' && itemComFreteGratisMarcado) {
+    if (
+        estrategiaNacionalAtual.estrategia === 'por_produto' &&
+        itemComFreteGratisMarcado &&
+        (entrega.ativa || entregaForaComTransportadora())
+    ) {
         console.log('[calculate-shipping] Item com frete grátis no carrinho (estratégia nacional por_produto): frete zerado para o pedido inteiro.')
         return respostaJson(comRevisao({
             options: comRetiradaAnexada(

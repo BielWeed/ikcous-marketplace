@@ -208,10 +208,12 @@ describe("AdminPdvView — o recibo na tela segura a atualização do app", () =
     await montarERegistrar();
 
     expect(reciboNaTela()).toBe(true);
-    // O balcão não liga o aviso de "alterações não salvas" em momento nenhum
-    // (nem com a venda em montagem, nem com o recibo na tela).
+    // O balcão só liga o aviso de "alterações não salvas" enquanto a venda
+    // está sendo enviada (sair ali perderia o recibo): uma vez, e já desligado
+    // quando o recibo está na tela. A venda em montagem nunca liga.
     const chamadas = onSetDirty.mock.calls.map((c) => c[0]);
-    expect(chamadas).not.toContain(true);
+    expect(chamadas.filter(Boolean)).toHaveLength(1);
+    expect(chamadas.at(-1)).toBe(false);
   });
 
   it("'Nova venda' solta a marca: a atualização pode instalar de novo", async () => {

@@ -149,6 +149,8 @@ const SIMBOLOS_DE_LEITURA = [
   "useContasFinanceiras",
   "useCategoriasFinanceiras",
   "useCaixaAtual",
+  "lerCaixaAtualAgora",
+  "lerSaldoDoCaixaAgora",
   "useHistoricoDoCaixa",
   "conferirCaixaParaReconciliar",
   // So le fin_caixa_atual e fin_caixa_historico, depois de um fechamento repetido.

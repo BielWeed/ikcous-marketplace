@@ -151,8 +151,11 @@ export interface GerenciadorDeChaveDaCompra {
   /** Só para a conta que comprou; falha de leitura não bloqueia a compra. */
   lerCompraConcluida(impressao: string): ReciboDaCompra | null;
   concluir(impressao: string, numero: string, chave: string): void;
-  /** Chamado NO SUCESSO da compra sem conta. */
-  esquecer(): void;
+  /**
+   * Remove a chave vigente. Passando `chave`, só apaga se o registro atual
+   * ainda for daquela mesma chave (não apaga tentativa mais nova de outra aba).
+   */
+  esquecer(chave?: string): void;
 }
 
 export interface OpcoesDoGerenciadorDeChave {
@@ -478,6 +481,6 @@ export function criarGerenciadorDeChave(
       return { chave };
     },
 
-    esquecer: () => esquecer(),
+    esquecer: (chave?: string) => esquecer(chave),
   };
 }

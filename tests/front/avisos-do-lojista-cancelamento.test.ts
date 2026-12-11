@@ -292,16 +292,34 @@ describe("selecionarCancelamentosDoCliente — pedido sem pagamento online, aind
     ).toEqual([]);
   });
 
-  it("produto que ja tinha saido (shipping) nao entra por este ramo", () => {
+  it("produto que ja tinha saido na entrega (shipping) nao entra como sem_pagamento_online: entra como ja_saiu_sem_pagamento e some quando o produto volta", () => {
+    const porStatus = selecionarCancelamentosDoCliente(
+      [linha({ old_status: "shipping" }, { payment_status: null })],
+      SEM_ADMIN,
+    );
+    expect(porStatus).toHaveLength(1);
+    expect(porStatus[0].situacao).toBe("ja_saiu_sem_pagamento");
+
+    const porMarca = selecionarCancelamentosDoCliente(
+      [linha({}, { payment_status: null, cancelled_after_shipping: true })],
+      SEM_ADMIN,
+    );
+    expect(porMarca).toHaveLength(1);
+    expect(porMarca[0].situacao).toBe("ja_saiu_sem_pagamento");
+
+    // Com "O produto voltou" marcado, o aviso some.
     expect(
       selecionarCancelamentosDoCliente(
-        [linha({ old_status: "shipping" }, { payment_status: null })],
-        SEM_ADMIN,
-      ),
-    ).toEqual([]);
-    expect(
-      selecionarCancelamentosDoCliente(
-        [linha({}, { payment_status: null, cancelled_after_shipping: true })],
+        [
+          linha(
+            { old_status: "shipping" },
+            {
+              payment_status: null,
+              cancelled_after_shipping: true,
+              returned_to_seller_at: "2026-10-14T13:00:00.000Z",
+            },
+          ),
+        ],
         SEM_ADMIN,
       ),
     ).toEqual([]);

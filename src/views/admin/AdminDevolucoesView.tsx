@@ -202,8 +202,11 @@ export function AdminDevolucoesView({
     [],
   );
 
+  const fechouRef = useRef(false);
+
   const fechar = useCallback(() => {
     if (!podeDescartar()) return;
+    fechouRef.current = true;
     if (
       telaLarga &&
       selecionada &&
@@ -238,7 +241,6 @@ export function AdminDevolucoesView({
   // a devolveria — o App aplicaria a URL sem id e fecharia a ficha. Sem
   // override, o controle de dirty do App re-empurra a entrada `?id=` e
   // pergunta uma vez.
-  const fechouRef = useRef(false);
   useEffect(() => {
     if (!onSetBackOverride) return;
     if (selecionada && !sujo) {

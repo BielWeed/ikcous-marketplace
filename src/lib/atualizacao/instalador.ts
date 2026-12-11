@@ -219,6 +219,7 @@ export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
     // mesmo começou).
     const desfazerAvaliador = definirAvaliadorDeMomentoSeguro(
       () => decidir(false).livre,
+      () => vivo.current.adminDirty,
     );
 
     const soltarFase = () => {

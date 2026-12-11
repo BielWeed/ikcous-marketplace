@@ -78,6 +78,8 @@ import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   ContextoDoCacheFinanceiro,
   conferirCaixaParaReconciliar,
+  lerCaixaAtualAgora,
+  lerSaldoDoCaixaAgora,
   useCaixaAtual,
   useCategoriasFinanceiras,
   useContasFinanceiras,
@@ -620,6 +622,7 @@ export function AdminFinanceiroView({
         return (
           <AbrirCaixaFolha
             contas={listaDeContas}
+            lerSaldoDoCaixa={lerSaldoDoCaixaAgora}
             aoReconciliar={aoReconciliarCaixa}
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
@@ -647,6 +650,7 @@ export function AdminFinanceiroView({
       case "caixa-fechar":
         return (
           <FecharCaixaFolha
+            lerCaixaAtual={lerCaixaAtualAgora}
             aoMudarEnviando={aoMudarEnviando}
             aoReconciliar={aoReconciliarCaixa}
             autorId={user?.id ?? null}
@@ -832,6 +836,8 @@ export function AdminFinanceiroView({
                     hoje={hoje}
                     versao={versao}
                     contas={listaDeContas}
+                    erroContas={contas.erro}
+                    aoTentarContas={contas.recarregar}
                     caixa={caixa}
                     abrirFolha={abrirFolha}
                     irParaAba={setAba}
@@ -848,6 +854,8 @@ export function AdminFinanceiroView({
                     hoje={hoje}
                     versao={versao}
                     contas={listaDeContas}
+                    erroContas={contas.erro}
+                    aoTentarContas={contas.recarregar}
                     rotuloDoPeriodo={rotulo}
                     abrirFolha={abrirFolha}
                     aoNovoLancamento={() => novoLancamento()}

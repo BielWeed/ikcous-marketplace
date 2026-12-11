@@ -99,6 +99,7 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -153,7 +154,7 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
     expect(alterados()).toEqual({ complement: "Apto 3" });
   });
 
-  it("renomear não grava o destinatário sugerido nem a marca de principal desfeita", async () => {
+  it("renomear grava o destinatário exibido quando o endereço salvo estava vazio e ignora a marca de principal desfeita", async () => {
     await abrir(casa({ recipient_name: "", is_default: false }));
     expect(
       hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value,
@@ -179,8 +180,32 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
     });
     await salvar();
 
-    expect(alterados()).toEqual({ name: "Casa da Bia" });
+    expect(alterados()).toEqual({
+      name: "Casa da Bia",
+      recipient_name: "Ana",
+    });
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("is_default");
+  });
+
+  it("editar endereço salvo sem destinatário grava o nome da conta exibido na tela mesmo sem digitar", async () => {
+    await abrir(casa({ recipient_name: "" }));
+    expect(
+      hospedeiro.querySelector<HTMLInputElement>("#recipient_name")?.value,
+    ).toBe("Ana");
+
+    await salvar();
+
+    expect(alterados()).toEqual({ recipient_name: "Ana" });
+  });
+
+  it("editar endereço que já tinha destinatário não reenvia recipient_name se a pessoa não mexeu nele", async () => {
+    await abrir(casa({ recipient_name: "Maria" }));
+    await act(async () => {
+      digitar("complement", "Fundos");
+    });
+    await salvar();
+
+    expect(alterados()).toEqual({ complement: "Fundos" });
   });
 
   it("salva o destinatário quando a pessoa o digita", async () => {

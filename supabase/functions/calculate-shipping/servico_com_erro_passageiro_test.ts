@@ -25,9 +25,11 @@ import {
     bancoFalso,
     cotacao,
     json,
+    LINHA_FRENET,
     LINHA_ME,
     LINHA_SF,
     linhaLigados,
+    RESPOSTA_FRENET_EXEMPLO,
     RESPOSTA_ME_REAL,
     RESPOSTA_SF_OFICIAL,
     rodar,
@@ -183,4 +185,76 @@ Deno.test("SuperFrete: a mensagem passageira em `message` (sem `error`) também 
         rotas: { sf: () => json([{ ...PAC_SF, has_error: true, message: "Serviço indisponível no momento" }, ...RESPOSTA_SF_OFICIAL.slice(1)]) },
     })
     assertEquals(r.corpo.cotacaoParcial, true)
+})
+
+// ── No handler: Frenet ───────────────────────────────────────────────────────
+
+const FRENET_QUOTE = "api.frenet.com.br/shipping/quote"
+const soFrenet = () => bancoFalso({ credenciais: [LINHA_FRENET, linhaLigados(["frenet"])] })
+const PAC_FRENET = RESPOSTA_FRENET_EXEMPLO.ShippingSevicesArray[3]
+const SEDEX_FRENET = RESPOSTA_FRENET_EXEMPLO.ShippingSevicesArray[4]
+const JET_FRENET = RESPOSTA_FRENET_EXEMPLO.ShippingSevicesArray[0]
+
+Deno.test("Frenet 200 com o PAC (pedido) em Error true e mensagem passageira: cotação PARCIAL e o cache não a serve depois", async () => {
+    const banco = soFrenet()
+    const rotas = {
+        frenet: () =>
+            json({
+                ShippingSevicesArray: [
+                    { ...PAC_FRENET, Error: true, Msg: "Serviço indisponível no momento" },
+                    SEDEX_FRENET,
+                ],
+            }),
+    }
+    const r = await rodar(cotacao(), { banco, rotas })
+    assertEquals(r.resposta.status, 200)
+    assertEquals(r.corpo.options.map((o: any) => o.id), ["frenet-03220"])
+    assertEquals(r.corpo.cotacaoParcial, true)
+    const gravado = r.registro.cacheLinhas.at(-1)
+    assert(gravado, "a cotação foi gravada no cache (a RPC do pedido precisa dela)")
+    assertEquals(gravado.options.every((o: any) => o.cotacaoParcial === true), true)
+    assertEquals(cotacaoDoCacheServe(gravado.options, gravado.options[0].assinaturaCotacao), false)
+
+    // Próxima consulta não serve a cotação parcial do cache — chama a Frenet de novo.
+    const segunda = await rodar(cotacao(), { banco, rotas })
+    assertEquals(segunda.chamadas.filter((c: any) => c.url.includes(FRENET_QUOTE)).length, 1)
+})
+
+Deno.test("Frenet 200 com o PAC em Error true por recusa definitiva ou sem texto: cotação COMPLETA, vai ao cache", async () => {
+    for (const msg of ["Transportadora não atende este trecho.", "Dimensões do objeto ultrapassam o limite da transportadora.", ""]) {
+        const r = await rodar(cotacao(), {
+            banco: soFrenet(),
+            rotas: {
+                frenet: () =>
+                    json({
+                        ShippingSevicesArray: [
+                            { ...PAC_FRENET, Error: true, Msg: msg },
+                            SEDEX_FRENET,
+                        ],
+                    }),
+            },
+        })
+        assertEquals(r.resposta.status, 200, msg)
+        assertEquals(r.corpo.cotacaoParcial, false, msg)
+        assertEquals(r.corpo.options.some((o: any) => "cotacaoParcial" in o), false, msg)
+    }
+})
+
+Deno.test("Frenet 200 com serviço NÃO pedido em erro passageiro: não marca a cotação como parcial", async () => {
+    const r = await rodar(cotacao(), {
+        banco: soFrenet(),
+        rotas: {
+            frenet: () =>
+                json({
+                    ShippingSevicesArray: [
+                        { ...JET_FRENET, Error: true, Msg: "Serviço indisponível no momento" },
+                        PAC_FRENET,
+                        SEDEX_FRENET,
+                    ],
+                }),
+        },
+    })
+    assertEquals(r.resposta.status, 200)
+    assertEquals(r.corpo.cotacaoParcial, false)
+    assertEquals(r.corpo.options.map((o: any) => o.id), ["frenet-03298", "frenet-03220"])
 })

@@ -1,4 +1,189 @@
 {
+  "1.5.298": {
+    "titulo": "Datas e loja em manutenção",
+    "novidades": [],
+    "correcoes": [
+      "Na virada do ano, datas de outro ano mostram o ano, e \"hoje\" segue o horário de Brasília.",
+      "Com a loja em manutenção, você entra no painel pelo botão \"Acessar painel\", inclusive depois de trocar a senha.",
+      "Quando a loja é reaberta, o celular da cliente mostra a loja, não a tela de manutenção antiga.",
+      "Quem está no meio da compra consegue falar com a loja quando o pedido pede para aguardar."
+    ],
+    "melhorias": []
+  },
+  "1.5.297": {
+    "titulo": "Pagamento, avisos e perguntas",
+    "novidades": [],
+    "correcoes": [
+      "Ao ligar o pagamento pelo app, o celular da cliente reconhece na hora, sem precisar fechar a loja.",
+      "Um pedido recusado não prende mais a compra: a cliente ajusta e envia de novo.",
+      "O convite de notificações só aparece quando funciona, e os avisos não cobrem a compra.",
+      "Perguntas e avaliações não perdem a resposta nem ficam carregando com internet fraca."
+    ],
+    "melhorias": []
+  },
+  "1.5.296": {
+    "titulo": "Teclado, notificações e primeiros passos",
+    "novidades": [],
+    "correcoes": [
+      "Com o teclado aberto ou o celular deitado, os botões de salvar e finalizar continuam alcançáveis.",
+      "Tocar num link ou notificação abre a tela certa, também depois de entrar na conta.",
+      "Em Minha loja e ao criar categoria, vale o que está digitado, mesmo salvando na mesma hora.",
+      "Confirmar entrega e pagamento libera a loja na hora, e a tela de Frete mostra o mesmo que o Início."
+    ],
+    "melhorias": []
+  },
+  "1.5.295": {
+    "titulo": "Botão voltar e financeiro",
+    "novidades": [],
+    "correcoes": [
+      "O botão voltar não perde mais o que foi digitado no cadastro nem passa por telas repetidas depois de uma compra.",
+      "Na ajuda do painel e na política de privacidade, o voltar fecha só a janela.",
+      "No financeiro, salvar logo depois de digitar grava o valor que está na tela e a tela mostra o campo que falta.",
+      "A busca do painel funciona com texto colado de outros aplicativos."
+    ],
+    "melhorias": []
+  },
+  "1.5.294": {
+    "titulo": "Preço certo antes de cobrar",
+    "novidades": [],
+    "correcoes": [
+      "No balcão, o preço é conferido ao retomar uma venda e ao fechar, antes de cobrar.",
+      "O botão Comprar das ofertas confere preço e estoque antes de abrir o pagamento.",
+      "Em produto com preços por opção, o desconto passa a dizer até, e o preço De da opção mais barata é aceito.",
+      "Quando a sessão vence ou é encerrada, os dados da conta saem do aparelho."
+    ],
+    "melhorias": []
+  },
+  "1.5.293": {
+    "titulo": "Compartilhar e devolução",
+    "novidades": [],
+    "correcoes": [
+      "Compartilhar um produto com uma opção esgotada escolhida não faz mais o produto inteiro parecer esgotado.",
+      "Os modelos de mensagem não saem mais com palavras repetidas quando o produto tem preços diferentes.",
+      "O código de postagem da devolução aparece inteiro no celular."
+    ],
+    "melhorias": []
+  },
+  "1.5.292": {
+    "titulo": "Letra grande, iPhone e caixa",
+    "novidades": [],
+    "correcoes": [
+      "Em celular pequeno ou com letra aumentada, os botões de salvar, avançar e o total do pedido não ficam mais cortados.",
+      "Com dois celulares, o caixa é conferido de novo antes de abrir, fechar ou registrar uma venda em dinheiro.",
+      "No iPhone, foto no formato do próprio aparelho é aceita e o leitor de código de barras volta a apitar."
+    ],
+    "melhorias": []
+  },
+  "1.5.291": {
+    "titulo": "Contador e internet fraca",
+    "novidades": [],
+    "correcoes": [
+      "O arquivo para o contador passa a mostrar os pedidos pagos que foram cancelados, sem contar o valor como venda.",
+      "Com internet fraca, o que foi feito sem conexão em produtos e pedidos é enviado sem travar a fila.",
+      "Transportadoras e E-mail da loja não ficam mais presos em carregando quando a rede some.",
+      "No pagamento, a cliente que volta ao app vê na hora se o pedido foi pago, cancelado ou se o prazo acabou.",
+      "Na aba Clientes, os grupos e a receita em risco agora avisam que contam os últimos 24 meses.",
+      "Telefone colado com +55 e zero na frente do código de área agora fica certo.",
+      "Na compra, quando uma transportadora falha, aparece o aviso e o botão para tentar de novo.",
+      "Sem internet, uma tela que não abre não derruba mais a loja inteira: dá para voltar e continuar.",
+      "Com internet ruim, os botões de digital/rosto e de avisos não ficam mais presos carregando.",
+      "No iPhone, o arquivo exportado de pedidos e do contador dá tempo de confirmar o download."
+    ],
+    "melhorias": []
+  },
+  "1.5.290": {
+    "titulo": "Pedidos, avisos e celular",
+    "novidades": [
+      "No painel, cancelar um pedido ou informar o código de rastreio oferece avisar a cliente pelo WhatsApp."
+    ],
+    "correcoes": [
+      "O aviso de pedido novo e de cancelamento no celular da lojista volta a ligar sozinho quando se perde.",
+      "Cancelamento, estorno e avisos do painel funcionam em dia cheio de pedidos.",
+      "Preço e estoque de produto e da venda no balcão não se perdem quando mudam em outro aparelho.",
+      "Cupom no celular: nada cobre o teclado, o cupom que cai é avisado pelo nome e não salva pela metade.",
+      "Atualizar o app não apaga o que está sendo preenchido no painel nem o item recém-posto no carrinho."
+    ],
+    "melhorias": [
+      "Na conta da cliente, a barra de salvar e as folhas sobem junto com o teclado do celular.",
+      "Trocar de conta no mesmo aparelho não mistura os dados guardados."
+    ]
+  },
+  "1.5.289": {
+    "titulo": "Configuração da loja e vitrine",
+    "novidades": [],
+    "correcoes": [
+      "Pix ligado ou pausado em outro aparelho já aparece certo no painel e destrava o cartão.",
+      "O texto da política de trocas não se perde com internet fraca, e salvar nome e logo não fica repetindo.",
+      "Nas categorias, o Voltar do celular pergunta antes de jogar fora um nome não salvo.",
+      "No banner com IA, a foto recusada não apaga o que você escreveu.",
+      "Produto escondido não continua aparecendo para quem abre um link antigo.",
+      "No iPhone, a busca não cobre mais o campo, e tocar em Início volta ao topo.",
+      "Compartilhar não anuncia preço de produto esgotado e diz \"a partir de\" quando o preço varia."
+    ],
+    "melhorias": []
+  },
+  "1.5.288": {
+    "titulo": "Endereço, senha, avisos e painel",
+    "novidades": [],
+    "correcoes": [
+      "O endereço que a cliente está digitando não se perde ao voltar, e não passa por cima do que mudou em outro aparelho.",
+      "Recuperar a senha nunca troca a de outra conta, e o link continua valendo com a internet fraca.",
+      "Com a internet fraca, o sino não esconde avisos de pedido nem finge que marcou como lido, e as avaliações não viram erro.",
+      "Perguntas não somem na releitura, avaliação excluída sai da ficha na hora e a grade de variações aceita preço com vírgula.",
+      "Cadastrando produto, o Voltar do celular fecha só a janela aberta, e recortar a foto pergunta antes de descartar.",
+      "No painel, uma leitura que falha não aparece mais como zero, e o saldo não inclui dias futuros."
+    ],
+    "melhorias": []
+  },
+  "1.5.287": {
+    "titulo": "Pagamento, devolução, entrega e cupons",
+    "novidades": [],
+    "correcoes": [
+      "O Pix que ainda não foi pago continua disponível para a cliente mesmo quando você adianta o pedido.",
+      "Pedido com frete grátis por produto agora gera etiqueta: você escolhe o serviço de envio e confirma o preço antes de comprar.",
+      "Na devolução, o vale não leva mais o frete de ida, o estorno pergunta de onde saiu o dinheiro e o Voltar do celular fecha só a janela aberta.",
+      "Loja nova confirma a entrega na própria tela de frete, e o carrinho não comemora frete grátis para um CEP que não é atendido.",
+      "Nos cupons, dá para limpar uma validade pela metade, o Voltar fecha só o aviso aberto e cupom de R$ 0,00 não é mais oferecido."
+    ],
+    "melhorias": []
+  },
+  "1.5.286": {
+    "titulo": "Venda no balcão e endereço na compra",
+    "novidades": [],
+    "correcoes": [
+      "Na tela Vender, o Voltar do celular fecha só a pergunta aberta, e a venda não se perde se você tocar para sair enquanto ela está sendo registrada.",
+      "Na venda para cliente avulso, a tela diz o que falta preencher e guarda o WhatsApp digitado rápido; quando o registro é recusado, ela diz o que fazer.",
+      "Quem digitou o endereço antes de entrar na conta não precisa digitar de novo, e o botão Finalizar Pedido explica quando falta o endereço."
+    ],
+    "melhorias": []
+  },
+  "1.5.285": {
+    "titulo": "Entrar com o Google e depois da compra",
+    "novidades": [],
+    "correcoes": [
+      "Ao entrar com o Google no meio da compra, você volta para onde estava, e o Voltar não tira mais você da loja.",
+      "O cartão que pede o WhatsApp não cobre mais o botão de finalizar a compra, e produto esgotado não mostra mais a escolha de quantidade.",
+      "Quem comprou sem conta agora tem o pedido de desistência na ficha do pedido, e as mensagens do rastreio e do comprovante ficaram certas em loja que ainda não envia e-mail."
+    ],
+    "melhorias": []
+  },
+  "1.5.284": {
+    "titulo": "Fechar o pedido sem travar",
+    "novidades": [],
+    "correcoes": [
+      "Em loja que ainda está se preparando, o botão Finalizar compra do carrinho fica desligado e explica o motivo, em vez de levar a um pedido que não podia ser enviado.",
+      "Se o envio do pedido falhar, o Voltar do celular volta para o carrinho no primeiro toque."
+    ],
+    "melhorias": []
+  },
+  "1.5.283": {
+    "titulo": "Escolher o cliente na venda",
+    "novidades": [],
+    "correcoes": [
+      "Na venda de balcão, tocar em Cliente já mostra a lista de clientes para escolher, sem a pergunta de confirmação."
+    ],
+    "melhorias": []
+  },
   "1.5.282": {
     "titulo": "Primeiros dias da loja e tela de vender",
     "novidades": [],

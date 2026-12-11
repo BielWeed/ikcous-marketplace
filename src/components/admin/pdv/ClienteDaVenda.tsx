@@ -1,8 +1,9 @@
-// Seção "cliente" do caixa (tarefa C3.2, plano §5.3, decisão D2). Só TRÊS
-// caminhos, e só três: sem cliente (padrão), cliente cadastrado (busca por
-// nome/e-mail/WhatsApp) e cliente avulso (nome+WhatsApp digitados na hora).
-// NÃO existe "criar conta para o cliente" aqui — D2 é explícita: isso é
-// convite, tarefa de C6.
+// Seção "cliente" do caixa (tarefa C3.2, plano §5.3, decisão D2). Ao abrir,
+// mostra a lista de clientes cadastrados direto (mais novos primeiro, até 50)
+// com busca no topo e dois atalhos em linha ("Cliente avulso" e "Sem cliente"
+// / "Tirar cliente" em um toque). Venda já com cliente avulso abre no
+// formulário preenchido. NÃO existe "criar conta para o cliente" aqui — D2 é
+// explícita: isso é convite, tarefa de C6.
 //
 // Este arquivo NÃO chama Supabase: `buscarClientes` é injetada pela VIEW.
 
@@ -12,9 +13,11 @@ import type {
   AcaoDaVenda,
   ClienteDaVenda as ClienteDaVendaEstado,
 } from "@/hooks/useVendaPresencial";
+import { normalizarTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 import { linkWhatsappDoClienteDoBalcao } from "@/lib/whatsapp-do-cliente";
 import {
   AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -22,7 +25,13 @@ import {
   UserRoundPlus,
   UserRoundX,
 } from "lucide-react";
-import { type ReactElement, useRef, useState } from "react";
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import "./pdv.css";
 
 /** Uma linha de `buscar_clientes_do_balcao` (migration 20261530000000) — os
@@ -38,7 +47,7 @@ export interface LinhaDeClienteEncontrado {
 
 /** A página que a busca devolve. `total` é quantas contas o termo acha no
  * banco inteiro (`total_count` da RPC), não só nas linhas desta página — é o
- * que deixa a tela dizer "Mostrando 8 de 143" em vez de parecer que só existem 8. */
+ * que deixa a tela dizer "Mostrando 50 de 143" em vez de parecer que só existem 50. */
 export interface PaginaDeClientesEncontrados {
   readonly clientes: readonly LinhaDeClienteEncontrado[];
   readonly total: number;
@@ -52,12 +61,10 @@ export interface PropsDoClienteDaVenda {
   ) => Promise<PaginaDeClientesEncontrados>;
 }
 
-type ModoDeEscolha = "sem_cliente" | "buscar" | "avulso";
+type ModoDeEscolha = "lista" | "avulso";
 
 function modoInicial(cliente: ClienteDaVendaEstado): ModoDeEscolha {
-  if (cliente.tipo === "avulso") return "avulso";
-  if (cliente.tipo === "cadastrado") return "buscar";
-  return "sem_cliente";
+  return cliente.tipo === "avulso" ? "avulso" : "lista";
 }
 
 export function ClienteDaVenda({
@@ -67,69 +74,88 @@ export function ClienteDaVenda({
 }: PropsDoClienteDaVenda): ReactElement {
   const [modo, setModo] = useState<ModoDeEscolha>(() => modoInicial(cliente));
   const [termoDeBusca, setTermoDeBusca] = useState("");
+  const [termoDaLista, setTermoDaLista] = useState("");
   const [resultados, setResultados] = useState<
     readonly LinhaDeClienteEncontrado[]
   >([]);
   const [totalDaBusca, setTotalDaBusca] = useState(0);
   const [buscando, setBuscando] = useState(false);
   const [erroDeBusca, setErroDeBusca] = useState(false);
-  // Só da rodada atual: liga quando a resposta chega, desliga ao digitar de novo.
+  // Só da rodada atual: liga quando a resposta chega, desliga ao buscar de novo.
   const [buscaConcluida, setBuscaConcluida] = useState(false);
 
   // Cliente avulso é montado de DOIS campos que chegam por flushes
   // separados do `LocalBufferedInput` — o estado local combina os dois
   // antes de despachar `cliente_definido`, senão o segundo flush apagaria o
-  // primeiro campo.
-  const [nomeAvulso, setNomeAvulso] = useState(
-    cliente.tipo === "avulso" ? cliente.nome : "",
-  );
-  const [whatsappAvulso, setWhatsappAvulso] = useState(
-    cliente.tipo === "avulso" ? cliente.whatsapp : "",
-  );
+  // primeiro campo. As refs sincronizadas e `nomeDigitado` acompanham a
+  // digitação viva (antes dos 200 ms e sem `blur`, como no iPhone) para o
+  // botão habilitar na hora e não perder o WhatsApp ao confirmar rápido.
+  const nomeInicial = cliente.tipo === "avulso" ? cliente.nome : "";
+  const whatsappInicial = cliente.tipo === "avulso" ? cliente.whatsapp : "";
+  const [nomeAvulso, setNomeAvulso] = useState(nomeInicial);
+  const [whatsappAvulso, setWhatsappAvulso] = useState(whatsappInicial);
+  const [nomeDigitado, setNomeDigitado] = useState(nomeInicial);
+  const nomeAvulsoRef = useRef(nomeInicial);
+  const whatsappAvulsoRef = useRef(whatsappInicial);
 
   const rodadaRef = useRef(0);
   // O termo (já aparado) cuja busca está na tela ou a caminho. `null` = nenhuma
-  // busca de pé (começo, termo curto demais, ou busca que falhou).
+  // busca de pé (começo ou busca que falhou).
   const termoBuscadoRef = useRef<string | null>(null);
+  const buscarClientesRef = useRef(buscarClientes);
+  buscarClientesRef.current = buscarClientes;
+
+  const executarBusca = useCallback(
+    async (termoLimpo: string): Promise<void> => {
+      termoBuscadoRef.current = termoLimpo;
+      const rodada = ++rodadaRef.current;
+      setTermoDaLista(termoLimpo);
+      setErroDeBusca(false);
+      setBuscaConcluida(false);
+      setResultados([]);
+      setTotalDaBusca(0);
+      setBuscando(true);
+      try {
+        const pagina = await buscarClientesRef.current(termoLimpo);
+        if (rodada !== rodadaRef.current) return;
+        setResultados(pagina.clientes);
+        setTotalDaBusca(pagina.total);
+        setBuscaConcluida(true);
+      } catch (erro) {
+        if (rodada !== rodadaRef.current) return;
+        console.error("Erro ao buscar cliente no balcão:", erro);
+        termoBuscadoRef.current = null;
+        setResultados([]);
+        setTotalDaBusca(0);
+        setErroDeBusca(true);
+      } finally {
+        if (rodada === rodadaRef.current) setBuscando(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (modo !== "lista") return;
+    // Só a primeira entrada na lista consulta todos os clientes (termo "").
+    // Trocar para avulso e voltar, ou remontar em StrictMode, preserva o que
+    // já está na tela (ou a caminho) sem duplicar a RPC.
+    if (rodadaRef.current !== 0) return;
+    void executarBusca("");
+  }, [modo, executarBusca]);
 
   async function aoDigitarBusca(valor: string): Promise<void> {
-    const termoLimpo = valor.trim();
+    const termoLimpo = normalizarTextoDeBuscaDoPainel(valor);
     // O campo entrega o texto de novo quando PERDE O FOCO — e tocar num cliente
     // da lista tira o foco antes do clique. Refazer a busca do termo que já
-    // está na tela limpava a lista no meio do toque e o primeiro toque morria
-    // (mesma guarda da busca de produto). Termo que falhou, ou ficou curto
-    // demais, zera o ref e pode ser buscado de novo.
-    if (termoLimpo.length >= 2 && termoLimpo === termoBuscadoRef.current) {
-      setTermoDeBusca(valor);
-      return;
-    }
-    termoBuscadoRef.current = termoLimpo.length >= 2 ? termoLimpo : null;
-    const rodada = ++rodadaRef.current;
+    // está na tela (inclusive a lista completa, "") limpava a lista no meio do
+    // toque e o primeiro toque morria (mesma guarda da busca de produto). Termo
+    // que falhou zera o ref e pode ser buscado de novo.
     setTermoDeBusca(valor);
-    setErroDeBusca(false);
-    setBuscaConcluida(false);
-    setResultados([]);
-    setTotalDaBusca(0);
-    if (termoLimpo.length < 2) {
-      setBuscando(false);
+    if (termoLimpo === termoBuscadoRef.current) {
       return;
     }
-    setBuscando(true);
-    try {
-      const pagina = await buscarClientes(termoLimpo);
-      if (rodada !== rodadaRef.current) return;
-      setResultados(pagina.clientes);
-      setTotalDaBusca(pagina.total);
-      setBuscaConcluida(true);
-    } catch (erro) {
-      if (rodada !== rodadaRef.current) return;
-      console.error("Erro ao buscar cliente no balcão:", erro);
-      termoBuscadoRef.current = null;
-      setResultados([]);
-      setErroDeBusca(true);
-    } finally {
-      if (rodada === rodadaRef.current) setBuscando(false);
-    }
+    await executarBusca(termoLimpo);
   }
 
   function aoEscolherClienteCadastrado(linha: LinhaDeClienteEncontrado): void {
@@ -173,131 +199,198 @@ export function ClienteDaVenda({
     whatsappAvulso.trim() !== "" &&
     linkWhatsappDoClienteDoBalcao(whatsappAvulso, { jaNacional: true }) ===
       null;
+  const faltaNomeAvulso = nomeDigitado.trim() === "";
+  const rotuloSemCliente =
+    cliente.tipo === "sem_cliente" ? "Sem cliente" : "Tirar cliente";
 
   return (
-    <section className="pdv-layer" aria-label="Identificação da venda">
+    <section
+      className="pdv-layer pdv-client-layer"
+      aria-label="Identificação da venda"
+    >
       <div className="pdv-layer-heading">
-        <h2>Cliente da venda</h2>
-        <p className="pdv-muted">Opcional · toque no resultado para vincular</p>
-      </div>
-      <div className="pdv-stack">
-        <div className="pdv-actions">
+        <div className="flex items-center gap-3">
           <Button
             type="button"
             variant="outline"
-            className="pdv-secondary pdv-choice"
-            aria-pressed={modo === "buscar"}
-            onClick={() => setModo("buscar")}
+            className="pdv-secondary size-11 shrink-0"
+            onClick={() => despachar({ tipo: "etapa_pedida", etapa: "cupom" })}
           >
-            <UserCheck aria-hidden="true" className="pdv-blue size-5" />
-            Buscar cliente
+            <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
+            <span className="sr-only">Voltar à venda</span>
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="pdv-secondary pdv-choice"
-            aria-pressed={modo === "avulso"}
-            onClick={() => setModo("avulso")}
-          >
-            <UserRoundPlus aria-hidden="true" className="pdv-purple size-5" />
-            Cliente avulso
-          </Button>
+          <h2>Cliente da venda</h2>
         </div>
-        {modo === "sem_cliente" && (
-          <div className="pdv-card pdv-stack">
-            <p className="pdv-heading">
-              <UserRoundX aria-hidden="true" className="pdv-icon pdv-blue" />
-              Continuar sem identificar?
-            </p>
-            <p className="pdv-muted">
-              {cliente.tipo === "sem_cliente"
-                ? "A venda entra sem nenhum cliente vinculado."
-                : `A venda ainda está com ${cliente.nome} — confirme para desvincular.`}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              className="pdv-secondary pdv-confirm"
-              onClick={aoConfirmarSemCliente}
-            >
-              Confirmar sem cliente
-            </Button>
+      </div>
+
+      {modo === "lista" ? (
+        <div className="pdv-client-body">
+          <div className="pdv-client-controls">
+            <div className="pdv-client-search">
+              <label htmlFor="busca-de-cliente-do-balcao" className="sr-only">
+                Nome, e-mail ou WhatsApp
+              </label>
+              <Search
+                aria-hidden="true"
+                className="pdv-client-search-icon pdv-blue size-4"
+              />
+              <LocalBufferedInput
+                id="busca-de-cliente-do-balcao"
+                value={termoDeBusca}
+                onFlush={aoDigitarBusca}
+                delay={300}
+                placeholder="Nome, e-mail ou WhatsApp"
+                className="pdv-field pdv-client-search-input"
+              />
+            </div>
+
+            <div className="pdv-client-actions">
+              <Button
+                type="button"
+                variant="outline"
+                className="pdv-secondary pdv-client-action"
+                onClick={() => setModo("avulso")}
+              >
+                <UserRoundPlus
+                  aria-hidden="true"
+                  className="pdv-purple size-4 shrink-0"
+                />
+                Cliente avulso
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="pdv-secondary pdv-client-action"
+                onClick={aoConfirmarSemCliente}
+              >
+                <UserRoundX
+                  aria-hidden="true"
+                  className="pdv-blue size-4 shrink-0"
+                />
+                {rotuloSemCliente}
+              </Button>
+            </div>
+            {cliente.tipo !== "sem_cliente" && (
+              <p className="pdv-muted">Nesta venda: {cliente.nome}</p>
+            )}
           </div>
-        )}
-        {modo === "buscar" && (
-          <div className="pdv-stack">
-            <label htmlFor="busca-de-cliente-do-balcao" className="pdv-heading">
-              <Search aria-hidden="true" className="pdv-icon pdv-blue" />
-              Nome, e-mail ou WhatsApp
-            </label>
-            <LocalBufferedInput
-              id="busca-de-cliente-do-balcao"
-              value={termoDeBusca}
-              onFlush={aoDigitarBusca}
-              delay={300}
-              placeholder="Ex.: Maria, 11999999999"
-              aria-describedby="busca-cliente-ajuda"
-              className="pdv-field"
-            />
-            <p id="busca-cliente-ajuda" className="pdv-muted">
-              Digite pelo menos 2 letras.
-            </p>
+
+          <div className="pdv-client-list">
             {buscando && (
               <p role="status" className="pdv-muted">
                 Buscando…
               </p>
             )}
             {erroDeBusca && (
-              <p role="alert" className="pdv-notice">
-                Não foi possível buscar. Tente de novo.
-              </p>
+              <div role="alert" className="pdv-notice">
+                <p className="pdv-muted">
+                  Não foi possível buscar os clientes.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="pdv-secondary"
+                  onClick={() =>
+                    void executarBusca(
+                      normalizarTextoDeBuscaDoPainel(termoDeBusca),
+                    )
+                  }
+                >
+                  Tentar de novo
+                </Button>
+              </div>
             )}
             {buscaConcluida &&
               !buscando &&
               !erroDeBusca &&
               resultados.length === 0 && (
                 <p role="status" className="pdv-muted">
-                  Nenhum cliente encontrado. Quem só comprou no balcão não tem
-                  conta: use “Cliente avulso” ou “Sem cliente”.
+                  {termoDaLista === ""
+                    ? `Nenhum cliente cadastrado ainda. Use “Cliente avulso” ou “${rotuloSemCliente}”.`
+                    : `Nenhum cliente encontrado. Quem só comprou no balcão não tem conta: use “Cliente avulso” ou “${rotuloSemCliente}”.`}
                 </p>
               )}
             {resultados.length > 0 && (
               <ul className="pdv-stack">
-                {resultados.map((linha) => (
-                  <li key={linha.id}>
-                    <button
-                      type="button"
-                      onClick={() => aoEscolherClienteCadastrado(linha)}
-                      className="pdv-result"
-                    >
-                      <UserCheck
-                        aria-hidden="true"
-                        className="pdv-icon pdv-purple"
-                      />
-                      <span>
-                        <strong>{linha.full_name || "Cliente"}</strong>
-                        <span className="pdv-muted">
-                          {linha.phone || linha.email || ""}
+                {resultados.map((linha) => {
+                  const selecionado =
+                    cliente.tipo === "cadastrado" &&
+                    cliente.userId === linha.id;
+                  return (
+                    <li key={linha.id}>
+                      <button
+                        type="button"
+                        aria-current={selecionado ? "true" : undefined}
+                        onClick={() => aoEscolherClienteCadastrado(linha)}
+                        className="pdv-result"
+                      >
+                        <UserCheck
+                          aria-hidden="true"
+                          className="pdv-icon pdv-purple"
+                        />
+                        <span>
+                          <strong>{linha.full_name || "Cliente"}</strong>
+                          <span className="pdv-muted">
+                            {linha.phone || linha.email || ""}
+                          </span>
                         </span>
-                      </span>
-                      <ChevronRight
-                        aria-hidden="true"
-                        className="pdv-blue size-5"
-                      />
-                    </button>
-                  </li>
-                ))}
+                        {selecionado ? (
+                          <Check
+                            aria-hidden="true"
+                            className="pdv-green size-5"
+                          />
+                        ) : (
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="pdv-blue size-5"
+                          />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {resultados.length > 0 && totalDaBusca > resultados.length && (
               <p role="status" className="pdv-muted">
-                Mostrando {resultados.length} de {totalDaBusca}. Digite o nome
-                completo, o e-mail ou o WhatsApp para achar a pessoa.
+                Mostrando {resultados.length} de {totalDaBusca}. Busque pelo
+                nome completo, e-mail ou WhatsApp.
               </p>
             )}
           </div>
-        )}
-        {modo === "avulso" && (
+        </div>
+      ) : (
+        <div className="pdv-stack">
+          <div className="pdv-client-actions">
+            <Button
+              type="button"
+              variant="outline"
+              className="pdv-secondary pdv-client-action"
+              onClick={() => {
+                setNomeAvulso(nomeAvulsoRef.current);
+                setWhatsappAvulso(whatsappAvulsoRef.current);
+                setModo("lista");
+              }}
+            >
+              <ChevronLeft
+                aria-hidden="true"
+                className="pdv-blue size-4 shrink-0"
+              />
+              Voltar à lista
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="pdv-secondary pdv-client-action"
+              onClick={aoConfirmarSemCliente}
+            >
+              <UserRoundX
+                aria-hidden="true"
+                className="pdv-blue size-4 shrink-0"
+              />
+              {rotuloSemCliente}
+            </Button>
+          </div>
           <div className="pdv-card pdv-stack">
             <h3 className="pdv-heading">
               <UserRoundPlus
@@ -308,14 +401,20 @@ export function ClienteDaVenda({
             </h3>
             <div className="pdv-stack">
               <label htmlFor="nome-do-cliente-avulso" className="pdv-muted">
-                Nome
+                Nome (obrigatório)
               </label>
               <LocalBufferedInput
                 id="nome-do-cliente-avulso"
                 value={nomeAvulso}
+                onValorVivo={(valor) => {
+                  nomeAvulsoRef.current = valor;
+                  setNomeDigitado(valor);
+                }}
                 onFlush={(valor) => {
+                  nomeAvulsoRef.current = valor;
                   setNomeAvulso(valor);
-                  atualizarAvulso(valor, whatsappAvulso);
+                  setNomeDigitado(valor);
+                  atualizarAvulso(valor, whatsappAvulsoRef.current);
                 }}
                 delay={200}
                 className="pdv-field"
@@ -331,9 +430,13 @@ export function ClienteDaVenda({
                 mask="phone"
                 preservarExcessoTelefone
                 ignorarTeclaExtraTelefone
+                onValorVivo={(valor) => {
+                  whatsappAvulsoRef.current = valor;
+                }}
                 onFlush={(valor) => {
+                  whatsappAvulsoRef.current = valor;
                   setWhatsappAvulso(valor);
-                  atualizarAvulso(nomeAvulso, valor);
+                  atualizarAvulso(nomeAvulsoRef.current, valor);
                 }}
                 delay={200}
                 className="pdv-field"
@@ -359,40 +462,34 @@ export function ClienteDaVenda({
                   "Número inválido: não abre conversa no WhatsApp. A venda segue sem gravar esse número."}
               </p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={nomeAvulso.trim() === ""}
-              className="pdv-secondary pdv-confirm"
-              onClick={() => {
-                atualizarAvulso(nomeAvulso, whatsappAvulso);
-                despachar({ tipo: "etapa_pedida", etapa: "cupom" });
-              }}
-            >
-              Confirmar cliente avulso
-            </Button>
+            <div className="pdv-stack">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={faltaNomeAvulso}
+                aria-describedby={
+                  faltaNomeAvulso ? "ajuda-confirmar-cliente-avulso" : undefined
+                }
+                className="pdv-secondary pdv-confirm"
+                onClick={() => {
+                  atualizarAvulso(
+                    nomeAvulsoRef.current,
+                    whatsappAvulsoRef.current,
+                  );
+                  despachar({ tipo: "etapa_pedida", etapa: "cupom" });
+                }}
+              >
+                Confirmar cliente avulso
+              </Button>
+              {faltaNomeAvulso && (
+                <p id="ajuda-confirmar-cliente-avulso" className="pdv-muted">
+                  Informe o nome do cliente para confirmar.
+                </p>
+              )}
+            </div>
           </div>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          className="pdv-secondary pdv-choice"
-          aria-pressed={modo === "sem_cliente"}
-          onClick={() => setModo("sem_cliente")}
-        >
-          <UserRoundX aria-hidden="true" className="pdv-blue size-5" />
-          Sem cliente
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="pdv-secondary"
-          onClick={() => despachar({ tipo: "etapa_pedida", etapa: "cupom" })}
-        >
-          <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
-          Voltar à venda
-        </Button>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

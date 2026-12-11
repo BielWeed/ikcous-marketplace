@@ -1,9 +1,11 @@
 import "./gerenciar-categorias-desktop.css";
 
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { useCategories } from "@/hooks/useCategories";
 import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
 import { useUsoDasCategorias } from "@/hooks/useUsoDasCategorias";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   type CategoriaComUso,
   ErroDeCategoria,
@@ -28,7 +30,17 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import type { Category } from "@/types";
 import { Eye, EyeOff, Layers, Pencil, Trash2 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Ref,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { type EscolhaDeIcone, SeletorDeIcone } from "./SeletorDeIcone";
 
@@ -54,6 +66,12 @@ import { type EscolhaDeIcone, SeletorDeIcone } from "./SeletorDeIcone";
 interface GerenciarCategoriasProps {
   readonly aberta: boolean;
   readonly onFechar: () => void;
+  /** Devolve `true` se a folha continuou aberta (pergunta de descarte ou gravação em andamento). */
+  readonly solicitarFechamentoRef?: Ref<() => boolean>;
+  /** Avisa a tela-mãe quando há renomeação alterada ou gravação em andamento. */
+  readonly onTemAlgoParaPerder?: (valor: boolean) => void;
+  /** Quando a tela-mãe (ex.: BarraDeBusca ou formulário de produto) já gerencia o Voltar do celular. */
+  readonly voltarGerenciadoPeloPai?: boolean;
 }
 
 // Releitura da lista depois de uma ação que JÁ deu certo: se a rede pendurar
@@ -79,23 +97,145 @@ function avisoDoBannerEscondido(banners: number): string {
 export function GerenciarCategorias({
   aberta,
   onFechar,
+  solicitarFechamentoRef,
+  onTemAlgoParaPerder,
+  voltarGerenciadoPeloPai = false,
 }: Readonly<GerenciarCategoriasProps>) {
+  const [ocupada, setOcupada] = useState(false);
+  const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
+  const abertaRef = useRef(aberta);
+  const ocupadaRef = useRef(false);
+  const renomeAlteradoRef = useRef(false);
+  const perguntandoDescarteRef = useRef(perguntandoDescarte);
+  const onFecharRef = useRef(onFechar);
+  const onTemAlgoParaPerderRef = useRef(onTemAlgoParaPerder);
+  const ultimaPendenciaRef = useRef(false);
+  // Declarado antes dos outros efeitos: eles leem estas referências.
+  useLayoutEffect(() => {
+    abertaRef.current = aberta;
+    perguntandoDescarteRef.current = perguntandoDescarte;
+    onFecharRef.current = onFechar;
+    onTemAlgoParaPerderRef.current = onTemAlgoParaPerder;
+  });
+
+  const sincronizarPendencia = useCallback(() => {
+    const pendente =
+      abertaRef.current && (ocupadaRef.current || renomeAlteradoRef.current);
+    if (pendente === ultimaPendenciaRef.current) return;
+    ultimaPendenciaRef.current = pendente;
+    onTemAlgoParaPerderRef.current?.(pendente);
+  }, []);
+
+  useEffect(() => {
+    if (aberta) return;
+    ocupadaRef.current = false;
+    renomeAlteradoRef.current = false;
+    perguntandoDescarteRef.current = false;
+    setOcupada(false);
+    setPerguntandoDescarte(false);
+    sincronizarPendencia();
+  }, [aberta, sincronizarPendencia]);
+
+  useEffect(
+    () => () => {
+      if (!ultimaPendenciaRef.current) return;
+      ultimaPendenciaRef.current = false;
+      onTemAlgoParaPerderRef.current?.(false);
+    },
+    [],
+  );
+
+  const aoMudarOcupada = useCallback(
+    (valor: boolean) => {
+      ocupadaRef.current = valor;
+      setOcupada(valor);
+      sincronizarPendencia();
+    },
+    [sincronizarPendencia],
+  );
+
+  const aoMudarRenomeAlterado = useCallback(
+    (valor: boolean) => {
+      if (renomeAlteradoRef.current === valor) return;
+      renomeAlteradoRef.current = valor;
+      sincronizarPendencia();
+    },
+    [sincronizarPendencia],
+  );
+
+  const solicitarFechamento = useCallback((): boolean => {
+    if (ocupadaRef.current) return true;
+    // Com a pergunta já na tela, Esc/toque fora/Voltar = "continuar editando".
+    if (perguntandoDescarteRef.current) {
+      perguntandoDescarteRef.current = false;
+      setPerguntandoDescarte(false);
+      return true;
+    }
+    if (renomeAlteradoRef.current) {
+      perguntandoDescarteRef.current = true;
+      setPerguntandoDescarte(true);
+      return true;
+    }
+    onFecharRef.current();
+    return false;
+  }, []);
+
+  useImperativeHandle(solicitarFechamentoRef, () => solicitarFechamento, [
+    solicitarFechamento,
+  ]);
+
+  useVoltarFechaAFolha(
+    aberta && !voltarGerenciadoPeloPai,
+    () => (solicitarFechamento() ? false : undefined),
+    true,
+  );
+
   return (
     <FolhaDoPainel
       aberta={aberta}
-      onFechar={onFechar}
+      onFechar={() => {
+        solicitarFechamento();
+      }}
+      fecharDesabilitado={ocupada}
+      ignorarEscapeSintetico
+      sobreposicao={
+        perguntandoDescarte ? (
+          <PerguntaDeDescarte
+            aoContinuar={() => {
+              perguntandoDescarteRef.current = false;
+              setPerguntandoDescarte(false);
+            }}
+            aoDescartar={() => {
+              perguntandoDescarteRef.current = false;
+              renomeAlteradoRef.current = false;
+              setPerguntandoDescarte(false);
+              sincronizarPendencia();
+              onFecharRef.current();
+            }}
+          />
+        ) : undefined
+      }
       titulo="Gerenciar categorias"
       icone={Layers}
     >
       {/* O conteúdo só existe com a folha aberta: nada é pedido ao servidor antes. */}
-      <ConteudoDaGestao />
+      <ConteudoDaGestao
+        onOcupadaChange={aoMudarOcupada}
+        onRenomeAlteradoChange={aoMudarRenomeAlterado}
+      />
     </FolhaDoPainel>
   );
 }
 
 const SEM_CATEGORIAS: readonly Category[] = [];
 
-function ConteudoDaGestao() {
+function ConteudoDaGestao({
+  onOcupadaChange,
+  onRenomeAlteradoChange,
+}: {
+  readonly onOcupadaChange: (ocupada: boolean) => void;
+  readonly onRenomeAlteradoChange: (alterado: boolean) => void;
+}) {
   const { usos, carregando, erro, recarregar } = useUsoDasCategorias();
   const {
     categories = SEM_CATEGORIAS,
@@ -126,6 +266,13 @@ function ConteudoDaGestao() {
   const [aviso, setAviso] = useState<string | null>(null);
   // Duplo toque: uma ação por vez, mesmo antes de o React repintar o botão.
   const emVooRef = useRef(false);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   const [devolverFoco, setDevolverFoco] = useState<string | null>(null);
   useEffect(() => {
@@ -142,6 +289,8 @@ function ConteudoDaGestao() {
     setCategoryActive,
     updateCategory,
     apagando,
+    onOcupadaChange,
+    onRenomeAlteradoChange,
   });
   acoesRef.current = {
     recarregar,
@@ -150,20 +299,24 @@ function ConteudoDaGestao() {
     setCategoryActive,
     updateCategory,
     apagando,
+    onOcupadaChange,
+    onRenomeAlteradoChange,
   };
 
   const executar = useCallback(
     async (id: string, acao: () => Promise<string>, depois?: () => void) => {
       if (emVooRef.current) return;
       emVooRef.current = true;
+      acoesRef.current.onOcupadaChange(true);
       setOcupado(id);
       setFalha(null);
       setAviso(null);
       try {
         const frase = await acao();
+        toast.success(frase);
+        if (!montadoRef.current) return;
         depois?.();
         setAviso(frase);
-        toast.success(frase);
         await aguardarComPrazo(
           acoesRef.current.recarregar(),
           PRAZO_DA_RELEITURA_MS,
@@ -171,16 +324,18 @@ function ConteudoDaGestao() {
         ).catch(() => {});
       } catch (e) {
         const semResposta = ehConsultaSemResposta(e);
+        const mensagem =
+          semResposta || e instanceof ErroDeCategoria
+            ? (e as Error).message
+            : mensagemDaFalhaDeCategoria(e);
+        // Mesmo se a folha tiver fechado/desmontado em rede fraca, a lojista
+        // precisa saber que a gravação não concluiu (espelha `toast.success`).
+        toast.error(mensagem);
+        if (!montadoRef.current) return;
         // Sem resposta: a frase do hook diz que NÃO se sabe se gravou (o texto
         // genérico abaixo diria "nada foi mudado"). O que ela digitou fica na
         // tela, os botões soltam e a lista é relida em segundo plano.
-        setFalha({
-          id,
-          mensagem:
-            semResposta || e instanceof ErroDeCategoria
-              ? (e as Error).message
-              : mensagemDaFalhaDeCategoria(e),
-        });
+        setFalha({ id, mensagem });
         if (
           acoesRef.current.apagando === id &&
           e instanceof ErroDeCategoria &&
@@ -193,7 +348,10 @@ function ConteudoDaGestao() {
         }
       } finally {
         emVooRef.current = false;
-        setOcupado(null);
+        if (montadoRef.current) {
+          acoesRef.current.onOcupadaChange(false);
+          setOcupado(null);
+        }
       }
     },
     [],
@@ -203,11 +361,13 @@ function ConteudoDaGestao() {
     setFalha(null);
     setAviso(null);
     setApagando(null);
+    acoesRef.current.onRenomeAlteradoChange(false);
     setEditandoId(id);
   }, []);
 
   const cancelarRenome = useCallback((id: string) => {
     setEditandoId(null);
+    acoesRef.current.onRenomeAlteradoChange(false);
     setFalha(null);
     setDevolverFoco(`renomear-categoria-${id}`);
   }, []);
@@ -222,6 +382,7 @@ function ConteudoDaGestao() {
         },
         () => {
           setEditandoId(null);
+          acoesRef.current.onRenomeAlteradoChange(false);
           setDevolverFoco(`renomear-categoria-${c.id}`);
         },
       );
@@ -233,6 +394,7 @@ function ConteudoDaGestao() {
     setFalha(null);
     setAviso(null);
     setEditandoId(null);
+    acoesRef.current.onRenomeAlteradoChange(false);
     setApagando(id);
   }, []);
 
@@ -347,6 +509,7 @@ function ConteudoDaGestao() {
               onAbrirRenome={abrirRenome}
               onCancelarRenome={cancelarRenome}
               onSalvarNome={salvarNome}
+              onRenomeAlterado={onRenomeAlteradoChange}
               onAbrirApagar={abrirApagar}
               onCancelarApagar={cancelarApagar}
               onApagar={apagar}
@@ -375,6 +538,7 @@ interface LinhaDeCategoriaProps {
   readonly onAbrirRenome: (id: string) => void;
   readonly onCancelarRenome: (id: string) => void;
   readonly onSalvarNome: (c: CategoriaComUso, valor: string) => void;
+  readonly onRenomeAlterado: (alterado: boolean) => void;
   readonly onAbrirApagar: (id: string) => void;
   readonly onCancelarApagar: (id: string) => void;
   readonly onApagar: (c: CategoriaComUso) => void;
@@ -400,6 +564,7 @@ const LinhaDeCategoria = memo(function LinhaDeCategoria({
   onAbrirRenome,
   onCancelarRenome,
   onSalvarNome,
+  onRenomeAlterado,
   onAbrirApagar,
   onCancelarApagar,
   onApagar,
@@ -510,7 +675,11 @@ const LinhaDeCategoria = memo(function LinhaDeCategoria({
             value={valor}
             disabled={nestaLinha}
             maxLength={LIMITE_DO_NOME_DA_CATEGORIA}
-            onChange={(e) => setValor(e.target.value)}
+            onChange={(e) => {
+              const proximo = e.target.value;
+              setValor(proximo);
+              onRenomeAlterado(proximo !== c.nome);
+            }}
             className="min-h-11 w-full rounded-xl border border-admin-border bg-zinc-950 px-4 text-sm font-bold text-white focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring"
           />
           {nomeReservado ? (

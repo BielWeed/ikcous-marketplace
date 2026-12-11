@@ -22,6 +22,7 @@ import {
   CHAVE_RECARGAS_DA_MANUTENCAO,
   INTERVALO_DA_CHECAGEM_MS,
   apagarCopiaDaPaginaGuardada,
+  enderecosParaApagarDoCache,
   lojaSaiuDaManutencao,
   podeRecarregarSozinha,
   recarregarComPaginaNova,
@@ -241,7 +242,7 @@ describe("apagarCopiaDaPaginaGuardada — tira do cache só a cópia desta pági
     vi.unstubAllGlobals();
   });
 
-  it("apaga a URL exata da página (sem o fragmento) em TODOS os caches", async () => {
+  it("apaga a URL da página (sem o fragmento) e também '/' com ignoreVary em TODOS os caches", async () => {
     const app = cacheFalso();
     const imagens = cacheFalso();
     const identidade = cacheFalso();
@@ -255,11 +256,63 @@ describe("apagarCopiaDaPaginaGuardada — tira do cache só a cópia desta pági
     await apagarCopiaDaPaginaGuardada();
 
     for (const c of [app, imagens, identidade]) {
-      expect(c.delete).toHaveBeenCalledTimes(1);
+      expect(c.delete).toHaveBeenCalledTimes(2);
       expect(c.delete).toHaveBeenCalledWith(
         "https://loja.exemplo.com/cart?a=1",
+        { ignoreVary: true },
       );
+      expect(c.delete).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+        ignoreVary: true,
+      });
     }
+  });
+
+  it("remove parâmetros efêmeros (utm_*, fbclid, gclid, igshid, mc_cid, mc_eid) e source=pwa na raiz ao apagar do cache", async () => {
+    const app = cacheFalso();
+    instalarCaches({ "app-cache-1.5.137": app });
+    instalarLocalizacao(
+      "/product-detail",
+      "?id=42&utm_source=ig&utm_medium=social&fbclid=fb1&gclid=g1&igshid=ig1&mc_cid=c1&mc_eid=e1",
+    );
+
+    await apagarCopiaDaPaginaGuardada();
+
+    expect(app.delete).toHaveBeenCalledTimes(3);
+    expect(app.delete).toHaveBeenCalledWith(
+      "https://loja.exemplo.com/product-detail?id=42",
+      { ignoreVary: true },
+    );
+    expect(app.delete).toHaveBeenCalledWith(
+      "https://loja.exemplo.com/product-detail?id=42&utm_source=ig&utm_medium=social&fbclid=fb1&gclid=g1&igshid=ig1&mc_cid=c1&mc_eid=e1",
+      { ignoreVary: true },
+    );
+    expect(app.delete).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+      ignoreVary: true,
+    });
+  });
+
+  it("na raiz remove source=pwa e campanha; fora da raiz preserva source=pwa e inclui '/'", () => {
+    expect(
+      enderecosParaApagarDoCache(
+        "https://loja.exemplo.com",
+        "/",
+        "?source=pwa&utm_campaign=volta",
+      ),
+    ).toEqual([
+      "https://loja.exemplo.com/",
+      "https://loja.exemplo.com/?source=pwa&utm_campaign=volta",
+    ]);
+
+    expect(
+      enderecosParaApagarDoCache(
+        "https://loja.exemplo.com",
+        "/product-detail",
+        "?source=pwa&id=7",
+      ),
+    ).toEqual([
+      "https://loja.exemplo.com/product-detail?source=pwa&id=7",
+      "https://loja.exemplo.com/",
+    ]);
   });
 
   it("não apaga o cache inteiro (o app continua abrindo sem internet): só chama delete de entrada", async () => {
@@ -273,7 +326,9 @@ describe("apagarCopiaDaPaginaGuardada — tira do cache só a cópia desta pági
     instalarLocalizacao("/");
     await apagarCopiaDaPaginaGuardada();
     expect(apagarCacheInteiro).not.toHaveBeenCalled();
-    expect(app.delete).toHaveBeenCalledWith("https://loja.exemplo.com/");
+    expect(app.delete).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+      ignoreVary: true,
+    });
   });
 
   it("estando em /index.html não apaga nada (é o arquivo do precache, não uma cópia de navegação)", async () => {

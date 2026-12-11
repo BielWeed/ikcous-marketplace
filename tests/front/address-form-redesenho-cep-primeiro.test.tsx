@@ -246,6 +246,7 @@ describe("AddressForm — redesenho: CEP primeiro, cartão, botões, aviso na te
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

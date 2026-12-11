@@ -20,6 +20,9 @@ const prova = vi.hoisted(() => {
     chunkPendente: null as Promise<void> | null,
     // View Transition ASSÍNCRONA como no Chrome (ver o teste de referência).
     viewTransitions: 0,
+    // Segura a resposta da venda para testar a tela com o envio no ar.
+    segurarVenda: false,
+    soltarVenda: null as (() => void) | null,
   };
   (
     document as unknown as {
@@ -298,7 +301,7 @@ vi.mock("@/lib/supabase", () => {
           return Promise.resolve({ data: PRODUTO_SIMPLES, error: null });
         }
         if (nome === "registrar_venda_presencial") {
-          return Promise.resolve({
+          const resposta = {
             data: {
               ja_existia: false,
               order: {
@@ -323,6 +326,10 @@ vi.mock("@/lib/supabase", () => {
               ],
             },
             error: null,
+          };
+          if (!prova.segurarVenda) return Promise.resolve(resposta);
+          return new Promise((resolve) => {
+            prova.soltarVenda = () => resolve(resposta);
           });
         }
         return Promise.resolve({ data: { data: [] }, error: null });
@@ -395,6 +402,8 @@ describe("Balcão no App de verdade: o Voltar do celular depois de uma venda reg
 
   beforeEach(() => {
     prova.dialogoAberto = 0;
+    prova.segurarVenda = false;
+    prova.soltarVenda = null;
     prova.viewTransitions = 0;
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
@@ -502,6 +511,34 @@ describe("Balcão no App de verdade: o Voltar do celular depois de uma venda reg
     // A devolução da entrada (macrotarefa) e o popstate dela assentam aqui.
     await assentar(20);
   };
+
+  it("a seta durante o registro volta ao cupom sem o aviso de alterações não salvas", async () => {
+    prova.segurarVenda = true;
+    await abrirBalcao();
+    await clicar(botao("bipar"));
+    await esperarAte(() => botao("Fechar venda") !== undefined);
+    await clicar(botao("Fechar venda"));
+    await esperarAte(() => botao("Dinheiro") !== undefined);
+    await clicar(botao("Dinheiro"));
+    await clicar(botao("Registrar venda"));
+
+    await clicar(
+      container?.querySelector('button[aria-label="Voltar à venda"]'),
+    );
+    await assentar(20);
+    expect(prova.dialogoAberto).toBe(0);
+    expect(rota()).toBe("/admin-pdv");
+
+    await act(async () => {
+      prova.soltarVenda?.();
+    });
+    await esperarAte(() =>
+      (container?.textContent ?? "").includes("Compra na loja"),
+    );
+    await assentar(20);
+    expect(prova.dialogoAberto).toBe(0);
+    expect(globalThis.history.state?.modal).toBeUndefined();
+  });
 
   const voltarDoAparelho = async () => {
     await act(async () => {

@@ -75,15 +75,26 @@ vi.mock("@/lib/supabase", () => ({
             bancoFalso.idsDosLotes.push([...ids]);
             return e;
           },
+          select: () => e,
           // biome-ignore lint/suspicious/noThenProperty: dubla o query builder thenable do Supabase
-          then: (resolve: (v: { error: null }) => void) =>
-            Promise.resolve({ error: null }).then(resolve),
+          then: (
+            resolve: (v: { data: { id: string }[]; error: null }) => void,
+          ) =>
+            Promise.resolve({ data: [{ id: "ok" }], error: null }).then(
+              resolve,
+            ),
         };
         return e;
       },
     }),
     channel: () => ({ on: () => ({ subscribe: () => ({}) }) }),
     removeChannel: () => {},
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: DONA } },
+        error: null,
+      }),
+    },
   },
 }));
 

@@ -174,6 +174,10 @@ export function useQuestions(produtoDaTela?: string) {
   // carregou por último — é o conjunto contra o qual o canal de `answers`
   // é filtrado. `null` = página ainda não carregou (deixa passar).
   const questionIdsDoProdutoRef = useRef<Set<string> | null>(null);
+  // Espelho síncrono das perguntas confirmadas localmente (id -> ordem) para
+  // preservar seus ids em `questionIdsDoProdutoRef` quando uma leitura em voo
+  // termina antes de trazê-las do banco.
+  const enviadasConfirmadasRef = useRef(new Map<string, number>());
   const productQuestionsAbortControllerRef = useRef<AbortController | null>(
     null,
   );
@@ -188,6 +192,7 @@ export function useQuestions(produtoDaTela?: string) {
 
       const contexto = { productId, conta };
       contextoDoProdutoRef.current = contexto;
+      enviadasConfirmadasRef.current = new Map();
       tentativaManualRef.current = false;
       limiteDaListaRef.current = PERGUNTAS_POR_LEITURA;
       carregandoMaisRef.current = null;
@@ -229,6 +234,7 @@ export function useQuestions(produtoDaTela?: string) {
         silencioso?: boolean;
         mensagemDaFalha?: string;
         tentativaManual?: boolean;
+        marcarErroNaFalha?: boolean;
       },
     ) => {
       const contexto = abrirListaDoProduto(productId, !opcoes?.silencioso);
@@ -264,11 +270,27 @@ export function useQuestions(produtoDaTela?: string) {
         )
           return;
         const idsLidos = new Set(lidas.map((q) => q.id));
-        questionIdsDoProdutoRef.current = idsLidos;
+        const proximasConfirmadas = new Map<string, number>();
+        for (const [id, ordem] of enviadasConfirmadasRef.current) {
+          if (
+            !idsLidos.has(id) &&
+            (temMais || ordem > ultimaConfirmacaoNoInicio)
+          ) {
+            proximasConfirmadas.set(id, ordem);
+          }
+        }
+        enviadasConfirmadasRef.current = proximasConfirmadas;
+        questionIdsDoProdutoRef.current = new Set([
+          ...idsLidos,
+          ...proximasConfirmadas.keys(),
+        ]);
+        tentativaManualRef.current = false;
         alterarListaDoProduto(contexto, (anterior) => ({
           ...anterior,
           lidas,
           listaLidaComSucesso: true,
+          carregando: false,
+          tentandoDeNovo: false,
           enviadasConfirmadas: new Map(
             [...anterior.enviadasConfirmadas].filter(
               ([id, enviada]) =>
@@ -320,21 +342,6 @@ export function useQuestions(produtoDaTela?: string) {
           const temMais = lidas.length > limite;
           const data = lidas.slice(0, limite);
 
-          let productInfo: { nome: string; imagem_url: string } | null = null;
-          const query = supabase
-            .from("vw_produtos_public" as any)
-            .select("nome, imagem_url")
-            .eq("id", productId)
-            .maybeSingle();
-          const { data: prodData } = await aguardarComPrazo(
-            Promise.resolve((query as any).abortSignal(signal)),
-            15000,
-            erroDeConsultaSemResposta,
-          );
-          if (prodData) {
-            productInfo = prodData as any;
-          }
-
           const questionIds = data.map((q: any) => q.id);
           const answersByQuestion = new Map<string, any[]>();
           // Cada endereço leva no máximo cem ids.
@@ -365,8 +372,6 @@ export function useQuestions(produtoDaTela?: string) {
             id: item.id,
             userId: undefined,
             productId: item.product_id,
-            productName: productInfo?.nome,
-            productImage: productInfo?.imagem_url,
             customerName: item.author_name || "Cliente",
             customerAvatar: item.author_avatar_url || undefined,
             question: item.question,
@@ -426,79 +431,17 @@ export function useQuestions(produtoDaTela?: string) {
         const temMais = lidas.length > limite;
         const data = lidas.slice(0, limite);
 
-        // Fetch product info if guest/non-admin
-        let productInfo: { nome: string; imagem_url: string } | null = null;
-        if (!isAdmin) {
-          const query = supabase
-            .from("vw_produtos_public" as any)
-            .select("nome, imagem_url")
-            .eq("id", productId)
-            .maybeSingle();
-          const { data: prodData } = await aguardarComPrazo(
-            Promise.resolve((query as any).abortSignal(signal)),
-            15000,
-            erroDeConsultaSemResposta,
-          );
-          if (prodData) {
-            productInfo = prodData as any;
-          }
-        }
-
-        // Fetch verified status for these users/product
-        const userIds = [...new Set(data.map((q: any) => q.user_id))];
-        const orders: any[] = [];
-        for (let i = 0; i < userIds.length; i += 100) {
-          try {
-            const query = supabase
-              .from("marketplace_orders")
-              .select(
-                "user_id, status, marketplace_order_items!inner(product_id)",
-              )
-              .in("user_id", userIds.slice(i, i + 100))
-              .eq("status", "delivered")
-              .eq("marketplace_order_items.product_id", productId);
-            const { data: ordersData, error: ordersError } =
-              await aguardarComPrazo(
-                Promise.resolve((query as any).abortSignal(signal)),
-                15000,
-                erroDeConsultaSemResposta,
-              );
-
-            if (ordersError) throw ordersError;
-            orders.push(...(ordersData || []));
-          } catch (erro) {
-            const ordersError = erro as {
-              name?: string;
-              message?: string;
-              hint?: string;
-              details?: string;
-            };
-            const isAbort =
-              ordersError.name === "AbortError" ||
-              ordersError.message?.includes("aborted") ||
-              ordersError.hint?.includes("aborted") ||
-              ordersError.details?.includes("aborted");
-            if (!isAbort) {
-              console.error("Error fetching verified status:", ordersError);
-            }
-          }
-        }
-
-        const verifiedUsers = new Set(orders?.map((o) => o.user_id) || []);
-
         const formattedQuestions: Question[] = data.map((item: any) => ({
           id: item.id,
           userId: item.user_id,
           productId: item.product_id,
-          productName: isAdmin ? item.product?.nome : productInfo?.nome,
-          productImage: isAdmin
-            ? item.product?.imagem_url
-            : productInfo?.imagem_url,
+          productName: isAdmin ? item.product?.nome : undefined,
+          productImage: isAdmin ? item.product?.imagem_url : undefined,
           customerName: item.user?.nome_publico || "Cliente",
           customerAvatar: item.user?.avatar_url || undefined,
           question: item.question,
           createdAt: item.created_at,
-          isVerified: verifiedUsers.has(item.user_id),
+          isVerified: false,
           answers: (item.answers || [])
             .map((ans: any) => ({
               id: ans.id,
@@ -513,7 +456,92 @@ export function useQuestions(produtoDaTela?: string) {
             ),
         }));
 
+        // Publica as perguntas e encerra o carregamento antes de consultar o
+        // selo "Comprador": falha ou demora em `marketplace_orders` não pode
+        // esconder as perguntas nem prender a tela.
         registrarLeitura(formattedQuestions, temMais);
+
+        // Fetch verified status for these users/product em paralelo por lote.
+        const userIds = [
+          ...new Set(data.map((q: any) => q.user_id).filter(Boolean)),
+        ] as string[];
+        if (userIds.length > 0 && !signal.aborted) {
+          const lotesDeUsuarios: string[][] = [];
+          for (let i = 0; i < userIds.length; i += 100) {
+            lotesDeUsuarios.push(userIds.slice(i, i + 100));
+          }
+          const resultados = await Promise.all(
+            lotesDeUsuarios.map(async (lote) => {
+              try {
+                const query = supabase
+                  .from("marketplace_orders")
+                  .select(
+                    "user_id, status, marketplace_order_items!inner(product_id)",
+                  )
+                  .in("user_id", lote)
+                  .eq("status", "delivered")
+                  .eq("marketplace_order_items.product_id", productId);
+                const { data: ordersData, error: ordersError } =
+                  await aguardarComPrazo(
+                    Promise.resolve((query as any).abortSignal(signal)),
+                    15000,
+                    erroDeConsultaSemResposta,
+                  );
+
+                if (ordersError) throw ordersError;
+                return (ordersData || []) as Array<{ user_id: string }>;
+              } catch (erro) {
+                const ordersError = erro as {
+                  name?: string;
+                  message?: string;
+                  hint?: string;
+                  details?: string;
+                };
+                const isAbort =
+                  signal.aborted ||
+                  ordersError?.name === "AbortError" ||
+                  ordersError?.message?.includes("aborted") ||
+                  ordersError?.hint?.includes("aborted") ||
+                  ordersError?.details?.includes("aborted");
+                if (!isAbort) {
+                  console.error("Error fetching verified status:", ordersError);
+                }
+                return [] as Array<{ user_id: string }>;
+              }
+            }),
+          );
+          if (
+            signal.aborted ||
+            contextoDoProdutoRef.current !== contexto ||
+            geracaoDaLeitura !== geracaoDoCacheDePerguntas()
+          )
+            return;
+
+          const verifiedUsers = new Set(
+            resultados.flatMap((lote) => lote.map((o) => o.user_id)),
+          );
+          if (verifiedUsers.size > 0) {
+            const comSelos = formattedQuestions.map((q) =>
+              q.userId && verifiedUsers.has(q.userId)
+                ? { ...q, isVerified: true }
+                : q,
+            );
+            alterarListaDoProduto(contexto, (anterior) => {
+              let mudou = false;
+              const lidasAtualizadas = anterior.lidas.map((q) => {
+                if (q.userId && verifiedUsers.has(q.userId) && !q.isVerified) {
+                  mudou = true;
+                  return { ...q, isVerified: true };
+                }
+                return q;
+              });
+              return mudou
+                ? { ...anterior, lidas: lidasAtualizadas }
+                : anterior;
+            });
+            updateQuestionsCache(productId, contexto.conta, comSelos);
+          }
+        }
       } catch (error: any) {
         if (
           signal.aborted ||
@@ -530,22 +558,33 @@ export function useQuestions(produtoDaTela?: string) {
           // Paginação já tem seu próprio aviso.
           if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
           else
-            alterarListaDoProduto(contexto, (anterior) => ({
-              ...anterior,
-              listaLidaComSucesso: false,
-            }));
+            alterarListaDoProduto(contexto, (anterior) =>
+              // Releitura silenciosa (tempo real ou após responder) com a lista
+              // já carregada mantém o que está na tela quando a rede falha.
+              opcoes?.silencioso &&
+              !opcoes.tentativaManual &&
+              !opcoes.marcarErroNaFalha &&
+              anterior.listaLidaComSucesso === true
+                ? anterior
+                : {
+                    ...anterior,
+                    listaLidaComSucesso: false,
+                  },
+            );
         }
       } finally {
         // A recarga do mesmo produto também cancela a consulta anterior.
         // Só a consulta ainda ativa pode encerrar o carregamento.
         if (!signal.aborted && contextoDoProdutoRef.current === contexto) {
-          productQuestionsAbortControllerRef.current = null;
+          if (productQuestionsAbortControllerRef.current?.signal === signal) {
+            productQuestionsAbortControllerRef.current = null;
+          }
           tentativaManualRef.current = false;
-          alterarListaDoProduto(contexto, (anterior) => ({
-            ...anterior,
-            carregando: false,
-            tentandoDeNovo: false,
-          }));
+          alterarListaDoProduto(contexto, (anterior) =>
+            anterior.carregando || anterior.tentandoDeNovo
+              ? { ...anterior, carregando: false, tentandoDeNovo: false }
+              : anterior,
+          );
         }
       }
     },
@@ -657,6 +696,8 @@ export function useQuestions(produtoDaTela?: string) {
           contextoDoProdutoRef.current === contextoDoEnvio
         ) {
           const ordemDaConfirmacao = ++ordemDaConfirmacaoRef.current;
+          enviadasConfirmadasRef.current.set(nova.id, ordemDaConfirmacao);
+          questionIdsDoProdutoRef.current?.add(nova.id);
           alterarListaDoProduto(contextoDoEnvio, (anterior) => {
             if (anterior.lidas.some((q) => q.id === nova.id)) return anterior;
             const enviadasConfirmadas = new Map(anterior.enviadasConfirmadas);
@@ -671,6 +712,7 @@ export function useQuestions(produtoDaTela?: string) {
           if (!productQuestionsAbortControllerRef.current)
             void getQuestionsByProduct(question.productId, {
               silencioso: true,
+              marcarErroNaFalha: true,
             });
         }
         return data;
@@ -700,6 +742,7 @@ export function useQuestions(produtoDaTela?: string) {
           )
             await getQuestionsByProduct(question.productId, {
               silencioso: true,
+              marcarErroNaFalha: true,
             });
           const confirmada = getQuestionsCache(
             question.productId,
@@ -1123,6 +1166,7 @@ export function useQuestions(produtoDaTela?: string) {
           // Ressalva 2 da revisão C4: pergunta excluída sai do conjunto —
           // resposta futura a ela (excluída em cascata ou órfã) não gera
           // refetch inútil.
+          enviadasConfirmadasRef.current.delete(questionId);
           questionIdsDoProdutoRef.current?.delete(questionId);
           if (!options?.silent) toast.success("Pergunta removida.");
           return true;
@@ -1155,6 +1199,8 @@ export function useQuestions(produtoDaTela?: string) {
         typeof id !== "string"
       )
         return;
+      enviadasConfirmadasRef.current.delete(id);
+      questionIdsDoProdutoRef.current?.delete(id);
       alterarListaDoProduto(contexto, (anterior) => {
         if (
           !anterior.enviadasConfirmadas.has(id) &&
@@ -1193,9 +1239,15 @@ export function useQuestions(produtoDaTela?: string) {
             return onChange();
           }
           if (productId) {
-            return getQuestionsByProduct(productId);
+            return getQuestionsByProduct(productId, { silencioso: true });
           }
-          return getAllQuestions();
+          return getAllQuestions(
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
         });
       }
 
@@ -1221,7 +1273,13 @@ export function useQuestions(produtoDaTela?: string) {
             if (onChange) {
               onChange();
             } else {
-              getAllQuestions();
+              void getAllQuestions(
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                true,
+              );
             }
           };
           const throttleReler = criarThrottleLeadingTrailing(reler);
@@ -1267,9 +1325,15 @@ export function useQuestions(produtoDaTela?: string) {
         if (onChange) {
           onChange();
         } else if (productId) {
-          getQuestionsByProduct(productId);
+          void getQuestionsByProduct(productId, { silencioso: true });
         } else {
-          getAllQuestions();
+          void getAllQuestions(
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
         }
       };
 
@@ -1534,6 +1598,7 @@ export function useQuestions(produtoDaTela?: string) {
   useEffect(() => {
     return () => {
       contextoDoProdutoRef.current = null;
+      enviadasConfirmadasRef.current = new Map();
       if (productQuestionsAbortControllerRef.current) {
         productQuestionsAbortControllerRef.current.abort();
         productQuestionsAbortControllerRef.current = null;

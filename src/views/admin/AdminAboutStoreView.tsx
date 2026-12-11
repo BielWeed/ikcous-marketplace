@@ -6,6 +6,10 @@ import {
   EnderecoDaLoja,
   type MudancaDoEndereco,
 } from "@/components/admin/minha-loja/EnderecoDaLoja";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { BusinessHoursSection } from "@/components/admin/settings/BusinessHoursSection";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
@@ -58,6 +62,17 @@ import type { View } from "@/types";
 export interface EditorDeMinhaLoja {
   readonly alterado: boolean;
   readonly salvar: () => Promise<boolean>;
+}
+export type SituacaoDaMarca =
+  | "pronta"
+  | "enviando"
+  | "conferindo"
+  | "pendente"
+  | "conflito";
+
+function campoHabilitado(el: HTMLElement): boolean {
+  if ("disabled" in el && (el as HTMLInputElement).disabled) return false;
+  return !el.closest("fieldset:disabled");
 }
 type ChaveDeSalvamento =
   | "marca"
@@ -224,24 +239,37 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   const [errosDeSalvar, setErrosDeSalvar] = useState<
     Partial<Record<ChaveDeSalvamento, string>>
   >({});
-  useEffect(() => {
-    if (salvandoTudo || !devolverFoco.current || !active) return;
-    devolverFoco.current = false;
-    // Só depois do commit que reabilita o fieldset: focus() não alcança
-    // campo desabilitado, inclusive na validação de blocos mais adiante na fila.
-    const campoComErro =
-      formulario.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
-      (errosDeSalvar.contato
-        ? formulario.current?.querySelector<HTMLElement>("#settings-whatsapp")
-        : null);
-    (campoComErro ?? botaoSalvar.current)?.focus();
-  }, [salvandoTudo, active, errosDeSalvar]);
   const [identidadePendente, setIdentidadePendente] = useState(false);
+  const [situacaoDaMarca, setSituacaoDaMarca] =
+    useState<SituacaoDaMarca>("pronta");
+  const situacaoAnteriorDaMarca = useRef<SituacaoDaMarca>("pronta");
+  useEffect(() => {
+    const anterior = situacaoAnteriorDaMarca.current;
+    situacaoAnteriorDaMarca.current = situacaoDaMarca;
+    if (
+      situacaoDaMarca === "enviando" ||
+      situacaoDaMarca === "conferindo" ||
+      (situacaoDaMarca === "pronta" &&
+        (anterior === "pendente" || anterior === "conflito"))
+    ) {
+      setErrosDeSalvar((anteriores) => {
+        if (!anteriores.marca) return anteriores;
+        const { marca: _marca, ...proximo } = anteriores;
+        return proximo;
+      });
+    }
+  }, [situacaoDaMarca]);
   const [horarioPendente, setHorarioPendente] = useState(false);
   const [contatoPendente, setContatoPendente] = useState(false);
   const [empresaPendente, setEmpresaPendente] = useState(false);
   const [enderecoRascunhoPendente, setEnderecoRascunhoPendente] =
     useState(false);
+  const {
+    registro: registroDeRascunhos,
+    descarregarRascunhos,
+    limparRascunhos,
+  } = useRascunhosBufferizados();
+  const lerEnderecoAoVivoRef = useRef<(() => MudancaDoEndereco) | null>(null);
   const lifecycle = useRef({ mounted: true, active, usuario, serial: 0 });
   if (
     (lifecycle.current.active && !active) ||
@@ -266,13 +294,18 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   // botão Salvar habilitado sem edição — 1ª execução real, 20/09/2026).
   const usuarioEditou = useRef(false);
   const lastIncoming = useRef(config.storeDescription ?? "");
-  const enderecoAlterado = mudancaEndereco?.alterado ?? false;
+  const enderecoAlterado =
+    (mudancaEndereco?.alterado ?? false) || enderecoRascunhoPendente;
   // Endereço alterado mas incompleto: o Salvar espera (o motivo está à vista
-  // no bloco do endereço).
+  // no bloco do endereço). Com rascunho ainda no buffer, o Salvar segue livre
+  // para descarregar e conferir o valor vivo antes de validar.
   const enderecoPrecisaCompletar =
-    enderecoAlterado && mudancaEndereco?.motivo != null;
+    (mudancaEndereco?.alterado ?? false) &&
+    !enderecoRascunhoPendente &&
+    mudancaEndereco?.motivo != null;
   const removendoEndereco =
-    enderecoAlterado &&
+    (mudancaEndereco?.alterado ?? false) &&
+    !enderecoRascunhoPendente &&
     !enderecoPrecisaCompletar &&
     mudancaEndereco?.valores == null;
   const modoDeEntrega = modoDaEntregaNaCidade(config);
@@ -332,10 +365,12 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       setDescricao(baselineDescricao);
       setMudancaEndereco(null);
       setEnderecoRascunhoPendente(false);
+      limparRascunhos();
+      setSituacaoDaMarca("pronta");
       setErrosDeSalvar({});
       setGeracaoDaConta((g) => g + 1);
     }
-  }, [usuario, baselineDescricao]);
+  }, [usuario, baselineDescricao, limparRascunhos]);
   useEffect(() => {
     const life = lifecycle.current;
     life.mounted = true;
@@ -356,8 +391,18 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       ? ""
       : config.storeAddress?.trim() || config.originCep?.trim() || local);
 
+  const marcaEnviando = situacaoDaMarca === "enviando";
+  const marcaConferindo = situacaoDaMarca === "conferindo";
+  const marcaOcupada = marcaEnviando || marcaConferindo;
+  const marcaPrecisaResolver =
+    situacaoDaMarca === "pendente" || situacaoDaMarca === "conflito";
+
   const blocos = [
-    { chave: "marca", rotulo: "Marca", alterado: identidadePendente },
+    {
+      chave: "marca",
+      rotulo: "Marca",
+      alterado: identidadePendente && !marcaOcupada && !marcaPrecisaResolver,
+    },
     {
       chave: "endereco",
       rotulo: "Endereço e descrição",
@@ -379,9 +424,11 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       // trava, mas a alteração pendente continua contada e gravaria (a
       // identidade legal vai com os três campos) por cima dos dados reais.
       configFalhou ||
+      marcaOcupada ||
       !alterados.length
     )
       return;
+    descarregarRascunhos();
     const pedido = {};
     operacao.current = pedido;
     const isCurrent = () =>
@@ -423,15 +470,28 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   }
 
   async function handleSubmit(): Promise<boolean> {
-    if (saving || !active || isOffline || !formDirty) return false;
-    if (enderecoPrecisaCompletar) return false;
+    if (saving || !active || isOffline) return false;
+    const mudancaAtual = lerEnderecoAoVivoRef.current?.() ?? mudancaEndereco;
+    const enderecoAlteradoAtual = mudancaAtual?.alterado ?? false;
+    const enderecoPrecisaCompletarAtual =
+      enderecoAlteradoAtual && mudancaAtual?.motivo != null;
+    const removendoEnderecoAtual =
+      enderecoAlteradoAtual &&
+      !enderecoPrecisaCompletarAtual &&
+      mudancaAtual?.valores == null;
+    const remocaoBloqueadaAtual =
+      removendoEnderecoAtual && modoDeEntrega !== "entrego";
+    const formDirtyAtual = enderecoAlteradoAtual || descricaoEditada;
+    if (!formDirtyAtual) return true;
+    if (enderecoPrecisaCompletarAtual) return false;
+    if (remocaoBloqueadaAtual && !descricaoEditada) return false;
     const life = lifecycle.current;
     const serial = ++life.serial;
     const isCurrent = () =>
       life.mounted && life.active && life.serial === serial;
     // Uma chamada só: descrição + (se mexeu) as quatro colunas do endereço.
-    const enderecoParaGravar = enderecoAlterado
-      ? (mudancaEndereco?.valores ?? null)
+    const enderecoParaGravar = enderecoAlteradoAtual
+      ? (mudancaAtual?.valores ?? null)
       : null;
     // O alcance "só perto da loja" é uma CÓPIA dos 5 primeiros números do CEP:
     // se o CEP mudou, ele vai junto, NESTA mesma chamada (nunca antes do
@@ -446,7 +506,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     // A descrição só vai quando a lojista a editou NESTA tela: salvar só o
     // endereço com ela junto reenviava o texto velho (ou null) por cima da
     // descrição que outro aparelho gravou antes.
-    const retirarEndereco = removendoEndereco && !remocaoBloqueada;
+    const retirarEndereco = removendoEnderecoAtual && !remocaoBloqueadaAtual;
     setSaving(true);
     try {
       const success = await updateConfig(
@@ -475,7 +535,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           setEnderecoSalvo(!retirarEndereco);
         // Este resultado confirma só o pacote de endereço e descrição.
         toast.success(
-          remocaoBloqueada
+          remocaoBloqueadaAtual
             ? "Descrição salva"
             : alcanceNovo === null
               ? "Endereço e descrição salvos"
@@ -560,6 +620,62 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     },
     [noComputador],
   );
+  const focarRecuperacaoDaMarca = useCallback(() => {
+    const caixa = formulario.current?.querySelector<HTMLElement>(
+      "[data-identidade-recuperacao]",
+    );
+    if (!caixa) {
+      irAoBloco("marca");
+      return;
+    }
+    setSecaoVisivel("marca");
+    caixa.scrollIntoView?.({
+      block: "center",
+      behavior: noComputador ? "instant" : "auto",
+    });
+    const acao =
+      caixa.querySelector<HTMLButtonElement>(
+        "[data-identidade-recuperacao-acao]:not(:disabled)",
+      ) ?? caixa.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (acao ?? caixa).focus({ preventScroll: true });
+  }, [irAoBloco, noComputador]);
+  useEffect(() => {
+    if (salvandoTudo || !devolverFoco.current || !active) return;
+    devolverFoco.current = false;
+    // Só depois do commit que reabilita o fieldset: focus() não alcança
+    // campo desabilitado, inclusive na validação de blocos mais adiante na fila.
+    const campoComErro =
+      [
+        ...(formulario.current?.querySelectorAll<HTMLElement>(
+          '[aria-invalid="true"]',
+        ) ?? []),
+      ].find(campoHabilitado) ??
+      (errosDeSalvar.contato
+        ? formulario.current?.querySelector<HTMLElement>("#settings-whatsapp")
+        : null);
+    if (campoComErro) {
+      campoComErro.scrollIntoView?.({
+        block: "center",
+        behavior: noComputador ? "instant" : "auto",
+      });
+      campoComErro.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      errosDeSalvar.marca &&
+      formulario.current?.querySelector("[data-identidade-recuperacao]")
+    ) {
+      focarRecuperacaoDaMarca();
+      return;
+    }
+    botaoSalvar.current?.focus();
+  }, [
+    salvandoTudo,
+    active,
+    errosDeSalvar,
+    focarRecuperacaoDaMarca,
+    noComputador,
+  ]);
   useEffect(() => {
     if (secaoInicial === "contato" && active) irAoBloco("contato");
   }, [secaoInicial, active, irAoBloco]);
@@ -599,362 +715,417 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     }
   }
 
+  const soResolverMarca =
+    !salvandoTudo &&
+    !marcaOcupada &&
+    alterados.length === 0 &&
+    marcaPrecisaResolver;
+  const statusDaBarra = salvandoTudo
+    ? "Salvando…"
+    : marcaEnviando
+      ? "Enviando imagem da marca…"
+      : marcaConferindo
+        ? "Conferindo marca…"
+        : alterados.length
+          ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
+          : situacaoDaMarca === "pendente"
+            ? "Marca aguarda confirmação"
+            : situacaoDaMarca === "conflito"
+              ? "Conflito na marca"
+              : remocaoBloqueada
+                ? "Endereço mantido para retirada"
+                : "Tudo salvo";
+  const detalheDaBarra = marcaOcupada
+    ? ["Marca", ...alterados.map((bloco) => bloco.rotulo)].join(" · ")
+    : alterados.length > 0
+      ? [
+          ...alterados.map((bloco) => bloco.rotulo),
+          ...(situacaoDaMarca === "pendente"
+            ? ["Marca aguarda confirmação"]
+            : situacaoDaMarca === "conflito"
+              ? ["Conflito na marca"]
+              : []),
+        ].join(" · ")
+      : marcaPrecisaResolver
+        ? "Resolva no bloco 1 antes de salvar"
+        : null;
+  const textoDoBotao = salvandoTudo
+    ? "Salvando…"
+    : marcaEnviando
+      ? "Enviando imagem…"
+      : marcaConferindo
+        ? "Conferindo marca…"
+        : alterados.length
+          ? "Salvar alterações"
+          : situacaoDaMarca === "pendente"
+            ? "Conferir marca"
+            : situacaoDaMarca === "conflito"
+              ? "Resolver conflito da marca"
+              : "Nada para salvar";
+  const botaoDesabilitado = soResolverMarca
+    ? !active || configFalhou
+    : !isLoaded ||
+      configFalhou ||
+      isOffline ||
+      salvandoTudo ||
+      marcaOcupada ||
+      !alterados.length;
+
   return (
-    <div
-      data-porta-ajustes="loja"
-      className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12"
-    >
-      <header
-        data-ajuste-topo=""
-        className="admin-topo-cabecalho mx-auto flex h-[76px] w-full max-w-4xl items-center justify-between gap-3 px-5 lg:max-w-none lg:px-6"
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <div
+        data-porta-ajustes="loja"
+        className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12"
       >
-        <div className="min-w-0 [&_h1]:normal-case [&_h1]:tracking-tight [&_h1_span]:not-italic">
-          <span data-minha-loja-sobretitulo="">Ajustes / Identidade</span>
-          <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-about-store"]} />
-          <p data-minha-loja-subtitulo="">
-            Edite o que a loja mostra e como os clientes entram em contato.
-          </p>
-        </div>
-      </header>
+        <header
+          data-ajuste-topo=""
+          className="admin-topo-cabecalho mx-auto flex h-[76px] w-full max-w-4xl items-center justify-between gap-3 px-5 lg:max-w-none lg:px-6"
+        >
+          <div className="min-w-0 [&_h1]:normal-case [&_h1]:tracking-tight [&_h1_span]:not-italic">
+            <span data-minha-loja-sobretitulo="">Ajustes / Identidade</span>
+            <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-about-store"]} />
+            <p data-minha-loja-subtitulo="">
+              Edite o que a loja mostra e como os clientes entram em contato.
+            </p>
+          </div>
+        </header>
 
-      <nav
-        ref={indice}
-        data-minha-loja-indice=""
-        aria-label="Seções de Minha loja"
-      >
-        <ul>
-          {INDICE_DA_LOJA.map(([bloco, rotulo, curto], i) => (
-            <li key={bloco}>
-              <button
-                type="button"
-                aria-label={rotulo}
-                aria-controls={`bloco-de-minha-loja-${bloco}`}
-                aria-current={secaoVisivel === bloco ? "location" : undefined}
-                onClick={() => irAoBloco(bloco)}
-              >
-                <span aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
-                {curto}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
+        <nav
+          ref={indice}
+          data-minha-loja-indice=""
+          aria-label="Seções de Minha loja"
+        >
+          <ul>
+            {INDICE_DA_LOJA.map(([bloco, rotulo, curto], i) => (
+              <li key={bloco}>
+                <button
+                  type="button"
+                  aria-label={rotulo}
+                  aria-controls={`bloco-de-minha-loja-${bloco}`}
+                  aria-current={secaoVisivel === bloco ? "location" : undefined}
+                  onClick={() => irAoBloco(bloco)}
+                >
+                  <span aria-hidden="true">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  {curto}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-      {/* Fora do fieldset de propósito: ele fica travado com a leitura
+        {/* Fora do fieldset de propósito: ele fica travado com a leitura
           falha, e o "Tentar de novo" do aviso tem de seguir ativo. */}
-      {isLoaded && configFalhou && (
-        <div className="mx-auto max-w-4xl px-4 pt-4 lg:max-w-none lg:px-6">
-          <AvisoDaLojaSemDados
-            onTentarDeNovo={() => void refresh({ onlyConfig: true })}
-          />
-        </div>
-      )}
+        {isLoaded && configFalhou && (
+          <div className="mx-auto max-w-4xl px-4 pt-4 lg:max-w-none lg:px-6">
+            <AvisoDaLojaSemDados
+              onTentarDeNovo={() => void refresh({ onlyConfig: true })}
+            />
+          </div>
+        )}
 
-      <span
-        data-aviso-de-frete
-        role="status"
-        aria-live="polite"
-        className="sr-only"
-      >
-        {avisoDeFrete}
-      </span>
+        <span
+          data-aviso-de-frete
+          role="status"
+          aria-live="polite"
+          className="sr-only"
+        >
+          {avisoDeFrete}
+        </span>
 
-      {/* Com a leitura da config falha (`configFalhou`) a tela mostra a
+        {/* Com a leitura da config falha (`configFalhou`) a tela mostra a
           config de FÁBRICA: gravar dela apagaria os dados reais (a identidade
           legal, por exemplo, vai com os três campos juntos). Trava tudo até
           a leitura funcionar. */}
-      <div data-ajuste-loja-grade="">
-        <fieldset
-          data-ajuste-loja-formulario=""
-          ref={formulario}
-          disabled={salvandoTudo || !active || configFalhou}
-          className="mx-auto min-w-0 max-w-4xl space-y-4 px-4 pt-4 lg:max-w-none lg:px-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:space-y-0"
-        >
-          {isOffline && (
-            <div className="flex select-none items-center gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-xs font-bold uppercase tracking-wider text-red-400 duration-300 animate-in fade-in slide-in-from-top-2 xl:col-span-2">
-              <AlertTriangle className="size-5 shrink-0 animate-pulse text-red-500" />
-              <span>
-                Você está offline. O salvamento das configurações está
-                desabilitado até restabelecer a rede.
-              </span>
-            </div>
-          )}
+        <div data-ajuste-loja-grade="">
+          <fieldset
+            data-ajuste-loja-formulario=""
+            ref={formulario}
+            disabled={salvandoTudo || !active || configFalhou}
+            className="mx-auto min-w-0 max-w-4xl space-y-4 px-4 pt-4 lg:max-w-none lg:px-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:space-y-0"
+          >
+            {isOffline && (
+              <div className="flex select-none items-center gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-xs font-bold uppercase tracking-wider text-red-400 duration-300 animate-in fade-in slide-in-from-top-2 xl:col-span-2">
+                <AlertTriangle className="size-5 shrink-0 animate-pulse text-red-500" />
+                <span>
+                  Você está offline. O salvamento das configurações está
+                  desabilitado até restabelecer a rede.
+                </span>
+              </div>
+            )}
 
-          {mostrarAvisoDeFrete && (
-            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3 xl:col-span-2">
-              <AlertTriangle
-                className="size-5 shrink-0 text-admin-gold"
-                aria-hidden="true"
-              />
-              <p
-                aria-hidden="true"
-                className="min-w-0 flex-1 text-sm leading-relaxed text-white"
-              >
-                {avisoDeFrete}
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigate("admin-shipping")}
-                className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Revisar frete
-              </button>
-            </div>
-          )}
-
-          {passosAqui.length > 0 && (
-            <div
-              data-falta-preencher
-              className="flex flex-wrap items-center gap-2 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3 xl:col-span-2"
-            >
-              <span className="text-sm font-bold text-white">
-                Falta preencher:
-              </span>{" "}
-              {passosAqui.map((passo) => (
+            {mostrarAvisoDeFrete && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3 xl:col-span-2">
+                <AlertTriangle
+                  className="size-5 shrink-0 text-admin-gold"
+                  aria-hidden="true"
+                />
+                <p
+                  aria-hidden="true"
+                  className="min-w-0 flex-1 text-sm leading-relaxed text-white"
+                >
+                  {avisoDeFrete}
+                </p>
                 <button
-                  key={passo.chave}
                   type="button"
-                  onClick={() => {
-                    const bloco = BLOCO_DO_PASSO.get(passo.chave);
-                    if (bloco) irAoBloco(bloco);
-                  }}
+                  onClick={() => onNavigate("admin-shipping")}
                   className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {passo.rotulo}
+                  Revisar frete
                 </button>
-              ))}
-            </div>
-          )}
+              </div>
+            )}
 
-          <BlocoNumerado
-            bloco="marca"
-            numero="1"
-            titulo="Marca da loja"
-            alterado={identidadePendente}
-            erro={errosDeSalvar.marca}
-            descricao="Nome e logo que aparecem no app inteiro — inclusive na página Sobre a Loja."
-            refDoTitulo={guardarTitulo("marca")}
-          >
-            <LimiteDePedaco pedacos={[IdentitySettingsSection]}>
-              <Suspense
-                fallback={
-                  <p className="text-sm text-zinc-400">
-                    Carregando identidade…
-                  </p>
-                }
-              >
-                <IdentitySettingsSection
-                  active={active}
-                  onRegistrarSalvamento={registrarMarca}
-                  onDirtyChange={setIdentidadePendente}
-                  onNavigate={onNavigate}
-                />
-              </Suspense>
-            </LimiteDePedaco>
-          </BlocoNumerado>
-
-          <BlocoNumerado
-            bloco="endereco"
-            numero="2"
-            titulo="Endereço da loja"
-            alterado={enderecoAlterado}
-            erro={errosDeSalvar.endereco}
-            descricao="Digite o CEP e complete o número: a rua, o bairro e a cidade vêm sozinhos. É o endereço do mapa da página Sobre a Loja e de onde saem as entregas."
-            refDoTitulo={guardarTitulo("endereco")}
-          >
-            <EnderecoDaLoja
-              key={geracaoDaConta}
-              originCep={config.originCep}
-              storeAddress={config.storeAddress}
-              storeCity={config.storeCity}
-              storeState={config.storeState}
-              disabled={saving || !active}
-              remocaoBloqueada={remocaoBloqueada}
-              onMudou={setMudancaEndereco}
-              onRascunhoMudou={setEnderecoRascunhoPendente}
-            />
-            {queryPrevia && (
+            {passosAqui.length > 0 && (
               <div
-                data-minha-loja-mapa=""
-                className="mt-4 overflow-hidden rounded-2xl border border-admin-border"
+                data-falta-preencher
+                className="flex flex-wrap items-center gap-2 rounded-2xl border border-admin-gold/20 bg-admin-gold/5 p-3 xl:col-span-2"
               >
-                <div className="relative h-40 w-full">
-                  {/* credentialless: mantido mesmo sem o COEP do app (removido do
+                <span className="text-sm font-bold text-white">
+                  Falta preencher:
+                </span>{" "}
+                {passosAqui.map((passo) => (
+                  <button
+                    key={passo.chave}
+                    type="button"
+                    onClick={() => {
+                      const bloco = BLOCO_DO_PASSO.get(passo.chave);
+                      if (bloco) irAoBloco(bloco);
+                    }}
+                    className="flex min-h-11 items-center rounded-xl border border-solid border-admin-gold/30 bg-admin-bg px-4 text-sm font-bold text-admin-gold transition-colors hover:border-admin-gold/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {passo.rotulo}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <BlocoNumerado
+              bloco="marca"
+              numero="1"
+              titulo="Marca da loja"
+              alterado={identidadePendente}
+              erro={errosDeSalvar.marca}
+              descricao="Nome e logo que aparecem no app inteiro — inclusive na página Sobre a Loja."
+              refDoTitulo={guardarTitulo("marca")}
+            >
+              <LimiteDePedaco pedacos={[IdentitySettingsSection]}>
+                <Suspense
+                  fallback={
+                    <p className="text-sm text-zinc-400">
+                      Carregando identidade…
+                    </p>
+                  }
+                >
+                  <IdentitySettingsSection
+                    active={active}
+                    onRegistrarSalvamento={registrarMarca}
+                    onDirtyChange={setIdentidadePendente}
+                    onSituacaoChange={setSituacaoDaMarca}
+                    onNavigate={onNavigate}
+                  />
+                </Suspense>
+              </LimiteDePedaco>
+            </BlocoNumerado>
+
+            <BlocoNumerado
+              bloco="endereco"
+              numero="2"
+              titulo="Endereço da loja"
+              alterado={enderecoAlterado}
+              erro={errosDeSalvar.endereco}
+              descricao="Digite o CEP e complete o número: a rua, o bairro e a cidade vêm sozinhos. É o endereço do mapa da página Sobre a Loja e de onde saem as entregas."
+              refDoTitulo={guardarTitulo("endereco")}
+            >
+              <EnderecoDaLoja
+                key={geracaoDaConta}
+                originCep={config.originCep}
+                storeAddress={config.storeAddress}
+                storeCity={config.storeCity}
+                storeState={config.storeState}
+                disabled={saving || !active}
+                remocaoBloqueada={remocaoBloqueada}
+                onMudou={setMudancaEndereco}
+                onRascunhoMudou={setEnderecoRascunhoPendente}
+                lerMudancaAoVivoRef={lerEnderecoAoVivoRef}
+              />
+              {queryPrevia && (
+                <div
+                  data-minha-loja-mapa=""
+                  className="mt-4 overflow-hidden rounded-2xl border border-admin-border"
+                >
+                  <div className="relative h-40 w-full">
+                    {/* credentialless: mantido mesmo sem o COEP do app (removido do
                       vercel.json em 26/09/2026 — decisão do dono, travava o Card
                       Payment Brick). Sem o COEP do app o frame do Google não
                       corre mais risco de ser barrado por causa dele; o atributo
                       fica porque é inofensivo aqui — o mapa não usa cookie
                       nosso — e continua carregando num contexto efêmero. */}
-                  <iframe
-                    title="Prévia do mapa da página Sobre a Loja"
-                    src={`https://maps.google.com/maps?q=${encodeURIComponent(queryPrevia)}&z=15&output=embed`}
-                    loading="lazy"
-                    credentialless=""
-                    className="pointer-events-none absolute left-0 top-[-56px] block h-[calc(100%+56px)] w-full border-0"
-                  />
-                  {/* Etiqueta sobre o mapa do cliente: cores fixas (branco/cinza),
+                    <iframe
+                      title="Prévia do mapa da página Sobre a Loja"
+                      src={`https://maps.google.com/maps?q=${encodeURIComponent(queryPrevia)}&z=15&output=embed`}
+                      loading="lazy"
+                      credentialless=""
+                      className="pointer-events-none absolute left-0 top-[-56px] block h-[calc(100%+56px)] w-full border-0"
+                    />
+                    {/* Etiqueta sobre o mapa do cliente: cores fixas (branco/cinza),
                       senão o tema do painel inverte o fundo e some o contraste. */}
-                  <p
-                    data-tema-fixo=""
-                    className="absolute bottom-2 left-2 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-zinc-500 shadow-sm"
-                  >
-                    Prévia do que o cliente vê
-                  </p>
+                    <p
+                      data-tema-fixo=""
+                      className="absolute bottom-2 left-2 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-zinc-500 shadow-sm"
+                    >
+                      Prévia do que o cliente vê
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
-          </BlocoNumerado>
+              )}
+            </BlocoNumerado>
 
-          <BlocoNumerado
-            bloco="horario"
-            numero="3"
-            titulo="Horário de atendimento"
-            refDoTitulo={guardarTitulo("horario")}
-            alterado={horarioPendente}
-            erro={errosDeSalvar.horario}
-            descricao="Aparece na página Sobre a Loja e no rodapé da página inicial. Em branco, não aparece."
-          >
-            <BusinessHoursSection
-              active={active}
-              onRegistrarSalvamento={registrarHorario}
-              onDirtyChange={setHorarioPendente}
-            />
-          </BlocoNumerado>
+            <BlocoNumerado
+              bloco="horario"
+              numero="3"
+              titulo="Horário de atendimento"
+              refDoTitulo={guardarTitulo("horario")}
+              alterado={horarioPendente}
+              erro={errosDeSalvar.horario}
+              descricao="Aparece na página Sobre a Loja e no rodapé da página inicial. Em branco, não aparece."
+            >
+              <BusinessHoursSection
+                active={active}
+                onRegistrarSalvamento={registrarHorario}
+                onDirtyChange={setHorarioPendente}
+              />
+            </BlocoNumerado>
 
-          <BlocoNumerado
-            bloco="descricao"
-            numero="4"
-            titulo="Descrição da loja"
-            refDoTitulo={guardarTitulo("descricao")}
-            alterado={descricao !== baselineDescricao}
-            erro={errosDeSalvar.endereco}
-            descricao="A história da marca, abaixo do mapa na página Sobre a Loja. Deixe uma linha em branco entre os parágrafos."
-          >
-            <label
-              htmlFor="store-description"
-              className="text-sm text-zinc-300"
+            <BlocoNumerado
+              bloco="descricao"
+              numero="4"
+              titulo="Descrição da loja"
+              refDoTitulo={guardarTitulo("descricao")}
+              alterado={descricao !== baselineDescricao}
+              erro={errosDeSalvar.endereco}
+              descricao="A história da marca, abaixo do mapa na página Sobre a Loja. Deixe uma linha em branco entre os parágrafos."
             >
-              Sobre a loja
-            </label>
-            <textarea
-              id="store-description"
-              aria-describedby="store-description-ajuda"
-              value={descricao}
-              disabled={saving || !active}
-              onChange={(event) => {
-                const valor = event.target.value;
-                usuarioEditou.current = valor !== baselineDescricao;
-                setDescricao(valor);
-              }}
-              rows={5}
-              maxLength={4000}
-              placeholder="Conte a história da loja, o que vende e o que a diferencia…"
-              className="mt-2 w-full rounded-xl border border-admin-border bg-black/50 px-3.5 py-3 text-sm leading-relaxed text-white"
-            />
-            <p
-              data-minha-loja-ajuda-descricao=""
-              id="store-description-ajuda"
-              className="mt-1.5 text-[11px] text-zinc-500"
+              <label
+                htmlFor="store-description"
+                className="text-sm text-zinc-300"
+              >
+                Sobre a loja
+              </label>
+              <textarea
+                id="store-description"
+                aria-describedby="store-description-ajuda"
+                value={descricao}
+                disabled={saving || !active}
+                onChange={(event) => {
+                  const valor = event.target.value;
+                  usuarioEditou.current = valor !== baselineDescricao;
+                  setDescricao(valor);
+                }}
+                rows={5}
+                maxLength={4000}
+                placeholder="Conte a história da loja, o que vende e o que a diferencia…"
+                className="mt-2 w-full rounded-xl border border-admin-border bg-black/50 px-3.5 py-3 text-sm leading-relaxed text-white"
+              />
+              <p
+                data-minha-loja-ajuda-descricao=""
+                id="store-description-ajuda"
+                className="mt-1.5 text-[11px] text-zinc-500"
+              >
+                Texto simples, sem negrito nem imagens. Até 4.000 caracteres.{" "}
+                <span>{descricao.length}/4000</span>
+              </p>
+            </BlocoNumerado>
+
+            <BlocoNumerado
+              bloco="contato"
+              numero="5"
+              titulo="Contato"
+              alterado={contatoPendente}
+              erro={errosDeSalvar.contato}
+              descricao="O WhatsApp da loja — o MESMO número do botão da página Sobre a Loja, da finalização da compra, dos pedidos e do perfil — e a mensagem que vai junto quando alguém compartilha um produto."
+              refDoTitulo={guardarTitulo("contato")}
             >
-              Texto simples, sem negrito nem imagens. Até 4.000 caracteres.{" "}
-              <span>{descricao.length}/4000</span>
+              <ContatoDaLoja
+                key={geracaoDaConta}
+                ativa={active}
+                onRegistrarSalvamento={registrarContato}
+                onDirtyChange={setContatoPendente}
+                onSetBackOverride={onSetBackOverride}
+              />
+            </BlocoNumerado>
+
+            <BlocoNumerado
+              bloco="empresa"
+              numero="6"
+              titulo="Dados da empresa (opcional)"
+              refDoTitulo={guardarTitulo("empresa")}
+              alterado={empresaPendente}
+              erro={errosDeSalvar.empresa}
+              descricao="Razão social, CNPJ ou CPF e e-mail de atendimento. Quem compra lê nos Termos, na Política de Privacidade e no rodapé do app. Em branco, nada aparece."
+            >
+              <DadosDaEmpresa
+                key={geracaoDaConta}
+                onRegistrarSalvamento={registrarEmpresa}
+                onDirtyChange={setEmpresaPendente}
+              />
+            </BlocoNumerado>
+
+            <p className="px-2 pb-2 text-[11px] leading-relaxed text-zinc-500 xl:col-span-2">
+              Quer ver o resultado? Abra o Perfil do app e toque em "Sobre a
+              Loja" — a página mostra exatamente o que está salvo aqui.
             </p>
-          </BlocoNumerado>
-
-          <BlocoNumerado
-            bloco="contato"
-            numero="5"
-            titulo="Contato"
-            alterado={contatoPendente}
-            erro={errosDeSalvar.contato}
-            descricao="O WhatsApp da loja — o MESMO número do botão da página Sobre a Loja, da finalização da compra, dos pedidos e do perfil — e a mensagem que vai junto quando alguém compartilha um produto."
-            refDoTitulo={guardarTitulo("contato")}
-          >
-            <ContatoDaLoja
-              key={geracaoDaConta}
-              ativa={active}
-              onRegistrarSalvamento={registrarContato}
-              onDirtyChange={setContatoPendente}
-              onSetBackOverride={onSetBackOverride}
-            />
-          </BlocoNumerado>
-
-          <BlocoNumerado
-            bloco="empresa"
-            numero="6"
-            titulo="Dados da empresa (opcional)"
-            refDoTitulo={guardarTitulo("empresa")}
-            alterado={empresaPendente}
-            erro={errosDeSalvar.empresa}
-            descricao="Razão social, CNPJ ou CPF e e-mail de atendimento. Quem compra lê nos Termos, na Política de Privacidade e no rodapé do app. Em branco, nada aparece."
-          >
-            <DadosDaEmpresa
-              key={geracaoDaConta}
-              onRegistrarSalvamento={registrarEmpresa}
-              onDirtyChange={setEmpresaPendente}
-            />
-          </BlocoNumerado>
-
-          <p className="px-2 pb-2 text-[11px] leading-relaxed text-zinc-500 xl:col-span-2">
-            Quer ver o resultado? Abra o Perfil do app e toque em "Sobre a Loja"
-            — a página mostra exatamente o que está salvo aqui.
-          </p>
-        </fieldset>
-      </div>
-      <AcaoDaBarra ativa={active} aria-label="Ações de Minha loja">
-        <div data-ajuste-loja-acoes="" className="w-full min-w-0 lg:px-6">
-          <div
-            role="status"
-            aria-live="polite"
-            className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs"
-          >
-            <span
-              className={
-                alterados.length || remocaoBloqueada
-                  ? "font-bold text-zinc-200"
-                  : "font-bold text-emerald-500"
-              }
-            >
-              {salvandoTudo
-                ? "Salvando…"
-                : alterados.length
-                  ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
-                  : remocaoBloqueada
-                    ? "Endereço mantido para retirada"
-                    : "Tudo salvo"}
-            </span>
-            {alterados.length > 0 && (
-              <span className="text-zinc-400">
-                {alterados.map((bloco) => bloco.rotulo).join(" · ")}
-              </span>
-            )}
-          </div>
-          <button
-            ref={botaoSalvar}
-            type="button"
-            onClick={() => void salvarTudo()}
-            aria-disabled={
-              !isLoaded ||
-              configFalhou ||
-              isOffline ||
-              salvandoTudo ||
-              !alterados.length
-            }
-            className="admin-barra-principal flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-sm font-bold text-background transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {salvandoTudo ? (
-              <RefreshCw aria-hidden="true" className="size-4 animate-spin" />
-            ) : alterados.length > 0 ? (
-              <Save aria-hidden="true" className="size-4" />
-            ) : null}
-            {salvandoTudo
-              ? "Salvando…"
-              : alterados.length
-                ? "Salvar alterações"
-                : "Nada para salvar"}
-          </button>
+          </fieldset>
         </div>
-      </AcaoDaBarra>
-    </div>
+        <AcaoDaBarra ativa={active} aria-label="Ações de Minha loja">
+          <div data-ajuste-loja-acoes="" className="w-full min-w-0 lg:px-6">
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs"
+            >
+              <span
+                className={
+                  alterados.length ||
+                  marcaOcupada ||
+                  marcaPrecisaResolver ||
+                  remocaoBloqueada
+                    ? "font-bold text-zinc-200"
+                    : "font-bold text-emerald-500"
+                }
+              >
+                {statusDaBarra}
+              </span>
+              {detalheDaBarra && (
+                <span className="text-zinc-400">{detalheDaBarra}</span>
+              )}
+            </div>
+            <button
+              ref={botaoSalvar}
+              type="button"
+              onClick={() => {
+                if (soResolverMarca) {
+                  if (active && !configFalhou) focarRecuperacaoDaMarca();
+                  return;
+                }
+                void salvarTudo();
+              }}
+              aria-disabled={botaoDesabilitado}
+              className="admin-barra-principal flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-sm font-bold text-background transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {salvandoTudo || marcaOcupada ? (
+                <RefreshCw aria-hidden="true" className="size-4 animate-spin" />
+              ) : alterados.length > 0 ? (
+                <Save aria-hidden="true" className="size-4" />
+              ) : marcaPrecisaResolver ? (
+                <AlertTriangle aria-hidden="true" className="size-4" />
+              ) : null}
+              {textoDoBotao}
+            </button>
+          </div>
+        </AcaoDaBarra>
+      </div>
+    </RascunhosBufferizados.Provider>
   );
 });

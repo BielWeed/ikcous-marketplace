@@ -46,6 +46,7 @@ import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
 import {
   chaveDoItemDoCupom,
+  subtotalDaVenda,
   totalDaVenda,
   useVendaPresencial,
 } from "@/hooks/useVendaPresencial";
@@ -58,10 +59,13 @@ import type {
 } from "@/hooks/useVendaPresencial";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
+  type PrecoAtualDaVenda,
   fraseDaFalhaDoCodigo,
   precosDaVendaRecusada,
+  recusaDeDescontoMaiorQueSubtotal,
   recusaDeEstoqueDaVenda,
 } from "@/lib/erro-da-venda-presencial";
+import { destravarAudioDoLeitor } from "@/lib/feedback-do-leitor";
 import type { Leitura } from "@/lib/leitor/decodificador";
 import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
 import {
@@ -73,6 +77,7 @@ import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { consultarSituacaoDoCaixa } from "@/lib/situacao-do-caixa";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { linkWhatsappDoClienteDoBalcao } from "@/lib/whatsapp-do-cliente";
 import type { View } from "@/types";
 import { Keyboard, ScanBarcode, Search } from "lucide-react";
@@ -102,9 +107,9 @@ const PRAZO_DO_ROTULO_DA_VARIACAO_MS = 4_000;
 export interface AdminPdvViewProps {
   readonly onNavigate: (view: View, id?: string) => void;
   readonly active?: boolean;
-  /** O painel passa o mesmo conjunto de props a todas as telas; o balcão não
-   * o usa (venda em andamento não é "alteração não salva" — ver o comentário
-   * de `vendaEmAndamento`). */
+  /** O painel passa o mesmo conjunto de props a todas as telas; o balcão só
+   * liga `dirty` enquanto a venda está sendo enviada (`estado.enviando`), para
+   * evitar desmontar a tela com o registro em trânsito. */
   readonly onSetDirty?: (dirty: boolean) => void;
   readonly onSetBackOverride?: (fn: (() => void) | null) => void;
 }
@@ -112,6 +117,7 @@ export interface AdminPdvViewProps {
 export function AdminPdvView({
   onNavigate,
   active,
+  onSetDirty,
   onSetBackOverride,
 }: AdminPdvViewProps): ReactElement {
   // L10: o rascunho do caixa é do usuário que está nele (`:<uid>`).
@@ -180,8 +186,10 @@ export function AdminPdvView({
       clearTimeout(relogioDoEngolidorRef.current);
       engolidorDoReciboRef.current = null;
       if (!temEntradaDeHistoricoPendenteRef.current) {
+        const { folhaDePolitica: _folha, ...estadoAtual } = (window.history
+          .state ?? {}) as Record<string, unknown>;
         window.history.pushState(
-          { ...window.history.state, modal: "pdv" },
+          { ...estadoAtual, modal: "pdv" },
           "",
           window.location.pathname + window.location.search,
         );
@@ -190,7 +198,10 @@ export function AdminPdvView({
     } else if (temEntradaDeHistoricoPendenteRef.current) {
       temEntradaDeHistoricoPendenteRef.current = false;
       if (window.history.state?.modal === "pdv") {
-        if (estado.etapa === "recibo" && !onSetBackOverride) {
+        // Com a venda em envio, a seta volta ao cupom travado com o aviso de
+        // "alterações não salvas" ligado: a devolução precisa do mesmo desvio.
+        const devolveComDirty = estado.etapa === "recibo" || estado.enviando;
+        if (devolveComDirty && !onSetBackOverride) {
           // Sem quem consuma o Voltar (o App sempre passa), não há como
           // engolir o popstate: só limpa a marca, sem navegar.
           window.history.replaceState(
@@ -198,7 +209,7 @@ export function AdminPdvView({
             "",
             window.location.pathname + window.location.search,
           );
-        } else if (estado.etapa === "recibo" && onSetBackOverride) {
+        } else if (devolveComDirty && onSetBackOverride) {
           // VENDA REGISTRADA: a entrada tem de ser CONSUMIDA de verdade. O
           // `replaceState({})` que havia aqui só apagava a marca e deixava a
           // entrada no histórico: cada venda somava uma, e o Voltar do celular
@@ -235,7 +246,7 @@ export function AdminPdvView({
         }
       }
     }
-  }, [camadaAberta, estado.etapa, onSetBackOverride]);
+  }, [camadaAberta, estado.etapa, estado.enviando, onSetBackOverride]);
 
   // Registra o fechamento da camada como override do Voltar do celular. O
   // botão Voltar do AdminLayout (AdminArea.tsx: `onBack={backOverride ||
@@ -257,6 +268,22 @@ export function AdminPdvView({
     if (camadaAberta) {
       efetuouFechamentoRef.current = false;
       onSetBackOverride(() => () => {
+        if (estado.enviando) {
+          toast.error("Aguarde: a venda está sendo registrada.");
+          // No Voltar físico do aparelho, o popstate já consumiu `{ modal: "pdv" }`
+          // antes de chamar o override: devolve a entrada para um novo Voltar
+          // continuar bloqueado enquanto o envio estiver em trânsito.
+          if (window.history.state?.modal !== "pdv") {
+            const { folhaDePolitica: _folha, ...estadoAtual } = (window.history
+              .state ?? {}) as Record<string, unknown>;
+            window.history.pushState(
+              { ...estadoAtual, modal: "pdv" },
+              "",
+              window.location.pathname + window.location.search,
+            );
+          }
+          return;
+        }
         if (efetuouFechamentoRef.current) return;
         efetuouFechamentoRef.current = true;
         if (etapaDaCamada === "escolha_de_variacao") {
@@ -274,7 +301,26 @@ export function AdminPdvView({
     return () => {
       onSetBackOverride(null);
     };
-  }, [camadaAberta, estado.etapa, onSetBackOverride, despachar]);
+  }, [
+    camadaAberta,
+    estado.etapa,
+    estado.enviando,
+    onSetBackOverride,
+    despachar,
+  ]);
+
+  // Enquanto o registro da venda está em trânsito (`estado.enviando`), sair da
+  // tela desmontaria o PDV antes da resposta do servidor (a venda gravaria no
+  // banco, o recibo sumiria e o rascunho reabriria com falso erro de rede). Só
+  // durante o envio o `dirty` do painel fica ligado para segurar abas, sino,
+  // menu e fechamento da aba; fora do envio, continua desligado.
+  useEffect(() => {
+    if (!estado.enviando) return;
+    onSetDirty?.(true);
+    return () => {
+      onSetDirty?.(false);
+    };
+  }, [estado.enviando, onSetDirty]);
 
   // Venda em andamento (cupom com peça, sem recibo) NÃO é "alteração não
   // salva": o cupom é gravado no aparelho (`useVendaPresencial`, inclusive ao
@@ -360,6 +406,7 @@ export function AdminPdvView({
   const [modoDeProduto, setModoDeProduto] = useState<
     "bipar" | "digitar" | "buscar"
   >("bipar");
+  const [versaoDaBusca, setVersaoDaBusca] = useState(0);
   const [devolverFocoDaBusca, setDevolverFocoDaBusca] = useState(false);
   useEffect(() => {
     if (!devolverFocoDaBusca || estado.etapa !== "cupom") return;
@@ -375,6 +422,7 @@ export function AdminPdvView({
   function limparCupom(): void {
     limparCupomDaVenda();
     setModoDeProduto("bipar");
+    setVersaoDaBusca((v) => v + 1);
   }
 
   async function buscarPorCodigo(codigo: string): Promise<RespostaDoCodigo> {
@@ -406,9 +454,28 @@ export function AdminPdvView({
   // venda em que o código foi lido. Cancelar a venda gira a chave, e a
   // resposta atrasada não pode colocar a peça da venda cancelada na nova.
   const chaveDaVendaRef = useRef(estado.chaveDeIdempotencia);
+  const itensRef = useRef(estado.itens);
+  const enviandoRef = useRef(estado.enviando);
+  const reciboAbertoRef = useRef(estado.recibo !== null);
+  const montadoRef = useRef(true);
+  const rodadaDePrecosRef = useRef(0);
   useEffect(() => {
     chaveDaVendaRef.current = estado.chaveDeIdempotencia;
-  }, [estado.chaveDeIdempotencia]);
+    itensRef.current = estado.itens;
+    enviandoRef.current = estado.enviando;
+    reciboAbertoRef.current = estado.recibo !== null;
+  }, [
+    estado.chaveDeIdempotencia,
+    estado.itens,
+    estado.enviando,
+    estado.recibo,
+  ]);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   // Trava síncrona de envio de venda (acoplada à chave da venda em voo):
   // impede dois disparos simultâneos de `registrar_venda_presencial` no mesmo
@@ -470,7 +537,7 @@ export function AdminPdvView({
       Promise.resolve(
         supabase.rpc("buscar_clientes_do_balcao", {
           p_search: prepararTextoDeBuscaDoPainel(termo),
-          p_limite: 8,
+          p_limite: 50,
         }),
       ),
       PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -480,7 +547,7 @@ export function AdminPdvView({
     if (error) throw error;
     const clientes = ((data as any)?.data ?? []) as LinhaDeClienteEncontrado[];
     // `total_count` é quantas contas o termo acha no banco inteiro, não só
-    // nas 8 desta página — é o que deixa a tela avisar que há mais.
+    // nas 50 desta página — é o que deixa a tela avisar que há mais.
     const total = Number((data as any)?.total_count);
     return {
       clientes,
@@ -501,7 +568,7 @@ export function AdminPdvView({
     const { data, error } = await aguardarComPrazo(
       Promise.resolve(
         supabase.rpc("get_admin_products_paged", {
-          p_search: termo,
+          p_search: textoSemControlesDeDirecao(termo).trim(),
           p_category: "all",
           p_status: "active",
           p_stock: "all",
@@ -592,6 +659,260 @@ export function AdminPdvView({
         lidoEm,
       });
   }
+
+  function precoLidoValido(valor: unknown): number | null {
+    if (typeof valor === "number") {
+      return Number.isFinite(valor) && valor >= 0 ? valor : null;
+    }
+    if (typeof valor === "string" && valor.trim() !== "") {
+      const numero = Number(valor);
+      return Number.isFinite(numero) && numero >= 0 ? numero : null;
+    }
+    return null;
+  }
+
+  function formatarReaisDoBalcao(valor: number): string {
+    return `R$ ${valor.toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function fraseDePrecosAtualizados(
+    mudancas: readonly {
+      readonly nome: string;
+      readonly variacao: string | null;
+      readonly antes: number;
+      readonly depois: number;
+    }[],
+  ): string {
+    const rotulo = (m: {
+      readonly nome: string;
+      readonly variacao: string | null;
+    }) => (m.variacao ? `${m.nome} (${m.variacao})` : m.nome);
+    if (mudancas.length === 1) {
+      const m = mudancas[0];
+      return `Preço atualizado: ${rotulo(m)} passou de ${formatarReaisDoBalcao(m.antes)} para ${formatarReaisDoBalcao(m.depois)}.`;
+    }
+    const primeiras = mudancas
+      .slice(0, 2)
+      .map(
+        (m) =>
+          `${rotulo(m)} (${formatarReaisDoBalcao(m.antes)} → ${formatarReaisDoBalcao(m.depois)})`,
+      )
+      .join(", ");
+    const extras = mudancas.length - 2;
+    return extras > 0
+      ? `Preços atualizados: ${primeiras} e mais ${extras}.`
+      : `Preços atualizados: ${primeiras}.`;
+  }
+
+  // Relê o preço atual de todas as peças do cupom no catálogo: chamada tanto
+  // preventivamente (ao continuar rascunho antigo e ao entrar no fechamento,
+  // antes de a lojista cobrar) quanto após a recusa 22023 de desconto maior
+  // que o subtotal. Sem rede ou se alguma peça faltar, devolve `null` sem
+  // travar a venda.
+  async function relerPrecosDoCupom(
+    chaveEnviada: string,
+    itensEnviados: readonly ItemDoCupom[],
+    opcoes?: { readonly avisarMudancas?: boolean },
+  ): Promise<number | null> {
+    const preventivo = opcoes?.avisarMudancas === true;
+    if (
+      itensEnviados.length === 0 ||
+      typeof supabase.from !== "function" ||
+      (preventivo &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false)
+    ) {
+      return null;
+    }
+    const rodada = ++rodadaDePrecosRef.current;
+    const idsDosProdutos = [...new Set(itensEnviados.map((i) => i.productId))];
+    const idsDasVariacoes = [
+      ...new Set(
+        itensEnviados
+          .map((i) => i.variantId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    try {
+      const { data: produtos, error: erroProdutos } = await aguardarComPrazo(
+        Promise.resolve(
+          supabase
+            .from("produtos")
+            .select("id, preco_venda")
+            .in("id", idsDosProdutos)
+            .eq("ativo", true)
+            .is("deleted_at", null),
+        ),
+        PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (erroProdutos || !Array.isArray(produtos)) return null;
+
+      const precoPorProduto = new Map<string, number>();
+      for (const produto of produtos) {
+        const preco = precoLidoValido(produto.preco_venda);
+        if (typeof produto.id === "string" && preco !== null) {
+          precoPorProduto.set(produto.id, preco);
+        }
+      }
+
+      const variacoesPorId = new Map<
+        string,
+        { readonly productId: string; readonly priceOverride: unknown }
+      >();
+      if (idsDasVariacoes.length > 0) {
+        const { data: variacoes, error: erroVariacoes } =
+          await aguardarComPrazo(
+            Promise.resolve(
+              supabase
+                .from("product_variants")
+                .select("id, product_id, price_override")
+                .in("id", idsDasVariacoes)
+                .eq("active", true),
+            ),
+            PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+            () => erroDeConsultaSemResposta(),
+          );
+        if (erroVariacoes || !Array.isArray(variacoes)) return null;
+        for (const variacao of variacoes) {
+          if (
+            typeof variacao.id === "string" &&
+            typeof variacao.product_id === "string"
+          ) {
+            variacoesPorId.set(variacao.id, {
+              productId: variacao.product_id,
+              priceOverride: variacao.price_override,
+            });
+          }
+        }
+      }
+
+      const precosAtualizados: PrecoAtualDaVenda[] = [];
+      const itensAtualizados: ItemDoCupom[] = [];
+      for (const item of itensEnviados) {
+        const precoDoProduto = precoPorProduto.get(item.productId);
+        if (precoDoProduto === undefined) return null;
+        let precoFinal = precoDoProduto;
+        if (item.variantId !== null) {
+          const variacao = variacoesPorId.get(item.variantId);
+          if (!variacao || variacao.productId !== item.productId) return null;
+          if (
+            variacao.priceOverride !== null &&
+            variacao.priceOverride !== undefined
+          ) {
+            const precoProprio = precoLidoValido(variacao.priceOverride);
+            if (precoProprio === null) return null;
+            precoFinal = precoProprio;
+          }
+        }
+        precosAtualizados.push({
+          product_id: item.productId,
+          variant_id: item.variantId,
+          price: precoFinal,
+        });
+        itensAtualizados.push({ ...item, preco: precoFinal });
+      }
+
+      if (
+        !montadoRef.current ||
+        chaveEnviada !== chaveDaVendaRef.current ||
+        reciboAbertoRef.current
+      ) {
+        return null;
+      }
+      if (
+        preventivo &&
+        (rodada !== rodadaDePrecosRef.current ||
+          enviandoRef.current ||
+          registrandoVendaRef.current === chaveEnviada)
+      ) {
+        return null;
+      }
+      const precosPorChave = new Map(
+        precosAtualizados.map((p) => [
+          chaveDoItemDoCupom(p.product_id, p.variant_id),
+          p.price,
+        ]),
+      );
+      if (
+        preventivo &&
+        !itensRef.current.every((i) => precosPorChave.has(i.chave))
+      ) {
+        return null;
+      }
+      const itensDeReferencia = preventivo ? itensRef.current : itensEnviados;
+      const mudancas = itensDeReferencia
+        .map((item) => {
+          const novo = precosPorChave.get(item.chave);
+          if (novo === undefined) return null;
+          if (Math.round(item.preco * 100) === Math.round(novo * 100)) {
+            return null;
+          }
+          return {
+            nome: item.nome,
+            variacao: item.variacao,
+            antes: item.preco,
+            depois: novo,
+          };
+        })
+        .filter(
+          (
+            m,
+          ): m is {
+            readonly nome: string;
+            readonly variacao: string | null;
+            readonly antes: number;
+            readonly depois: number;
+          } => m !== null,
+        );
+      if (!preventivo || mudancas.length > 0) {
+        despachar({
+          tipo: "precos_atualizados",
+          chaveDeIdempotencia: chaveEnviada,
+          itens: precosAtualizados,
+        });
+      }
+      if (preventivo && mudancas.length > 0) {
+        setVersaoDaBusca((v) => v + 1);
+        toast.warning?.(fraseDePrecosAtualizados(mudancas), {
+          id: "pdv-precos-atualizados",
+          duration: 10_000,
+        });
+      }
+      return subtotalDaVenda(itensAtualizados);
+    } catch {
+      return null;
+    }
+  }
+
+  function aoContinuarVendaAntiga(): void {
+    continuarVendaAntiga();
+    void relerPrecosDoCupom(chaveDaVendaRef.current, itensRef.current, {
+      avisarMudancas: true,
+    });
+  }
+
+  // Ao entrar no fechamento (por clique ou restaurando rascunho recente já
+  // nele), relê os preços antes de a lojista cobrar; se falhar ou estiver sem
+  // internet, não trava a venda.
+  useEffect(() => {
+    if (
+      estado.etapa !== "fechamento" ||
+      active === false ||
+      enviandoRef.current ||
+      reciboAbertoRef.current ||
+      itensRef.current.length === 0
+    ) {
+      return;
+    }
+    void relerPrecosDoCupom(chaveDaVendaRef.current, itensRef.current, {
+      avisarMudancas: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dispara só na entrada da etapa ou troca de venda, não a cada toque dentro do fechamento.
+  }, [estado.etapa, estado.chaveDeIdempotencia, active]);
 
   // A linha inteira de `marketplace_orders` que `to_jsonb(o.*)` devolve
   // dentro de `order` (migration 20261162000000:498-515) — só os campos que
@@ -761,6 +1082,7 @@ export function AdminPdvView({
   // sobre isso).
   async function aoRegistrarVenda(): Promise<void> {
     const chaveEnviada = estado.chaveDeIdempotencia;
+    const itensEnviados = estado.itens;
     if (registrandoVendaRef.current === chaveEnviada) return;
     // SEMPRE por NOME (todo parâmetro a partir do terceiro tem DEFAULT na
     // RPC) e `p_itens` com EXATAMENTE as três chaves que a RPC lê
@@ -838,6 +1160,20 @@ export function AdminPdvView({
             itens: atualizacao.itens,
           });
         }
+        const codigoDoErro = (error as { code?: unknown }).code;
+        if (codigoDoErro === "PDV01" || codigoDoErro === "22023") {
+          setVersaoDaBusca((v) => v + 1);
+        }
+        let subtotalAtualizado: number | null = null;
+        if (
+          recusaDeDescontoMaiorQueSubtotal(error) &&
+          chaveEnviada === chaveDaVendaRef.current
+        ) {
+          subtotalAtualizado = await relerPrecosDoCupom(
+            chaveEnviada,
+            itensEnviados,
+          );
+        }
         // O nome na recusa não identifica produto e variação sem ambiguidade.
         // A releitura nunca altera as quantidades, só o teto de cada peça.
         if (
@@ -848,6 +1184,15 @@ export function AdminPdvView({
         }
         if (chaveEnviada !== chaveDaVendaRef.current) return;
         // A tradução continua só no fechamento.
+        if (subtotalAtualizado !== null) {
+          throw {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            hint: error.hint,
+            subtotalAtualizado,
+          };
+        }
         throw error;
       }
 
@@ -993,7 +1338,7 @@ export function AdminPdvView({
         <AvisoDeVendaAntiga
           salvoEm={rascunhoAntigo.salvoEm}
           lidoEm={rascunhoAntigo.lidoEm}
-          aoContinuar={continuarVendaAntiga}
+          aoContinuar={aoContinuarVendaAntiga}
           aoDescartar={limparCupom}
         />
       )}
@@ -1016,7 +1361,10 @@ export function AdminPdvView({
               tabIndex={modoDeProduto === "bipar" ? 0 : -1}
               aria-controls="leitor-do-balcao"
               onKeyDown={teclarNosModos}
-              onClick={() => setModoDeProduto("bipar")}
+              onClick={() => {
+                destravarAudioDoLeitor();
+                setModoDeProduto("bipar");
+              }}
             >
               <ScanBarcode aria-hidden="true" className="pdv-cyan size-5" />
               <span>Câmera</span>
@@ -1102,6 +1450,7 @@ export function AdminPdvView({
             onNavigate={onNavigate}
             despachar={despachar}
             buscarProdutos={buscarProdutos}
+            versaoDeRecarga={versaoDaBusca}
             visivel={
               active === false
                 ? false

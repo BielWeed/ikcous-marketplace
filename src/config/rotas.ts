@@ -61,3 +61,18 @@ export const TELAS_DE_ENTRADA = [
 ] as const satisfies readonly View[];
 
 export type TelaDeEntrada = (typeof TELAS_DE_ENTRADA)[number];
+
+// Declaração ÚNICA das telas que carregam `?id=` na URL.
+// Compartilhada entre `App.tsx` e `src/lib/atalho-do-icone.ts`.
+export const TELAS_COM_ID_NA_URL: ReadonlySet<View> = new Set<View>([
+  "product-detail",
+  "user-profile",
+  "order-details",
+  "admin-product-form",
+  "admin-coupon-form",
+  "admin-user-detail",
+  "admin-orders",
+  "admin-devolucoes",
+  "admin-push",
+  "address-form",
+]);

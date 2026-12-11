@@ -1,5 +1,8 @@
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { type EnderecoDoCep, useBuscaCep } from "@/hooks/useBuscaCep";
 import {
   type EnderecoGravado,
@@ -13,6 +16,7 @@ import {
 } from "@/lib/endereco-da-loja";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import {
+  type MutableRefObject,
   memo,
   useCallback,
   useEffect,
@@ -50,6 +54,9 @@ interface EnderecoDaLojaProps {
   readonly storeState: string | null | undefined;
   readonly onMudou: (mudanca: MudancaDoEndereco) => void;
   readonly onRascunhoMudou?: (pendente: boolean) => void;
+  readonly lerMudancaAoVivoRef?: MutableRefObject<
+    (() => MudancaDoEndereco) | null
+  >;
   readonly disabled?: boolean;
   readonly remocaoBloqueada?: boolean;
 }
@@ -131,164 +138,24 @@ function lerSalvo(
 
 type ModoDaBusca = "preencher" | "completar" | "conferir";
 
-export const EnderecoDaLoja = memo(function EnderecoDaLoja({
-  originCep,
-  storeAddress,
-  storeCity,
-  storeState,
-  onMudou,
-  onRascunhoMudou,
-  disabled = false,
-  remocaoBloqueada = false,
-}: EnderecoDaLojaProps) {
-  const camposPendentesRef = useRef(new Set<string>());
-  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposPendentesRef.current;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    setTemRascunhoPendente(campos.size > 0);
-  }, []);
-  const onRascunhoMudouRef = useRef(onRascunhoMudou);
-  useLayoutEffect(() => {
-    onRascunhoMudouRef.current = onRascunhoMudou;
-  });
-  useEffect(() => {
-    onRascunhoMudouRef.current?.(temRascunhoPendente);
-  }, [temRascunhoPendente]);
-  useEffect(() => () => onRascunhoMudouRef.current?.(false), []);
-  const salvo = useMemo(
-    () => lerSalvo(originCep, storeAddress, storeCity, storeState),
-    [originCep, storeAddress, storeCity, storeState],
-  );
-  const [partes, setPartes] = useState<PartesDoEndereco>(salvo.partes);
-  const [textoAntigoParaRetirar, setTextoAntigoParaRetirar] = useState<
-    string | null
-  >(null);
-
-  // Dado que chega do banco (hidratação, outro ator, o próprio save) só
-  // substitui a tela se a lojista NÃO tinha mexido desde o salvo anterior.
-  const salvoAnterior = useRef(salvo.partes);
-  useEffect(() => {
-    const anterior = salvoAnterior.current;
-    salvoAnterior.current = salvo.partes;
-    if (mesmasPartes(anterior, salvo.partes)) return;
-    setPartes((atual) =>
-      mesmasPartes(atual, anterior) ? salvo.partes : atual,
-    );
-  }, [salvo.partes]);
-
-  // ── Busca do CEP ──────────────────────────────────────────────────────
-  // "preencher": a lojista MUDOU o CEP — rua/bairro/cidade/UF vêm dele.
-  // "completar": o CEP é o mesmo (foco e saída do campo, loja de antes sem
-  //   rua) — só os campos VAZIOS são preenchidos; o que está escrito fica.
-  // "conferir": o CEP já estava salvo — só descobre a cidade dele para o
-  //   aviso de divergência, sem tocar nos campos.
-  const buscaAtual = useRef<{ modo: ModoDaBusca; cep: string }>({
-    modo: "preencher",
-    cep: "",
-  });
-  const [modoDoResultado, setModoDoResultado] =
-    useState<ModoDaBusca>("preencher");
-  // O que cada CEP respondeu nesta tela: não pergunta de novo.
-  const enderecosDoCep = useRef(new Map<string, EnderecoDoCep>());
-  // O endereço que estava na tela quando a lojista TROCOU o CEP. Se esse CEP
-  // novo for "não encontrado", rua/número/cidade/UF continuam sendo os do CEP
-  // de antes: enquanto ela não os tocar, o par CEP+endereço é uma mistura.
-  const [enderecoDeAntesDoCep, setEnderecoDeAntesDoCep] =
-    useState<PartesDoEndereco | null>(null);
-  const [cidadeDoCep, setCidadeDoCep] = useState<{
-    cep: string;
-    cidade: string;
-    uf: string;
-  } | null>(null);
-
-  // `soVazios`: não pisa no que já está escrito (rua digitada à mão etc.).
-  const aplicarEndereco = (endereco: EnderecoDoCep, soVazios: boolean) =>
-    setPartes((atual) => {
-      const escolhe = (escrito: string, doCep: string | undefined) =>
-        soVazios && escrito.trim() !== "" ? escrito : (doCep ?? "");
-      return {
-        ...atual,
-        rua: escolhe(atual.rua, endereco.logradouro),
-        bairro: escolhe(atual.bairro, endereco.bairro),
-        cidade: escolhe(atual.cidade, endereco.localidade),
-        uf: escolhe(atual.uf, endereco.uf),
-      };
-    });
-
-  const aoEncontrar = (endereco: EnderecoDoCep) => {
-    const { modo, cep } = buscaAtual.current;
-    enderecosDoCep.current.set(cep, endereco);
-    setCidadeDoCep({
-      cep,
-      cidade: endereco.localidade ?? "",
-      uf: endereco.uf ?? "",
-    });
-    // O CEP novo troca rua/bairro/cidade/UF (os de antes eram de outro CEP);
-    // número e complemento ficam — foi ela quem digitou.
-    if (modo === "preencher") aplicarEndereco(endereco, false);
-    if (modo === "completar") aplicarEndereco(endereco, true);
-  };
-  const { buscando, buscar, resultado, limpar } = useBuscaCep(aoEncontrar, {
-    avisarPorToast: false,
-  });
-
-  const iniciarBusca = useCallback(
-    (modo: ModoDaBusca, cepLimpo: string) => {
-      buscaAtual.current = { modo, cep: cepLimpo };
-      setModoDoResultado(modo);
-      void buscar(cepLimpo);
-    },
-    [buscar],
-  );
-
-  // Ao abrir a tela com CEP e cidade salvos, confere uma vez se o CEP é dessa
-  // cidade. Rede fora ou CEP desconhecido: fica quieto (não é o que ela veio
-  // fazer aqui).
-  const cepSalvo = digitosDoCep(salvo.partes.cep);
-  const temCidadeSalva = salvo.partes.cidade.trim() !== "";
-  useEffect(() => {
-    if (cepSalvo.length !== 8 || !temCidadeSalva) return;
-    if (enderecosDoCep.current.has(cepSalvo)) return;
-    iniciarBusca("conferir", cepSalvo);
-  }, [cepSalvo, temCidadeSalva, iniciarBusca]);
-
-  // O campo entrega o valor a cada saída (blur), mudando ou não: só o CEP
-  // que MUDOU refaz o endereço.
-  const mudarCep = (bruto: string) => {
-    const formatado = formatarCepDaLoja(bruto);
-    const limpo = digitosDoCep(formatado);
-    const mudou = limpo !== digitosDoCep(partes.cep);
-    setPartes((atual) => ({ ...atual, cep: formatado }));
-    if (limpo.length !== 8) {
-      if (mudou) limpar();
-      return;
-    }
-    if (mudou) {
-      setEnderecoDeAntesDoCep({ ...partes, cep: formatado });
-      iniciarBusca("preencher", limpo);
-      return;
-    }
-    const jaRespondeu = enderecosDoCep.current.get(limpo);
-    if (jaRespondeu) {
-      aplicarEndereco(jaRespondeu, true);
-      return;
-    }
-    const buscaDesteCep = buscaAtual.current.cep === limpo;
-    const preenchendo =
-      buscaDesteCep && buscaAtual.current.modo === "preencher";
-    if (preenchendo && buscando) return; // a busca em andamento já preenche tudo
-    iniciarBusca(preenchendo ? "preencher" : "completar", limpo);
-  };
-
-  const mudar = (campo: keyof PartesDoEndereco) => (valor: string) =>
-    setPartes((atual) => ({
-      ...atual,
-      [campo]: campo === "uf" ? valor.toUpperCase().slice(0, 2) : valor,
-    }));
-
-  // ── O que a tela de cima recebe ───────────────────────────────────────
+function avaliarEstadoDoEndereco(entrada: {
+  readonly partes: PartesDoEndereco;
+  readonly salvo: Salvo;
+  readonly textoAntigoParaRetirar: string | null;
+  readonly buscando: boolean;
+  readonly modoDoResultado: ModoDaBusca;
+  readonly resultado: ReturnType<typeof useBuscaCep>["resultado"];
+  readonly enderecoDeAntesDoCep: PartesDoEndereco | null;
+}) {
+  const {
+    partes,
+    salvo,
+    textoAntigoParaRetirar,
+    buscando,
+    modoDoResultado,
+    resultado,
+    enderecoDeAntesDoCep,
+  } = entrada;
   // CEP trocado e busca no ar: o CEP já é o novo, mas rua/bairro/cidade ainda
   // são os do CEP de antes — não vale gravar até a busca responder. (Só a
   // busca que REFAZ o endereço: conferir/completar não trocam o que está salvo.)
@@ -326,10 +193,240 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
           : buscaSemEndereco
             ? "esse CEP não foi encontrado. Confira os números do CEP ou corrija o endereço aqui embaixo."
             : null));
+  return { vazio, retirandoTextoAntigo, alterado, buscaFalhou, motivo };
+}
+
+export const EnderecoDaLoja = memo(function EnderecoDaLoja({
+  originCep,
+  storeAddress,
+  storeCity,
+  storeState,
+  onMudou,
+  onRascunhoMudou,
+  lerMudancaAoVivoRef,
+  disabled = false,
+  remocaoBloqueada = false,
+}: EnderecoDaLojaProps) {
+  const {
+    registro: informarRascunho,
+    temRascunhoPendente,
+    descarregarRascunhos,
+  } = useRascunhosBufferizados({ propagarAoPai: true });
+  const onRascunhoMudouRef = useRef(onRascunhoMudou);
+  useLayoutEffect(() => {
+    onRascunhoMudouRef.current = onRascunhoMudou;
+  });
+  useEffect(() => {
+    onRascunhoMudouRef.current?.(temRascunhoPendente);
+  }, [temRascunhoPendente]);
+  useEffect(() => () => onRascunhoMudouRef.current?.(false), []);
+  const salvo = useMemo(
+    () => lerSalvo(originCep, storeAddress, storeCity, storeState),
+    [originCep, storeAddress, storeCity, storeState],
+  );
+  const [partes, setPartes] = useState<PartesDoEndereco>(salvo.partes);
+  const partesRef = useRef<PartesDoEndereco>(salvo.partes);
+  const atualizarPartes = useCallback(
+    (
+      proximo:
+        | PartesDoEndereco
+        | ((atual: PartesDoEndereco) => PartesDoEndereco),
+    ) => {
+      const novo =
+        typeof proximo === "function" ? proximo(partesRef.current) : proximo;
+      partesRef.current = novo;
+      setPartes(novo);
+    },
+    [],
+  );
+  const [textoAntigoParaRetirar, setTextoAntigoParaRetirar] = useState<
+    string | null
+  >(null);
+  const textoAntigoParaRetirarRef = useRef<string | null>(null);
+
+  // Dado que chega do banco (hidratação, outro ator, o próprio save) só
+  // substitui a tela se a lojista NÃO tinha mexido desde o salvo anterior.
+  const salvoAnterior = useRef(salvo.partes);
+  useEffect(() => {
+    const anterior = salvoAnterior.current;
+    salvoAnterior.current = salvo.partes;
+    if (mesmasPartes(anterior, salvo.partes)) return;
+    if (mesmasPartes(partesRef.current, anterior)) {
+      partesRef.current = salvo.partes;
+      setPartes(salvo.partes);
+    }
+  }, [salvo.partes]);
+
+  // ── Busca do CEP ──────────────────────────────────────────────────────
+  // "preencher": a lojista MUDOU o CEP — rua/bairro/cidade/UF vêm dele.
+  // "completar": o CEP é o mesmo (foco e saída do campo, loja de antes sem
+  //   rua) — só os campos VAZIOS são preenchidos; o que está escrito fica.
+  // "conferir": o CEP já estava salvo — só descobre a cidade dele para o
+  //   aviso de divergência, sem tocar nos campos.
+  const buscaAtual = useRef<{ modo: ModoDaBusca; cep: string }>({
+    modo: "preencher",
+    cep: "",
+  });
+  const [modoDoResultado, setModoDoResultado] =
+    useState<ModoDaBusca>("preencher");
+  const modoDoResultadoRef = useRef<ModoDaBusca>("preencher");
+  // O que cada CEP respondeu nesta tela: não pergunta de novo.
+  const enderecosDoCep = useRef(new Map<string, EnderecoDoCep>());
+  // O endereço que estava na tela quando a lojista TROCOU o CEP. Se esse CEP
+  // novo for "não encontrado", rua/número/cidade/UF continuam sendo os do CEP
+  // de antes: enquanto ela não os tocar, o par CEP+endereço é uma mistura.
+  const [enderecoDeAntesDoCep, setEnderecoDeAntesDoCep] =
+    useState<PartesDoEndereco | null>(null);
+  const enderecoDeAntesDoCepRef = useRef<PartesDoEndereco | null>(null);
+  const [cidadeDoCep, setCidadeDoCep] = useState<{
+    cep: string;
+    cidade: string;
+    uf: string;
+  } | null>(null);
+
+  // `soVazios`: não pisa no que já está escrito (rua digitada à mão etc.).
+  const aplicarEndereco = (endereco: EnderecoDoCep, soVazios: boolean) =>
+    atualizarPartes((atual) => {
+      const escolhe = (escrito: string, doCep: string | undefined) =>
+        soVazios && escrito.trim() !== "" ? escrito : (doCep ?? "");
+      return {
+        ...atual,
+        rua: escolhe(atual.rua, endereco.logradouro),
+        bairro: escolhe(atual.bairro, endereco.bairro),
+        cidade: escolhe(atual.cidade, endereco.localidade),
+        uf: escolhe(atual.uf, endereco.uf),
+      };
+    });
+
+  const aoEncontrar = (endereco: EnderecoDoCep) => {
+    const { modo, cep } = buscaAtual.current;
+    enderecosDoCep.current.set(cep, endereco);
+    setCidadeDoCep({
+      cep,
+      cidade: endereco.localidade ?? "",
+      uf: endereco.uf ?? "",
+    });
+    // O CEP novo troca rua/bairro/cidade/UF (os de antes eram de outro CEP);
+    // número e complemento ficam — foi ela quem digitou.
+    if (modo === "preencher") aplicarEndereco(endereco, false);
+    if (modo === "completar") aplicarEndereco(endereco, true);
+  };
+  const { buscando, buscar, resultado, limpar } = useBuscaCep(aoEncontrar, {
+    avisarPorToast: false,
+  });
+  const buscandoAoVivoRef = useRef(buscando);
+  const resultadoAoVivoRef = useRef(resultado);
+  useEffect(() => {
+    buscandoAoVivoRef.current = buscando;
+    resultadoAoVivoRef.current = resultado;
+  }, [buscando, resultado]);
+
+  const iniciarBusca = useCallback(
+    (modo: ModoDaBusca, cepLimpo: string) => {
+      buscaAtual.current = { modo, cep: cepLimpo };
+      modoDoResultadoRef.current = modo;
+      buscandoAoVivoRef.current = true;
+      resultadoAoVivoRef.current = null;
+      setModoDoResultado(modo);
+      void buscar(cepLimpo);
+    },
+    [buscar],
+  );
+
+  // Ao abrir a tela com CEP e cidade salvos, confere uma vez se o CEP é dessa
+  // cidade. Rede fora ou CEP desconhecido: fica quieto (não é o que ela veio
+  // fazer aqui).
+  const cepSalvo = digitosDoCep(salvo.partes.cep);
+  const temCidadeSalva = salvo.partes.cidade.trim() !== "";
+  useEffect(() => {
+    if (cepSalvo.length !== 8 || !temCidadeSalva) return;
+    if (enderecosDoCep.current.has(cepSalvo)) return;
+    iniciarBusca("conferir", cepSalvo);
+  }, [cepSalvo, temCidadeSalva, iniciarBusca]);
+
+  // O campo entrega o valor a cada saída (blur), mudando ou não: só o CEP
+  // que MUDOU refaz o endereço.
+  const mudarCep = (bruto: string) => {
+    const partesAtuais = partesRef.current;
+    const formatado = formatarCepDaLoja(bruto);
+    const limpo = digitosDoCep(formatado);
+    const mudou = limpo !== digitosDoCep(partesAtuais.cep);
+    atualizarPartes((atual) => ({ ...atual, cep: formatado }));
+    if (limpo.length !== 8) {
+      if (mudou) {
+        buscandoAoVivoRef.current = false;
+        resultadoAoVivoRef.current = null;
+        limpar();
+      }
+      return;
+    }
+    if (mudou) {
+      const antesDoCep = { ...partesAtuais, cep: formatado };
+      enderecoDeAntesDoCepRef.current = antesDoCep;
+      setEnderecoDeAntesDoCep(antesDoCep);
+      iniciarBusca("preencher", limpo);
+      return;
+    }
+    const jaRespondeu = enderecosDoCep.current.get(limpo);
+    if (jaRespondeu) {
+      aplicarEndereco(jaRespondeu, true);
+      return;
+    }
+    const buscaDesteCep = buscaAtual.current.cep === limpo;
+    const preenchendo =
+      buscaDesteCep && buscaAtual.current.modo === "preencher";
+    if (preenchendo && buscandoAoVivoRef.current) return; // a busca em andamento já preenche tudo
+    iniciarBusca(preenchendo ? "preencher" : "completar", limpo);
+  };
+
+  const mudar = (campo: keyof PartesDoEndereco) => (valor: string) =>
+    atualizarPartes((atual) => ({
+      ...atual,
+      [campo]: campo === "uf" ? valor.toUpperCase().slice(0, 2) : valor,
+    }));
+
+  // ── O que a tela de cima recebe ───────────────────────────────────────
+  const { vazio, retirandoTextoAntigo, alterado, buscaFalhou, motivo } =
+    avaliarEstadoDoEndereco({
+      partes,
+      salvo,
+      textoAntigoParaRetirar,
+      buscando,
+      modoDoResultado,
+      resultado,
+      enderecoDeAntesDoCep,
+    });
   const valores = useMemo(
     () => (vazio || motivo ? null : montarEnderecoDaLoja(partes)),
     [vazio, motivo, partes],
   );
+
+  useLayoutEffect(() => {
+    if (!lerMudancaAoVivoRef) return;
+    lerMudancaAoVivoRef.current = () => {
+      descarregarRascunhos();
+      const atual = avaliarEstadoDoEndereco({
+        partes: partesRef.current,
+        salvo,
+        textoAntigoParaRetirar: textoAntigoParaRetirarRef.current,
+        buscando: buscandoAoVivoRef.current,
+        modoDoResultado: modoDoResultadoRef.current,
+        resultado: resultadoAoVivoRef.current,
+        enderecoDeAntesDoCep: enderecoDeAntesDoCepRef.current,
+      });
+      return {
+        valores:
+          atual.vazio || atual.motivo
+            ? null
+            : montarEnderecoDaLoja(partesRef.current),
+        motivo: atual.motivo,
+        alterado: atual.alterado,
+      };
+    };
+    return () => {
+      lerMudancaAoVivoRef.current = null;
+    };
+  }, [lerMudancaAoVivoRef, descarregarRascunhos, salvo]);
 
   // Quem chama pode passar uma função nova a cada render; ela fica numa ref
   // (atualizada antes do aviso) para o aviso sair só quando algo MUDA.
@@ -398,8 +495,11 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
                 className="mt-2 min-h-11 text-sm font-semibold underline disabled:opacity-50"
                 onClick={() => {
                   limpar();
+                  buscandoAoVivoRef.current = false;
+                  resultadoAoVivoRef.current = null;
+                  textoAntigoParaRetirarRef.current = salvo.textoAntigo;
                   setTextoAntigoParaRetirar(salvo.textoAntigo);
-                  setPartes(PARTES_VAZIAS);
+                  atualizarPartes(PARTES_VAZIAS);
                 }}
               >
                 Retirar endereço público

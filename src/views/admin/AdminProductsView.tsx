@@ -64,6 +64,7 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { precoCobradoNaLista } from "@/lib/preco-cobrado-na-lista";
 import { nomeDoGrupoPrincipal } from "@/lib/preco-de-vitrine";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { classeDoTexto, tomDoValor } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -156,12 +157,14 @@ interface AdminProductsViewProps {
    * ignorado e a lista abre como sempre.
    */
   visaoInicial?: string | null;
+  onSetDirty?: (dirty: boolean) => void;
 }
 
 export const AdminProductsView = memo(function AdminProductsView({
   onNavigate,
   active,
   visaoInicial,
+  onSetDirty,
 }: Readonly<AdminProductsViewProps>) {
   const {
     products,
@@ -242,13 +245,36 @@ export const AdminProductsView = memo(function AdminProductsView({
     "admin_products_search_term",
     "",
   );
-  const termoDeBusca = searchTerm.trim();
+  const termoDeBusca = textoSemControlesDeDirecao(searchTerm).trim();
   const [isTyping, setIsTyping] = useState(false);
   const [filterCategory, setFilterCategory] = useLocalStorage<string>(
     "admin_products_filter_category",
     "all",
   );
   const [gerenciandoCategorias, setGerenciandoCategorias] = useState(false);
+  const [categoriasComPendencia, setCategoriasComPendencia] = useState(false);
+  const solicitarFechamentoDasCategoriasRef = useRef<(() => boolean) | null>(
+    null,
+  );
+  const onSetDirtyRef = useRef(onSetDirty);
+  onSetDirtyRef.current = onSetDirty;
+  useEffect(() => {
+    onSetDirty?.(gerenciandoCategorias && categoriasComPendencia);
+  }, [gerenciandoCategorias, categoriasComPendencia, onSetDirty]);
+  useEffect(
+    () => () => {
+      onSetDirtyRef.current?.(false);
+    },
+    [],
+  );
+  const pedirFechamentoDasCategorias = useCallback(() => {
+    const solicitar = solicitarFechamentoDasCategoriasRef.current;
+    if (!solicitar) {
+      setGerenciandoCategorias(false);
+      return true;
+    }
+    return !solicitar();
+  }, []);
   const [totalProducts, setTotalProducts] = useState(() => cachedProductsTotal);
   const [currentPage, setCurrentPage] = useLocalStorage<number>(
     "admin_products_current_page",
@@ -351,6 +377,8 @@ export const AdminProductsView = memo(function AdminProductsView({
     if (!active) {
       setProductToDelete(null);
       setPlanoDeCopia(null);
+      setGerenciandoCategorias(false);
+      setCategoriasComPendencia(false);
     }
   }, [active]);
 
@@ -1792,15 +1820,16 @@ export const AdminProductsView = memo(function AdminProductsView({
           onLimpar={temBuscaOuFiltro ? limparBuscaEFiltros : undefined}
           onGerenciarCategorias={() => setGerenciandoCategorias(true)}
           onFecharCategorias={
-            gerenciandoCategorias
-              ? () => setGerenciandoCategorias(false)
-              : undefined
+            gerenciandoCategorias ? pedirFechamentoDasCategorias : undefined
           }
         />
         {gerenciandoCategorias && (
           <Suspense fallback={null}>
             <GerenciarCategorias
               aberta
+              voltarGerenciadoPeloPai
+              solicitarFechamentoRef={solicitarFechamentoDasCategoriasRef}
+              onTemAlgoParaPerder={setCategoriasComPendencia}
               onFechar={() => setGerenciandoCategorias(false)}
             />
           </Suspense>

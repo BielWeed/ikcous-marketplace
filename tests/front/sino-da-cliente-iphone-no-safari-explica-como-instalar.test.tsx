@@ -114,13 +114,19 @@ describe("avisos do aparelho na tela da cliente — iPhone fora do app instalado
     expect(push.subscribe).not.toHaveBeenCalled();
   });
 
-  it("o último passo manda voltar à tela de notificações para ligar os avisos", () => {
+  it("o último passo manda entrar na conta no app instalado antes de voltar à tela de notificações para ligar os avisos", () => {
     definirNavegador({ userAgent: USER_AGENT_IPHONE });
     instaladoNaTela(false);
     desenhar();
 
-    expect(passos().at(-1)).toContain("notificações");
-    expect(passos().at(-1)).toContain("Ligar avisos neste aparelho");
+    const ultimoPasso = passos().at(-1) ?? "";
+    expect(ultimoPasso).toContain("novo ícone");
+    expect(ultimoPasso).toContain("entre na sua conta");
+    expect(ultimoPasso).toContain("notificações");
+    expect(ultimoPasso).toContain("Ligar avisos neste aparelho");
+    expect(ultimoPasso.indexOf("entre na sua conta")).toBeLessThan(
+      ultimoPasso.indexOf("Ligar avisos neste aparelho"),
+    );
   });
 
   it("iPad (que se apresenta como Mac com tela de toque) também recebe o cartão", () => {

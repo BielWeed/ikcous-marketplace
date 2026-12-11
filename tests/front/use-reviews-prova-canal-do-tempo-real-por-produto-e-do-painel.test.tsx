@@ -165,11 +165,11 @@ describe("useReviews.subscribeToReviews: nome, filtro e quem ouve", () => {
     vi.restoreAllMocks();
   });
 
-  it("líder na página do produto: canal do produto, filtrado pelo produto", async () => {
+  it("líder na página do produto: canal do produto, filtrado pelo produto + DELETE sem filtro", async () => {
     await montar("prod-1");
 
     expect(h.canais.map((c) => c.nome)).toEqual(["reviews_prod_prod-1"]);
-    expect(h.canais[0].on).toHaveLength(1);
+    expect(h.canais[0].on).toHaveLength(2);
     expect(h.canais[0].on[0].slice(0, 2)).toEqual([
       "postgres_changes",
       {
@@ -179,12 +179,21 @@ describe("useReviews.subscribeToReviews: nome, filtro e quem ouve", () => {
         filter: "product_id=eq.prod-1",
       },
     ]);
+    expect(h.canais[0].on[1].slice(0, 2)).toEqual([
+      "postgres_changes",
+      {
+        event: "DELETE",
+        schema: "public",
+        table: "reviews",
+      },
+    ]);
   });
 
   it("líder no painel (sem produto): canal geral e SEM filtro", async () => {
     await montar(undefined);
 
     expect(h.canais.map((c) => c.nome)).toEqual(["reviews_all"]);
+    expect(h.canais[0].on).toHaveLength(1);
     expect(h.canais[0].on[0].slice(0, 2)).toEqual([
       "postgres_changes",
       { event: "*", schema: "public", table: "reviews" },

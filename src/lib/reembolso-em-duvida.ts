@@ -150,21 +150,35 @@ const RECUSAS_DA_SAIDA: ReadonlyMap<unknown, string> = new Map([
 export function lerSaidaAposEspera(
   v: unknown,
 ):
-  | { gravou: true; aindaADevolver?: number }
-  | { gravou: false; aviso: string } {
+  | { gravou: true; aindaADevolver?: number; estornado?: true }
+  | { gravou: false; aviso: string; estornado?: true } {
   const resultado = ehObjeto(v) ? v.resultado : undefined;
   if (resultado === "combinado" || resultado === "registrado") {
     // Saída PARCIAL do pedido cancelado: o servidor diz quanto ainda falta.
     const falta =
       ehObjeto(v) && v.detalhe === "parcial" ? reais(v.ainda_a_devolver) : null;
-    return falta === null
-      ? { gravou: true }
-      : { gravou: true, aindaADevolver: falta };
+    const estornado = ehObjeto(v) && v.payment_status === "estornado";
+    if (falta !== null) {
+      return estornado
+        ? { gravou: true, aindaADevolver: falta, estornado: true }
+        : { gravou: true, aindaADevolver: falta };
+    }
+    return estornado ? { gravou: true, estornado: true } : { gravou: true };
   }
-  return {
-    gravou: false,
-    aviso: RECUSAS_DA_SAIDA.get(resultado) ?? MUDOU_SEM_GRAVAR,
-  };
+  const jaEstornado =
+    resultado === "ja_concluido" &&
+    ehObjeto(v) &&
+    v.detalhe === "pedido_ja_estornado";
+  return jaEstornado
+    ? {
+        gravou: false,
+        aviso: RECUSAS_DA_SAIDA.get(resultado) ?? MUDOU_SEM_GRAVAR,
+        estornado: true,
+      }
+    : {
+        gravou: false,
+        aviso: RECUSAS_DA_SAIDA.get(resultado) ?? MUDOU_SEM_GRAVAR,
+      };
 }
 
 type StatusDaLinha =

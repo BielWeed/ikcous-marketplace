@@ -48,12 +48,14 @@ function lerContato(valor: string) {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contato)) {
     return { tipo: "email", valor: contato } as const;
   }
+  if (!/^[+0-9()\s.-]+$/.test(contato)) return null;
   const digitos = contato.replaceAll(/\D/g, "");
-  if (/^[+0-9()\s.-]+$/.test(contato) && /^(55)?[0-9]{10,11}$/.test(digitos)) {
-    return {
-      tipo: "whatsapp",
-      valor: digitos.length > 11 ? digitos.slice(2) : digitos,
-    } as const;
+  const semPais = /^(55)(0?[1-9][0-9]{9,10})$/.test(digitos)
+    ? digitos.slice(2)
+    : digitos;
+  const semZero = semPais.startsWith("0") ? semPais.slice(1) : semPais;
+  if (/^[1-9][0-9]{9,10}$/.test(semZero)) {
+    return { tipo: "whatsapp", valor: semZero } as const;
   }
   return null;
 }
@@ -86,18 +88,28 @@ export function DesistirDaCompraSheet({
   const [copiado, setCopiado] = useState("");
   const teclado = useAlturaDoTeclado();
 
+  const protocolo = resultado && "protocolo" in resultado ? resultado : null;
+  const teto = resultado && "limite" in resultado ? resultado : null;
+
   function fechar() {
     if (emEnvio.current) return false;
     onFechar();
-    setNumero("");
-    setContato("");
-    setMotivo("");
     setErro(null);
-    setResultado(null);
-    setCopiado("");
+    if (resultado) {
+      setNumero("");
+      setContato("");
+      setMotivo("");
+      setResultado(null);
+      setCopiado("");
+    }
     return true;
   }
-  useVoltarFechaAFolha(aberto, fechar, true);
+
+  function fecharPorGestoExterno() {
+    if (emEnvio.current || protocolo) return false;
+    return fechar();
+  }
+  useVoltarFechaAFolha(aberto, fecharPorGestoExterno, true);
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -172,25 +184,33 @@ export function DesistirDaCompraSheet({
   const destinoEmail = email
     ? `${encodeURIComponent(email.slice(0, arroba))}@${encodeURIComponent(email.slice(arroba + 1))}`
     : null;
-  const protocolo = resultado && "protocolo" in resultado ? resultado : null;
-  const teto = resultado && "limite" in resultado ? resultado : null;
   const assunto = `Desistência da compra${teto?.numero ? ` #${teto.numero}` : ""}`;
 
   return (
     <Sheet
       open={aberto}
       onOpenChange={(valor) => {
-        if (!valor) fechar();
+        if (!valor) fecharPorGestoExterno();
       }}
     >
       <SheetContent
         side="bottom"
+        showCloseButton={!protocolo}
         className="mx-auto flex max-h-[90dvh] max-w-xl flex-col gap-0 rounded-t-3xl pb-[var(--safe-area-bottom,0px)]"
         style={
           teclado.altura > 0
             ? { bottom: teclado.altura, maxHeight: teclado.alturaVisivel }
             : undefined
         }
+        onPointerDownOutside={(e) => {
+          if (emEnvio.current || protocolo) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (emEnvio.current || protocolo) e.preventDefault();
+        }}
+        onEscapeKeyDown={(e) => {
+          if (emEnvio.current || protocolo) e.preventDefault();
+        }}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           titulo.current?.focus();

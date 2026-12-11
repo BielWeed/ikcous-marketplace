@@ -98,6 +98,7 @@ describe("AddressForm — salvar não envia duas vezes", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

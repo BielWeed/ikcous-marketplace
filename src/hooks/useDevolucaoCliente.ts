@@ -17,6 +17,7 @@ import {
 } from "@/lib/devolucao";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
 import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
+import { converterHeicParaJpeg, ehHeic } from "@/lib/recusa-de-foto";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -483,21 +484,39 @@ export function useDevolucaoCliente(
 
   const enviarFoto = useCallback(
     async (arquivo: File, userId: string): Promise<Desfecho<string>> => {
-      if (!TIPOS_DE_FOTO.includes(arquivo.type)) {
+      const ehArquivoHeic = ehHeic(arquivo);
+      if (!ehArquivoHeic && !TIPOS_DE_FOTO.includes(arquivo.type)) {
         return { ok: false, erro: "Envie fotos em JPG, PNG ou WEBP." };
       }
       const desmarcar = marcarOperacaoSensivel("foto-de-devolucao");
       try {
+        let entrada = arquivo;
+        if (ehArquivoHeic) {
+          const convertida = await comPrazo(
+            converterHeicParaJpeg(arquivo),
+            PRAZO_DA_GRAVACAO_MS,
+          );
+          if (!ativoRef.current || orderIdRef.current !== orderId) {
+            return { ok: false, erro: ERRO_GENERICO };
+          }
+          if (!convertida || !TIPOS_DE_FOTO.includes(convertida.type)) {
+            return { ok: false, erro: "Envie fotos em JPG, PNG ou WEBP." };
+          }
+          entrada = convertida;
+        }
         // Se o preparo da foto atrasar, não começa um upload após liberar a tela.
         // Abaixo de 400 KB o redimensionamento devolve o arquivo cru, com o
         // EXIF (GPS de onde o cliente mora): o JPEG sai limpo, como o de
         // produto e banner. PNG e WebP passam como vieram (mesmo tipo).
         const pronto = await comPrazo(
-          redimensionarImagem(arquivo).then(arquivoJpegSemExif),
+          redimensionarImagem(entrada).then(arquivoJpegSemExif),
           PRAZO_DA_GRAVACAO_MS,
         );
         if (!ativoRef.current || orderIdRef.current !== orderId) {
           return { ok: false, erro: ERRO_GENERICO };
+        }
+        if (!TIPOS_DE_FOTO.includes(pronto.type) || ehHeic(pronto)) {
+          return { ok: false, erro: "Envie fotos em JPG, PNG ou WEBP." };
         }
         if (pronto.size > TAMANHO_MAXIMO_DA_FOTO) {
           return {

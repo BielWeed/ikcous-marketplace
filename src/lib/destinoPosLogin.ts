@@ -1,3 +1,4 @@
+import { TELAS_DE_ENTRADA } from "@/config/rotas";
 import type { View } from "@/types";
 
 /**
@@ -47,10 +48,61 @@ const VIEWS_REDIRECIONAVEIS = new Set<string>([
   "admin-settings",
   "admin-product-form",
   "admin-financeiro",
+  "admin-devolucoes",
+  "admin-notifications",
+  "admin-qa",
+  "admin-reviews",
+  "admin-user-detail",
   // Quem pediu login pelas "Perguntas ao vendedor" volta ao produto. Como o
   // "user-profile", só vale COM o id do produto no state (ver abaixo).
   "product-detail",
 ]);
+
+const TELAS_DO_PAINEL: ReadonlySet<string> = new Set(
+  TELAS_DE_ENTRADA.filter(
+    (tela) => tela.startsWith("admin") && tela !== "admin-login",
+  ),
+);
+
+/**
+ * Diz se o valor é uma tela real do painel (lista fechada vinda de
+ * `TELAS_DE_ENTRADA`, excluindo `admin-login`). Não concede permissão — só
+ * distingue rotas reais do painel de texto livre em `history.state`.
+ */
+export function ehTelaDoPainel(valor: unknown): valor is View {
+  return typeof valor === "string" && TELAS_DO_PAINEL.has(valor);
+}
+
+/**
+ * Em manutenção, a tela de entrada (`auth`/`login`) só pode abrir quando
+ * pertence a um fluxo do painel: pedido vindo de uma sub-rota real `/admin*`
+ * (guardado em `history.state.requested`) ou recuperação/retorno marcado com
+ * `?origem=painel` (sem `requested` de cliente). Nenhuma tela de cliente passa
+ * por aqui, e a permissão continua sendo do servidor (`is_admin`).
+ */
+export function entradaDoPainelEmManutencao(
+  view: View,
+  state: unknown,
+  search: string,
+): boolean {
+  if (view !== "auth" && view !== "login") return false;
+  const registro = comoRegistro(state);
+  const estadoDaEntrada =
+    registro?.view === "auth" || registro?.view === "login";
+  if (estadoDaEntrada && ehTelaDoPainel(registro?.requested)) {
+    return true;
+  }
+  if (new URLSearchParams(search).get("origem") !== "painel") {
+    return false;
+  }
+  if (
+    typeof registro?.requested === "string" &&
+    !ehTelaDoPainel(registro.requested)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * O painel (`admin*`, menos a entrada própria `admin-login`) foi pedido por
@@ -133,6 +185,27 @@ export function idDeProdutoDoPainel(valor: unknown): string | undefined {
 }
 
 /**
+ * O id da devolução (`/admin-devolucoes?id=<uuid>`) que atravessa o login.
+ * `devolucoes.id` é `uuid`: só esse formato passa; o resto vira `undefined` e
+ * a lojista cai na lista de devoluções.
+ */
+export function idDeDevolucaoDoPainel(valor: unknown): string | undefined {
+  return typeof valor === "string" && UUID_DE_REGISTRO.test(valor)
+    ? valor
+    : undefined;
+}
+
+/**
+ * O id do cliente na ficha do painel (`/admin-user-detail?id=<uuid>`).
+ * `profiles.id` é `uuid`: só esse formato atravessa o login.
+ */
+export function idDeUsuarioDoPainel(valor: unknown): string | undefined {
+  return typeof valor === "string" && UUID_DE_REGISTRO.test(valor)
+    ? valor
+    : undefined;
+}
+
+/**
  * Endereços da conta têm UUID. A lista da conta compara o id como texto,
  * então links com maiúsculas também precisam voltar no formato do banco.
  */
@@ -172,6 +245,16 @@ export function idDoDestinoPosLogin(
   if (destino === "admin-product-form") {
     return idDeProdutoDoPainel(registro?.id);
   }
+  if (destino === "admin-devolucoes") {
+    return registro?.requested === "admin-devolucoes"
+      ? idDeDevolucaoDoPainel(registro.id)
+      : undefined;
+  }
+  if (destino === "admin-user-detail") {
+    return registro?.requested === "admin-user-detail"
+      ? idDeUsuarioDoPainel(registro.id)
+      : undefined;
+  }
   if (!DESTINOS_QUE_RECEBEM_ID.has(destino) || !idUtilizavel(registro)) {
     return undefined;
   }
@@ -202,8 +285,8 @@ export function idDoDestinoPosLogin(
  *
  * Ordem de precedência das regras (ver o teste de precedência abaixo):
  *   0. `state` é um objeto com um campo `view` que é STRING e diferente de
- *      "auth" — já saiu da tela de login (é o `pushState` do destino, não
- *      o do login). Devolve `null`. Só vale para `view` string: `state`
+ *      "auth" e "login" — já saiu da tela de login (é o `pushState` do destino,
+ *      não o do login). Devolve `null`. Só vale para `view` string: `state`
  *      nulo/undefined/lixo ou objeto sem `view` NÃO cai aqui — continua
  *      nas regras abaixo, terminando em "profile". Essa distinção importa
  *      de verdade: quem confirma cadastro pelo link do e-mail chega numa
@@ -225,11 +308,14 @@ export function idDoDestinoPosLogin(
  *   3. qualquer outra coisa (inclusive `state` nulo, lixo, `from`
  *      desconhecido) — cai no perfil.
  */
-export function destinoPosLogin(state: unknown): View | null {
+export function destinoPosLogin(
+  state: unknown,
+  opcoes?: { readonly emManutencao?: boolean },
+): View | null {
   const registro = comoRegistro(state);
 
   const view = registro?.view;
-  if (typeof view === "string" && view !== "auth") {
+  if (typeof view === "string" && view !== "auth" && view !== "login") {
     return null;
   }
 
@@ -244,16 +330,31 @@ export function destinoPosLogin(state: unknown): View | null {
     ) {
       return "profile";
     }
-    // `user-profile` sem id utilizável é tela morta: a view só desenha com
-    // `userId`, e honrar o pedido sem id trocaria o login por um skeleton
-    // eterno (o "product-detail" idem: produto sem id). Sem id, ignora o `requested` e segue para as regras
-    // seguintes — o pior caso volta a ser o comportamento de antes.
-    if (
+    // `admin-user-detail` só existe para um cliente específico (UUID válido):
+    // abrir sem id dispararia a RPC com `""`. Sem UUID válido, cai nas regras
+    // seguintes (from/perfil) — ou em `"admin"` quando em manutenção.
+    if (requested === "admin-user-detail") {
+      if (idDeUsuarioDoPainel(registro?.id) !== undefined) {
+        return "admin-user-detail";
+      }
+    } else if (
+      // `user-profile` sem id utilizável é tela morta: a view só desenha com
+      // `userId`, e honrar o pedido sem id trocaria o login por um skeleton
+      // eterno (o "product-detail" idem: produto sem id). Sem id, ignora o `requested` e segue para as regras
+      // seguintes — o pior caso volta a ser o comportamento de antes.
       (requested !== "user-profile" && requested !== "product-detail") ||
       idUtilizavel(registro)
     ) {
       return requested as View;
     }
+  }
+
+  // Em manutenção, sub-rotas reais do painel fora da lista fechada (ou
+  // `admin-user-detail` sem UUID) não podem cair no perfil de cliente (que
+  // abre a tela de manutenção): seguem para a porta do painel (`"admin"`),
+  // onde a guarda de `isAdmin` continua valendo integralmente.
+  if (opcoes?.emManutencao && ehTelaDoPainel(requested)) {
+    return "admin";
   }
 
   const from = registro?.from;

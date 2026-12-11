@@ -4,7 +4,7 @@ import { useAvisosDoLojista } from "@/hooks/useAvisosDoLojista";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { pedirDevolucoesSolicitadas } from "@/lib/aviso-leva-a-devolucoes-solicitadas";
 import { organizarAvisosNaTela } from "@/lib/avisos-na-tela";
-import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
+import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import {
   type Novidade,
   marcarNovidadeComoLida,
@@ -162,9 +162,11 @@ function formatarQuando(quando: string): string {
   if (!quando) return "";
   const data = new Date(quando);
   if (Number.isNaN(data.getTime())) return "";
+  const outroAno = anoNoFusoDaLoja(data) !== anoNoFusoDaLoja();
   return dataNoFusoDaLoja(data, {
     day: "2-digit",
     month: "2-digit",
+    ...(outroAno ? { year: "2-digit" } : {}),
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -216,7 +218,7 @@ function CartaoDeNovidade({
             <span className="mt-1 block text-xs text-muted-foreground">
               Versão {novidade.versao} ·{" "}
               <time dateTime={novidade.registradaEm}>
-                {new Date(novidade.registradaEm).toLocaleDateString("pt-BR")}
+                {dataNoFusoDaLoja(new Date(novidade.registradaEm))}
               </time>
             </span>
             {!novidade.lida && (
@@ -760,7 +762,11 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
         <Bloco
           nome="cancelados"
           titulo="Pedidos cancelados"
-          legenda={`${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie · não conta no sino`}
+          legenda={
+            cancelados.some((aviso) => aviso.contaNoCracha)
+              ? `${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie`
+              : `${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie · não conta no sino`
+          }
           avisos={cancelados}
           onNavigate={onNavigate}
         />

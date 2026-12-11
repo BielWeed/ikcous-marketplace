@@ -41,6 +41,7 @@ const SUPERFICIE_DO_TILE =
  */
 export function TileDeKpi({
   rotulo,
+  subrotulo,
   valor,
   valorCompacto,
   icone: Icone,
@@ -54,6 +55,7 @@ export function TileDeKpi({
   ajuda,
 }: Readonly<{
   rotulo: string;
+  subrotulo?: string;
   valor: string;
   valorCompacto?: string;
   icone: LucideIcon;
@@ -77,14 +79,21 @@ export function TileDeKpi({
         )}
       >
         <div className="flex items-start justify-between gap-1">
-          <p
-            className={cn(
-              "min-w-0 font-semibold leading-[14px] text-admin-text-2",
-              rotulo.length > 30 ? "text-[11px]" : "text-xs",
-            )}
-          >
-            {rotulo}
-          </p>
+          <div className="min-w-0">
+            <p
+              className={cn(
+                "min-w-0 font-semibold leading-[14px] text-admin-text-2",
+                rotulo.length > 30 ? "text-[11px]" : "text-xs",
+              )}
+            >
+              {rotulo}
+            </p>
+            {subrotulo ? (
+              <p className="text-admin-text-soft text-[11px] leading-[14px]">
+                {subrotulo}
+              </p>
+            ) : null}
+          </div>
           {ajuda ?? (
             <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-admin-raised">
               <Icone className={cn("size-4", corDoIcone)} aria-hidden="true" />

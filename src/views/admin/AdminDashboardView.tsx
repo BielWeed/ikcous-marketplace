@@ -37,6 +37,7 @@ import {
   type RecomendadosLidos,
   useRecomendadosDaLoja,
 } from "@/hooks/useRecomendadosDaLoja";
+import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
@@ -47,6 +48,7 @@ import {
 } from "@/lib/pagamento-pelo-app-no-painel";
 import { pendentesRecomendados } from "@/lib/passos-recomendados";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
+import { relerPagamentoPeloAppNoPainel } from "@/lib/reler-pagamento-pelo-app";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
 import { AlertCircle, HelpCircle, RefreshCw } from "lucide-react";
@@ -279,6 +281,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
   } = usePainelInicio(ativo);
   const [mostrarAjuda, setMostrarAjuda] = useState(false);
   const recomendadosLidos = useRecomendadosDaLoja(active);
+  useRevalidarAoVoltar(ativo, relerPagamentoPeloAppNoPainel, () => !isOffline);
   const transportadoraLigada =
     recomendadosLidos.nomesLigados === null
       ? null
@@ -316,6 +319,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         icon: "⚡",
       });
       void atualizar();
+      void relerPagamentoPeloAppNoPainel();
     }
     estavaOfflineRef.current = isOffline;
   }, [isOffline, ativo, atualizar]);
@@ -357,7 +361,10 @@ export const AdminDashboardView = memo(function AdminDashboardView({
               <button
                 type="button"
                 disabled={carregando || isOffline}
-                onClick={() => void atualizar()}
+                onClick={() => {
+                  void atualizar();
+                  void relerPagamentoPeloAppNoPainel();
+                }}
                 className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:opacity-50"
                 aria-label="Sincronizar os números do Início"
                 title="Sincronizar os números do Início"
@@ -578,6 +585,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         </div>
       </div>
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={mostrarAjuda}
         onClose={() => setMostrarAjuda(false)}
         title="Como ler o Início"

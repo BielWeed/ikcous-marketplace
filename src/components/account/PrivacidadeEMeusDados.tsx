@@ -16,6 +16,7 @@ import {
   fraseDecisaoDaLoja,
   frasePedidoEnviado,
 } from "@/config/textos-de-privacidade";
+import { useFolhaSobeComOTeclado } from "@/hooks/useFolhaSobeComOTeclado";
 import { usePedidosDePrivacidade } from "@/hooks/usePedidosDePrivacidade";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
@@ -211,6 +212,9 @@ export function PrivacidadeEMeusDados({
   const [erroDoEmail, setErroDoEmail] = useState<string | null>(null);
   const [falha, setFalha] = useState<string | null>(null);
   const campoDoEmail = useRef<HTMLInputElement>(null);
+  const estiloDoTecladoDoEmail = useFolhaSobeComOTeclado(
+    "data-dialogo-corrigir-email",
+  );
   // Trava síncrona contra duplo clique / duplo submit no mesmo tick (antes do
   // re-render de `ocupada`), sem alterar o contrato de `usePedidosDePrivacidade`.
   const confirmandoRef = useRef(false);
@@ -232,6 +236,26 @@ export function PrivacidadeEMeusDados({
     if (!emailPendente) return;
     return marcarOperacaoSensivel("email-de-privacidade-digitado");
   }, [emailPendente]);
+
+  const pedidoDoDialogo =
+    dialogo === "excluir_conta"
+      ? pedidoDeExclusao
+      : dialogo === "corrigir_email"
+        ? pedidoDeEmail
+        : null;
+  const situacaoDoDialogo = pedidoDoDialogo?.situacao;
+
+  // Após um envio que estourou o prazo, `recarregar()` relê a lista em segundo
+  // plano. Quando a releitura confirma que o pedido já foi gravado (`aberto`),
+  // fecha o diálogo e limpa a falha para exibir direto o cartão de confirmação
+  // sem manter o modal cobrindo a lista nem induzir reenvio duplicado (23505).
+  useEffect(() => {
+    if (!dialogo || !pronta || ocupada || !falha) return;
+    if (situacaoDoDialogo !== "aberto") return;
+    setDialogo(null);
+    setFalha(null);
+    setErroDoEmail(null);
+  }, [dialogo, pronta, ocupada, falha, situacaoDoDialogo]);
 
   // Pode pedir de novo se nunca pediu, ou se o último foi recusado. Pedido
   // aberto já espera resposta; exclusão atendida encerra a conta.
@@ -513,6 +537,9 @@ export function PrivacidadeEMeusDados({
         }}
       >
         <AlertDialogContent
+          data-dialogo-corrigir-email=""
+          data-teclado-aberto={estiloDoTecladoDoEmail ? "true" : undefined}
+          style={estiloDoTecladoDoEmail}
           overlayClassName="z-[130]"
           className="z-[130] max-h-[85dvh] overflow-y-auto"
         >

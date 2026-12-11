@@ -1604,6 +1604,39 @@ export function ShippingCalculator({
     );
   }
 
+  function renderizarAvisoOuErro() {
+    if (!destinoValido || !(error ?? aviso)) return null;
+    return (
+      <>
+        <div className="flex items-start justify-between gap-2 rounded-2xl border border-amber-100 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
+          {/* Laudo de acessibilidade 05/09, M1: `role="alert"` fala na hora
+              — só a frase; o botão fica fora do que é anunciado. */}
+          <div role="alert" className="flex items-start gap-1.5">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+            <span>{erroExibido ?? aviso}</span>
+          </div>
+          {!FRASES_DEFINITIVAS.has(error ?? aviso ?? "") && (
+            <button
+              type="button"
+              onClick={tentarDeNovo}
+              disabled={loading || bloqueado}
+              className={`flex ${modoResumo ? "min-h-10" : "min-h-11"} shrink-0 select-none items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-amber-800 shadow-sm disabled:opacity-40`}
+            >
+              <RefreshCw className="size-3" />
+              Tentar de novo
+            </button>
+          )}
+        </div>
+        {(error ?? aviso) === FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR &&
+          temWhatsappDaLoja && (
+            <BotaoWhatsapp onClick={combinarEntregaPeloWhatsapp}>
+              Combinar entrega pelo WhatsApp
+            </BotaoWhatsapp>
+          )}
+      </>
+    );
+  }
+
   return (
     <section
       aria-label="Entrega e frete"
@@ -1695,7 +1728,10 @@ export function ShippingCalculator({
       )}
 
       {exibindoResumoDaOpcao ? (
-        renderizarResumoDaOpcao()
+        <>
+          {renderizarAvisoOuErro()}
+          {renderizarResumoDaOpcao()}
+        </>
       ) : (
         <>
           {!destinoValido && (
@@ -1724,34 +1760,7 @@ export function ShippingCalculator({
               modalidade "escondendo" o erro, ele volta a aparecer sempre que
               houver — o que é o correto: se a cotação falhou, a cliente
               precisa saber, mesmo que outra modalidade (local) já esteja OK. */}
-          {destinoValido && (error ?? aviso) && (
-            <div className="flex items-start justify-between gap-2 rounded-2xl border border-amber-100 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
-              {/* Laudo de acessibilidade 05/09, M1: `role="alert"` fala na hora
-                  — só a frase; o botão fica fora do que é anunciado. */}
-              <div role="alert" className="flex items-start gap-1.5">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                <span>{erroExibido ?? aviso}</span>
-              </div>
-              {!FRASES_DEFINITIVAS.has(error ?? aviso ?? "") && (
-                <button
-                  type="button"
-                  onClick={tentarDeNovo}
-                  disabled={loading || bloqueado}
-                  className={`flex ${modoResumo ? "min-h-10" : "min-h-11"} shrink-0 select-none items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-amber-800 shadow-sm disabled:opacity-40`}
-                >
-                  <RefreshCw className="size-3" />
-                  Tentar de novo
-                </button>
-              )}
-            </div>
-          )}
-          {destinoValido &&
-            (error ?? aviso) === FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR &&
-            temWhatsappDaLoja && (
-              <BotaoWhatsapp onClick={combinarEntregaPeloWhatsapp}>
-                Combinar entrega pelo WhatsApp
-              </BotaoWhatsapp>
-            )}
+          {renderizarAvisoOuErro()}
 
           {/* Lista de opções. SEM animação de saída de propósito: trocar de
               endereço invalida a cotação na hora, e uma saída animada deixava as

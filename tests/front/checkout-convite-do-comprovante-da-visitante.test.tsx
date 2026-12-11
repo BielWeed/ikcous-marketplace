@@ -851,4 +851,33 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     });
     expect(errorSpy).not.toHaveBeenCalled();
   });
+
+  it("loja sem e-mail configurado (502 sem_remetente): avisa o motivo real, não promete Rastrear sem Conta e não oferece Tentar enviar de novo", async () => {
+    respostaDaEdge = {
+      data: null,
+      error: {
+        context: {
+          json: () => Promise.resolve({ ok: false, motivo: "sem_remetente" }),
+        },
+      },
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(1);
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain(
+      "Seu e-mail ficou guardado, mas a loja ainda não configurou o envio de e-mails, então o comprovante não foi enviado. Guarde o número do pedido para falar com a loja.",
+    );
+    expect(mensagem?.textContent).not.toContain("Rastrear sem Conta");
+    expect(mensagem?.textContent).not.toContain("Enviamos o comprovante");
+    expect(document.getElementById("convite-comprovante-email")).toBeNull();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+  });
 });

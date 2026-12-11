@@ -689,7 +689,7 @@ export async function cotarFrenet(credenciais: any, entrada: EntradaDaCotacao, s
         if (servico.Error === true) {
             const detalhe = textoSemSegredo(servico.Msg ?? 'erro do serviço', [token], 200)
             if (ERRO_DE_TOKEN.test(detalhe)) tokenRecusado = true
-            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe })
+            retornados.push({ codigo, preco: null, preco_original: null, prazo: null, erro: true, pedido, detalhe, passageiro: erroDeServicoPassageiro(detalhe) })
             continue
         }
         const preco = precoDaApi(servico.ShippingPrice, { aceitaZero: true })

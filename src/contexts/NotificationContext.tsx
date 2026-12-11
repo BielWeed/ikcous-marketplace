@@ -2,10 +2,16 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import {
+  confirmarListaVaziaDaConta,
+  ehLeituraSemSessaoDaDona,
+} from "@/lib/lista-vazia-da-conta";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import type { Notification } from "@/types";
 import type React from "react";
@@ -48,7 +54,17 @@ function chaveEstadoLocalDaCampanha(userId: string): string {
 // cupom vencido), e o contador as contaria. Vale só a que saiu DEPOIS de a
 // conta existir e nos últimos 30 dias.
 const JANELA_DA_CAMPANHA_MS = 30 * 24 * 60 * 60 * 1000;
-const PRAZO_DE_MARCAR_TODAS_COMO_LIDAS_MS = 15_000;
+const PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS = 15_000;
+
+// UPDATE/DELETE anônimo (janela de 60 s de falha na renovação de token do
+// supabase-js 2.117) afeta 0 linhas sob RLS `TO authenticated` sem devolver
+// `error`. Com 0 linhas retornadas por `.select("id")`, só aceita se a sessão
+// continuar sendo da dona (ex.: outro aparelho já leu ou apagou o aviso).
+async function confirmarZeroLinhasDaDona(dono: string | null): Promise<void> {
+  if (!dono || !(await sessaoAindaEhDoDono(dono))) {
+    throw new Error("Ação sem confirmação da sessão da dona.");
+  }
+}
 
 function campanhaValeParaACliente(
   criadaEm: string,
@@ -159,6 +175,10 @@ export function NotificationProvider({
   const rodadaRef = useRef(0);
   const consultasEmVooRef = useRef(0);
   const usuarioAtualIdRef = useRef<string | null>(user?.id ?? null);
+  const religadorDaLeituraRef = useRef<{
+    dono: string;
+    religador: ReturnType<typeof criarReligadorDaFila>;
+  } | null>(null);
   useEffect(() => {
     const usuarioId = user?.id ?? null;
     if (usuarioAtualIdRef.current !== usuarioId) {
@@ -238,6 +258,19 @@ export function NotificationProvider({
         if (dosProprios.error) throw dosProprios.error;
         if (deCampanha.error) throw deCampanha.error;
 
+        // Vazia sem a sessão da dona (caça 28/11/2026): na janela em que a
+        // renovação do token falhou a consulta sai com a chave anônima e a RLS
+        // devolve `[]`. Não é "Tudo em ordem": segue como falha (preserva a
+        // lista já carregada) e relê quando a sessão desta conta voltar.
+        if ((dosProprios.data || []).length === 0) {
+          await aguardarComPrazo(
+            confirmarListaVaziaDaConta(donoDaRodada),
+            PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+            () => erroDeConsultaSemResposta(),
+          );
+          if (ehVelha()) return;
+        }
+
         const data = [
           ...(dosProprios.data || []),
           ...(deCampanha.data || []).filter((c) =>
@@ -279,10 +312,19 @@ export function NotificationProvider({
           (dosProprios.data || []).length >= LIMITE_DOS_AVISOS_PROPRIOS,
         );
         setErro(null);
+        if (religadorDaLeituraRef.current?.dono === donoDaRodada) {
+          religadorDaLeituraRef.current.religador.aoFimDaPassada(false);
+        }
       } catch (err) {
         if (ehVelha()) return;
         console.error("[Notifications] Fetch error:", err);
         setErro("Não conseguimos carregar suas notificações.");
+        if (
+          ehLeituraSemSessaoDaDona(err) &&
+          religadorDaLeituraRef.current?.dono === donoDaRodada
+        ) {
+          religadorDaLeituraRef.current.religador.aoFimDaPassada(true);
+        }
       } finally {
         consultasEmVooRef.current--;
         if (!ehVelha()) setLoading(false);
@@ -290,6 +332,33 @@ export function NotificationProvider({
     },
     [user],
   );
+
+  // Um religador por conta: se a leitura voltou vazia sem a sessão da dona,
+  // espera `TOKEN_REFRESHED`/`SIGNED_IN` da mesma conta e relê fora do aviso
+  // do supabase-js (que segura a própria trava de sessão).
+  const fetchNotificationsRef = useRef(fetchNotifications);
+  useEffect(() => {
+    fetchNotificationsRef.current = fetchNotifications;
+  });
+  const usuarioIdDoReligador = user?.id ?? null;
+  useEffect(() => {
+    if (!usuarioIdDoReligador) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const religador = criarReligadorDaFila(usuarioIdDoReligador, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchNotificationsRef.current(true);
+      }, 0);
+    });
+    religadorDaLeituraRef.current = { dono: usuarioIdDoReligador, religador };
+    return () => {
+      clearTimeout(timer);
+      religador.encerrar();
+      if (religadorDaLeituraRef.current?.religador === religador) {
+        religadorDaLeituraRef.current = null;
+      }
+    };
+  }, [usuarioIdDoReligador]);
 
   // Uma ação (ler, excluir) invalida a consulta que já estava no ar, que pode
   // trazer o retrato de antes dela. Se havia consulta no ar, uma nova consulta
@@ -321,13 +390,30 @@ export function NotificationProvider({
       // invalida a rodada dele, não mexe na lista e não avisa erro (igual
       // markAllAsRead).
       const donoDaOperacao = user?.id ?? null;
+      let expirou = false;
       try {
-        const { error } = await supabase
-          .from("notificacoes")
-          .update({ lida: true })
-          .eq("id", id);
+        await aguardarComPrazo(
+          (async () => {
+            const { data, error } = await supabase
+              .from("notificacoes")
+              .update({ lida: true })
+              .eq("id", id)
+              .select("id");
 
-        if (error) throw error;
+            if (error) throw error;
+            if (!Array.isArray(data) || data.length === 0) {
+              if (expirou || usuarioAtualIdRef.current !== donoDaOperacao) {
+                return;
+              }
+              await confirmarZeroLinhasDaDona(donoDaOperacao);
+            }
+          })(),
+          PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS,
+          () => {
+            expirou = true;
+            return erroDeConsultaSemResposta();
+          },
+        );
         if (usuarioAtualIdRef.current !== donoDaOperacao) return;
         // A consulta anterior à leitura não pode repor o aviso não lido.
         invalidarConsultasEmVoo();
@@ -357,8 +443,10 @@ export function NotificationProvider({
   useLayoutEffect(() => {
     notificationsRef.current = notifications;
   }, [notifications]);
-  // Pedidos com a marcação em voo: duas chamadas seguidas não geram dois UPDATEs.
-  const pedidosEmMarcacaoRef = useRef<Set<string>>(new Set());
+  // Pedidos com a marcação em voo (por conta e pedido): duas chamadas seguidas
+  // não geram dois UPDATEs, e o símbolo impede que uma liberação tardia apague
+  // a trava de uma nova tentativa após o prazo.
+  const pedidosEmMarcacaoRef = useRef(new Map<string, symbol>());
 
   // A cliente abriu o pedido: os avisos dele (já vistos na tela) deixam de pesar
   // no contador do sino. Um UPDATE só, amarrado à dona e ao pedido; o filtro
@@ -382,24 +470,47 @@ export function NotificationProvider({
           .map((n) => n.id),
       );
       if (idsDoPedido.size === 0) return;
-      if (pedidosEmMarcacaoRef.current.has(orderId)) return;
-      pedidosEmMarcacaoRef.current.add(orderId);
-
       const donoDaOperacao = user.id;
+      const chave = `${donoDaOperacao}:${orderId}`;
+      const emMarcacao = pedidosEmMarcacaoRef.current;
+      if (emMarcacao.has(chave)) return;
+      const operacaoToken = Symbol();
+      emMarcacao.set(chave, operacaoToken);
+
+      let expirou = false;
       try {
-        // O UPDATE vai FILTRADO pelos ids que a cliente tinha na mão: sem o
-        // filtro de ids, o banco marcava também o aviso do mesmo pedido que
-        // nasceu enquanto o pedido de gravar ainda viajava.
-        for (const lote of emLotes(Array.from(idsDoPedido))) {
-          const { error } = await supabase
-            .from("notificacoes")
-            .update({ lida: true })
-            .in("id", lote)
-            .eq("usuario_id", donoDaOperacao)
-            .eq("lida", false)
-            .contains("dados", { order_id: orderId });
-          if (error) throw error;
-        }
+        await aguardarComPrazo(
+          (async () => {
+            // O UPDATE vai FILTRADO pelos ids que a cliente tinha na mão: sem o
+            // filtro de ids, o banco marcava também o aviso do mesmo pedido que
+            // nasceu enquanto o pedido de gravar ainda viajava.
+            for (const lote of emLotes(Array.from(idsDoPedido))) {
+              if (expirou || usuarioAtualIdRef.current !== donoDaOperacao) {
+                return;
+              }
+              const { data, error } = await supabase
+                .from("notificacoes")
+                .update({ lida: true })
+                .in("id", lote)
+                .eq("usuario_id", donoDaOperacao)
+                .eq("lida", false)
+                .contains("dados", { order_id: orderId })
+                .select("id");
+              if (error) throw error;
+              if (!Array.isArray(data) || data.length === 0) {
+                if (expirou || usuarioAtualIdRef.current !== donoDaOperacao) {
+                  return;
+                }
+                await confirmarZeroLinhasDaDona(donoDaOperacao);
+              }
+            }
+          })(),
+          PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS,
+          () => {
+            expirou = true;
+            return erroDeConsultaSemResposta();
+          },
+        );
         if (usuarioAtualIdRef.current !== donoDaOperacao) return;
         invalidarConsultasEmVoo();
         // Só os que estavam na lista quando a chamada saiu: aviso que chegou
@@ -410,7 +521,9 @@ export function NotificationProvider({
       } catch (err) {
         console.error("[Notifications] Mark order as read error:", err);
       } finally {
-        pedidosEmMarcacaoRef.current.delete(orderId);
+        if (emMarcacao.get(chave) === operacaoToken) {
+          emMarcacao.delete(chave);
+        }
       }
     },
     [user, invalidarConsultasEmVoo],
@@ -440,20 +553,24 @@ export function NotificationProvider({
     const idsPropriosNaoLidos = Array.from(idsNaoLidos).filter(
       (id) => !campanhaIdsRef.current.has(id),
     );
-    const limite = Date.now() + PRAZO_DE_MARCAR_TODAS_COMO_LIDAS_MS;
+    const limite = Date.now() + PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS;
     const semResposta = new Error("Prazo para marcar avisos como lidos");
     const concluirMarcacao = async () => {
       for (const lote of emLotes(idsPropriosNaoLidos)) {
         // Não começa outro lote depois do prazo, mas aceita a confirmação
         // tardia de todos os lotes já enviados (se não faltou nenhum).
         if (Date.now() >= limite) throw semResposta;
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("notificacoes")
           .update({ lida: true })
           .in("id", lote)
           .eq("usuario_id", donoDaOperacao)
-          .eq("lida", false);
+          .eq("lida", false)
+          .select("id");
         if (error) throw error;
+        if (!Array.isArray(data) || data.length === 0) {
+          await confirmarZeroLinhasDaDona(donoDaOperacao);
+        }
       }
 
       const contaMudou = usuarioAtualIdRef.current !== donoDaOperacao;
@@ -484,7 +601,7 @@ export function NotificationProvider({
       // O prazo limita a espera do botão, não a conclusão da operação.
       await aguardarComPrazo(
         concluirMarcacao(),
-        PRAZO_DE_MARCAR_TODAS_COMO_LIDAS_MS,
+        PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS,
         () => semResposta,
       );
     } catch (err) {
@@ -504,9 +621,10 @@ export function NotificationProvider({
     }
   }, [user, notifications, invalidarConsultasEmVoo]);
 
-  // A ref trava um segundo toque antes de o React desabilitar o botão.
-  // A cópia em estado permite renderizar apenas a exclusão daquele aviso.
-  const exclusoesEmAndamentoRef = useRef(new Set<string>());
+  // A ref trava um segundo toque antes de o React desabilitar o botão, e o
+  // símbolo impede que uma liberação tardia apague a trava de uma nova
+  // tentativa após o prazo. A cópia em estado renderiza só o aviso em curso.
+  const exclusoesEmAndamentoRef = useRef(new Map<string, symbol>());
   const [exclusoesEmAndamento, setExclusoesEmAndamento] = useState(
     () => new Set<string>(),
   );
@@ -530,15 +648,33 @@ export function NotificationProvider({
       const chave = `${donoDaOperacao ?? ""}:${id}`;
       const emAndamento = exclusoesEmAndamentoRef.current;
       if (emAndamento.has(chave)) return;
-      emAndamento.add(chave);
-      setExclusoesEmAndamento(new Set(emAndamento));
+      const operacaoToken = Symbol();
+      emAndamento.set(chave, operacaoToken);
+      setExclusoesEmAndamento(new Set(emAndamento.keys()));
+      let expirou = false;
       try {
-        const { error } = await supabase
-          .from("notificacoes")
-          .delete()
-          .eq("id", id);
+        await aguardarComPrazo(
+          (async () => {
+            const { data, error } = await supabase
+              .from("notificacoes")
+              .delete()
+              .eq("id", id)
+              .select("id");
 
-        if (error) throw error;
+            if (error) throw error;
+            if (!Array.isArray(data) || data.length === 0) {
+              if (expirou || usuarioAtualIdRef.current !== donoDaOperacao) {
+                return;
+              }
+              await confirmarZeroLinhasDaDona(donoDaOperacao);
+            }
+          })(),
+          PRAZO_DAS_ACOES_DE_NOTIFICACAO_MS,
+          () => {
+            expirou = true;
+            return erroDeConsultaSemResposta();
+          },
+        );
         if (usuarioAtualIdRef.current !== donoDaOperacao) return;
         invalidarConsultasEmVoo();
         setNotifications((prev) => prev.filter((n) => n.id !== id));
@@ -550,8 +686,10 @@ export function NotificationProvider({
         console.error("[Notifications] Delete error:", err);
         toast.error("Não conseguimos apagar este aviso. Tente de novo.");
       } finally {
-        emAndamento.delete(chave);
-        setExclusoesEmAndamento(new Set(emAndamento));
+        if (emAndamento.get(chave) === operacaoToken) {
+          emAndamento.delete(chave);
+          setExclusoesEmAndamento(new Set(emAndamento.keys()));
+        }
       }
     },
     [user, invalidarConsultasEmVoo],

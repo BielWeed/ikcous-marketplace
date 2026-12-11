@@ -7,6 +7,14 @@ import {
   mensagemDoMotivo,
   traduzirFalha,
 } from "@/components/admin/settings/email-da-loja-conteudo";
+import {
+  PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+  PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
+  PRAZO_DO_QUE_SOBRA_APOS_GRAVAR_O_PRODUTO_MS,
+  aguardarComPrazo,
+  ehConsultaSemResposta,
+  erroDeConsultaSemResposta,
+} from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -55,15 +63,21 @@ const FUNCAO = "credenciais-email";
 const MENSAGEM_OCUPADO = "Espere terminar o que já está em andamento.";
 const MENSAGEM_RESPOSTA_TORTA =
   "Não entendi a resposta do servidor. Tente de novo em instantes.";
+export const PRAZO_LEITURA_EMAIL_MS = PRAZO_DA_CONSULTA_DO_PAINEL_MS;
+export const PRAZO_ACAO_EMAIL_MS = 30_000;
 
 /** O que o SDK nos entregou, reduzido ao que a tradução precisa (sem texto do servidor). */
 async function lerFalha(error: unknown): Promise<FalhaDaChamada> {
+  if (ehConsultaSemResposta(error)) {
+    return { tempoEsgotado: true };
+  }
   const e = (error ?? {}) as { name?: unknown; context?: unknown };
   if (e.name === "FunctionsHttpError" && e.context instanceof Response) {
-    const corpo = (await e.context
-      .clone()
-      .json()
-      .catch(() => null)) as {
+    const corpo = (await aguardarComPrazo(
+      e.context.clone().json(),
+      PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
+      () => new Error("corpo do erro sem resposta"),
+    ).catch(() => null)) as {
       motivo?: unknown;
       espere_segundos?: unknown;
     } | null;
@@ -87,23 +101,30 @@ export function useEmailDaLoja(): UseEmailDaLoja {
   const ocupadoRef = useRef<OcupadoDoEmail>(null);
   const leituraDaVez = useRef(0);
 
-  const chamar = useCallback(async (corpo: Record<string, unknown>) => {
-    const { data, error } = await supabase.functions.invoke(FUNCAO, {
-      body: corpo,
-    });
-    return { data: data as unknown, error: error as unknown };
-  }, []);
+  const chamar = useCallback(
+    async (corpo: Record<string, unknown>, prazoMs: number) => {
+      const { data, error } = await aguardarComPrazo(
+        supabase.functions.invoke(FUNCAO, {
+          body: corpo,
+        }),
+        prazoMs,
+        () => erroDeConsultaSemResposta(),
+      );
+      return { data: data as unknown, error: error as unknown };
+    },
+    [],
+  );
 
   /**
    * Lê o status. `silencioso` (releitura depois de uma ação): se falhar, a tela
    * segue com o que já tinha, em vez de trocar o formulário por um erro.
    */
   const lerStatus = useCallback(
-    async (silencioso: boolean) => {
+    async (silencioso: boolean, prazoMs = PRAZO_LEITURA_EMAIL_MS) => {
       const minha = ++leituraDaVez.current;
       setCarga((antes) => (antes === "pronto" ? antes : "carregando"));
       try {
-        const { data, error } = await chamar({ acao: "status" });
+        const { data, error } = await chamar({ acao: "status" }, prazoMs);
         if (minha !== leituraDaVez.current) return;
         if (error) throw error;
         const lido = lerStatusDoEmail(data);
@@ -167,7 +188,7 @@ export function useEmailDaLoja(): UseEmailDaLoja {
     async (data: unknown): Promise<ResultadoDaAcao> => {
       const lido = lerStatusDoEmail(data);
       if (!lido) {
-        await lerStatus(true);
+        await lerStatus(true, PRAZO_DO_QUE_SOBRA_APOS_GRAVAR_O_PRODUTO_MS);
         return { ok: false, mensagem: MENSAGEM_RESPOSTA_TORTA };
       }
       // O servidor já confirmou a alteração: uma leitura anterior não pode desfazê-la.
@@ -184,11 +205,14 @@ export function useEmailDaLoja(): UseEmailDaLoja {
   const salvar = useCallback(
     (usuario: string, senha: string) =>
       executar("salvando", "salvar", async () => {
-        const { data, error } = await chamar({
-          acao: "salvar",
-          usuario,
-          senha,
-        });
+        const { data, error } = await chamar(
+          {
+            acao: "salvar",
+            usuario,
+            senha,
+          },
+          PRAZO_ACAO_EMAIL_MS,
+        );
         if (error) throw error;
         return aplicarStatusDevolvido(data);
       }),
@@ -198,7 +222,10 @@ export function useEmailDaLoja(): UseEmailDaLoja {
   const remover = useCallback(
     () =>
       executar("removendo", "remover", async () => {
-        const { data, error } = await chamar({ acao: "remover" });
+        const { data, error } = await chamar(
+          { acao: "remover" },
+          PRAZO_LEITURA_EMAIL_MS,
+        );
         if (error) throw error;
         return aplicarStatusDevolvido(data);
       }),
@@ -208,11 +235,15 @@ export function useEmailDaLoja(): UseEmailDaLoja {
   const testar = useCallback(
     () =>
       executar("testando", "testar", async () => {
-        const { data, error } = await chamar({ acao: "testar" });
+        const { data, error } = await chamar(
+          { acao: "testar" },
+          PRAZO_ACAO_EMAIL_MS,
+        );
         if (error) throw error;
         const resposta = (data ?? {}) as { ok?: unknown; motivo?: unknown };
-        // O teste gravou o resultado no servidor (selo e saúde): relê o status.
-        await lerStatus(true);
+        // O teste gravou o resultado no servidor (selo e saúde): relê o status
+        // em segundo plano, sem segurar o botão "Testando…" se a releitura pendurar.
+        void lerStatus(true);
         // Só `ok === true` é sucesso: resposta torta nunca vira "e-mail enviado".
         if (resposta.ok === true) return { ok: true };
         const motivo = comoMotivo(resposta.motivo);

@@ -18,12 +18,16 @@ import { statusDaEtiquetaCancelada } from "../../supabase/functions/_shared/etiq
 //   5. entrega local          → indisponível
 //   6. cotado pela SuperFrete → indisponível
 //   7. cotado pela Frenet     → indisponível
-//   8. sem serviço do ME      → indisponível
+//   8. sem serviço do ME      → "free-shipping-promo" permite escolher o
+//                               serviço do ME no card (a edge aceita
+//                               `serviceId`); demais opções sem id do ME
+//                               (nulo, flat-fee-*, desconhecido) → indisponível
 //   9. exige agência de coleta → indisponível
 //  10. sem CPF válido do destinatário → precisa_cpf (só chega aqui quando a
 //      etiqueta pelo app SERIA possível — indisponível continua vencendo
 //      CPF, ver comentário no bloco 9.5)
-//  11. nenhum dos anteriores  → disponível
+//  11. nenhum dos anteriores  → escolher_servico (frete grátis promocional)
+//                               ou disponível (serviço do checkout)
 //
 // MESMA fonte de verdade que a edge `melhor-envio-etiqueta`
 // (supabase/functions/melhor-envio-etiqueta/index.ts): regex do id do ME,
@@ -64,6 +68,7 @@ export type ElegibilidadeDaEtiqueta =
   | { estado: "conferindo" }
   | { estado: "indisponivel"; motivo: string }
   | { estado: "precisa_cpf"; servico: string; cpfInvalido: boolean }
+  | { estado: "escolher_servico" }
   | { estado: "disponivel"; servico: string };
 
 function indisponivel(motivo: string): ElegibilidadeDaEtiqueta {
@@ -93,10 +98,15 @@ function idNumericoDoMelhorEnvio(opcao: unknown): string | null {
   return casou ? casou[1] : null;
 }
 
+// Opção gravada por `calculate-shipping` quando a estratégia nacional é
+// "só produtos marcados" (`por_produto`): não cota transportadora no checkout,
+// mas a edge `melhor-envio-etiqueta` aceita `serviceId` escolhido pela lojista.
+export const ID_FRETE_GRATIS_PROMOCAO = "free-shipping-promo";
+
 // Ids do Melhor Envio que só saem com AGÊNCIA de coleta — LATAM Cargo (12),
 // Azul (15 e 16) e Buslog (22). MESMA lista e MESMO texto da edge
 // (`IDS_QUE_EXIGEM_AGENCIA_DE_COLETA`, melhor-envio-etiqueta/index.ts).
-const IDS_QUE_EXIGEM_AGENCIA_DE_COLETA: ReadonlySet<string> = new Set([
+export const IDS_QUE_EXIGEM_AGENCIA_DE_COLETA: ReadonlySet<string> = new Set([
   "12",
   "15",
   "16",
@@ -253,10 +263,20 @@ export function elegibilidadeDaEtiqueta(
     );
   }
 
-  // 8. sem serviço do Melhor Envio salvo (nulo, flat-fee-*, ou qualquer
-  //    outro formato desconhecido) — o lojista compra no site do ME.
-  const idME = idNumericoDoMelhorEnvio(p.shipping_option_id);
-  if (!idME) {
+  // 8. sem serviço do Melhor Envio salvo:
+  //    - `free-shipping-promo` (frete grátis nacional "só produtos marcados"):
+  //      `calculate-shipping` devolve só este id sem cotar transportadora, mas
+  //      a edge `melhor-envio-etiqueta` permite a lojista escolher o serviço
+  //      (`podeEscolherServico: true` + `body.serviceId`). Passa pelo portão de
+  //      CPF e segue para o seletor de serviço com confirmação de preço.
+  //    - demais casos (nulo, flat-fee-*, ou qualquer outro formato
+  //      desconhecido): o lojista compra no site do ME.
+  const ehFreteGratisPromocao =
+    p.shipping_option_id === ID_FRETE_GRATIS_PROMOCAO;
+  const idME = ehFreteGratisPromocao
+    ? null
+    : idNumericoDoMelhorEnvio(p.shipping_option_id);
+  if (!ehFreteGratisPromocao && !idME) {
     return indisponivel(
       "Este pedido não registrou um serviço do Melhor Envio no checkout — gere a etiqueta no site do Melhor Envio.",
     );
@@ -264,15 +284,16 @@ export function elegibilidadeDaEtiqueta(
 
   // 9. transportadora que exige agência de coleta — a compra pela API é
   //    recusada (o app não manda agência nenhuma).
-  if (IDS_QUE_EXIGEM_AGENCIA_DE_COLETA.has(idME)) {
+  if (idME && IDS_QUE_EXIGEM_AGENCIA_DE_COLETA.has(idME)) {
     return indisponivel(AVISO_EXIGE_AGENCIA);
   }
 
-  // Nome legível do serviço (usado pelos dois desfechos daqui pra baixo): a
-  // nota do checkout ("Frete Escolhido") vence; sem nota, o fallback nomeia
-  // o id do serviço.
-  const servico =
-    nomeDoFreteNaNota(p.notes) ?? `Melhor Envio (serviço ${idME})`;
+  // Nome legível do serviço (usado pelos desfechos daqui pra baixo): a nota
+  // do checkout ("Frete Escolhido") vence; sem nota, o fallback nomeia o id
+  // do serviço ou o frete grátis promocional.
+  const servico = ehFreteGratisPromocao
+    ? (nomeDoFreteNaNota(p.notes) ?? "Frete Grátis (Promoção)")
+    : (nomeDoFreteNaNota(p.notes) ?? `Melhor Envio (serviço ${idME})`);
 
   // 10. CPF do destinatário — SÓ chega aqui quando nenhum motivo de
   //     indisponibilidade valeu (a etiqueta pelo app SERIA possível). Sem
@@ -286,7 +307,10 @@ export function elegibilidadeDaEtiqueta(
     return { estado: "precisa_cpf", servico, cpfInvalido: cpfPresente };
   }
 
-  // 11. disponível.
+  // 11. escolher serviço (frete grátis promocional) ou disponível.
+  if (ehFreteGratisPromocao) {
+    return { estado: "escolher_servico" };
+  }
   return { estado: "disponivel", servico };
 }
 

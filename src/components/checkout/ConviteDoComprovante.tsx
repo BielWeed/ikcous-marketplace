@@ -24,6 +24,8 @@ const ONDE_ACOMPANHAR =
 // O e-mail JÁ está no pedido, mas o comprovante não saiu (ou não se sabe).
 const MENSAGEM_GUARDADO = {
   teto_diario: `Seu e-mail ficou guardado, mas a loja atingiu o limite de e-mails de hoje e o comprovante não foi enviado. ${ONDE_ACOMPANHAR}`,
+  sem_remetente:
+    "Seu e-mail ficou guardado, mas a loja ainda não configurou o envio de e-mails, então o comprovante não foi enviado. Guarde o número do pedido para falar com a loja.",
   envio_falhou: `Seu e-mail ficou guardado, mas o comprovante não saiu agora. ${ONDE_ACOMPANHAR}`,
   sem_resposta: `Seu e-mail ficou guardado. Não deu para saber se o comprovante foi enviado: confira sua caixa de entrada e o spam. ${ONDE_ACOMPANHAR}`,
 } as const;

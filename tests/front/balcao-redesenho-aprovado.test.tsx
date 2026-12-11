@@ -161,7 +161,7 @@ it("fechamento apresenta desconto antes do pagamento e conserva a conferência o
   expect(registrar).not.toHaveBeenCalled();
 });
 
-it("identificação conserva o subtotal e a ação existente de fechar a venda", async () => {
+it("identificação no celular (< 1280px) esconde resumo, botão Limpar e barra inferior; no desktop conserva", async () => {
   const despachar = vi.fn();
   await act(async () =>
     raiz.render(
@@ -170,20 +170,55 @@ it("identificação conserva o subtotal e a ação existente de fechar a venda",
         subtotal={1198.8}
         despachar={despachar}
         onNavigate={vi.fn()}
+        limparCupom={vi.fn()}
         feedback={null}
       />,
     ),
   );
-  const resumo = host.querySelector('[aria-label="Fechamento da venda"]')!;
-  expect(resumo.textContent).toContain("R$ 1.198,80");
-  const fechar = resumo.querySelector<HTMLButtonElement>(".pdv-sale-action")!;
-  expect(fechar.disabled).toBe(false);
-  expect(fechar.textContent).toContain("Fechar venda");
-  await act(async () => fechar.click());
-  expect(despachar).toHaveBeenCalledWith({
-    tipo: "etapa_pedida",
-    etapa: "fechamento",
-  });
+  expect(host.querySelector('[aria-label="Itens da venda"]')).toBeNull();
+  expect(host.querySelector(".pdv-cancel")).toBeNull();
+  expect(host.querySelector('[aria-label="Fechamento da venda"]')).toBeNull();
+
+  vi.stubGlobal("matchMedia", (consulta: string) => ({
+    matches: consulta === "(min-width: 1280px)",
+    media: consulta,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+  try {
+    await act(async () => raiz.unmount());
+    raiz = createRoot(host);
+    await act(async () =>
+      raiz.render(
+        <CupomDaVenda
+          estado={{ ...estado, etapa: "cliente" }}
+          subtotal={1198.8}
+          despachar={despachar}
+          onNavigate={vi.fn()}
+          limparCupom={vi.fn()}
+          feedback={null}
+        />,
+      ),
+    );
+    expect(host.querySelector('[aria-label="Itens da venda"]')).not.toBeNull();
+    expect(host.querySelector(".pdv-cancel")).not.toBeNull();
+    const resumo = host.querySelector('[aria-label="Fechamento da venda"]')!;
+    expect(resumo.textContent).toContain("R$ 1.198,80");
+    const fechar = resumo.querySelector<HTMLButtonElement>(".pdv-sale-action")!;
+    expect(fechar.disabled).toBe(false);
+    expect(fechar.textContent).toContain("Fechar venda");
+    await act(async () => fechar.click());
+    expect(despachar).toHaveBeenCalledWith({
+      tipo: "etapa_pedida",
+      etapa: "fechamento",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("recibo explica WhatsApp inválido e oferece impressão antes da anulação e da nova venda", async () => {

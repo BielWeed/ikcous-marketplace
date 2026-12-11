@@ -9,7 +9,10 @@ import {
   SECUNDARIO,
   Selo,
 } from "@/components/admin/coupons/apresentacao";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import {
   AlertDialog,
@@ -29,6 +32,7 @@ import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useCoupons } from "@/hooks/useCoupons";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { codigoDoCupomParaSalvar } from "@/lib/codigo-do-cupom";
 import {
   AVISO_CUPOM_PODE_COBRIR_A_COMPRA,
@@ -68,14 +72,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import "@/components/admin/coupons/cupons-desktop.css";
 
@@ -174,6 +171,33 @@ function dinheiroDoTexto(texto: string): number {
   return /\s/.test(limpo) ? Number.NaN : (parseValorBR(limpo) ?? Number.NaN);
 }
 
+// Só número monetário com 3+ casas depois da vírgula (ou notação científica no
+// número cru): texto com "e" ("sem", "zero", "10 reais") segue para a mensagem
+// de valor inválido; "1e2"/"1e-3" viram NaN no parseValorBR e também são
+// recusados lá.
+function dinheiroComMaisDeDuasCasas(
+  textoDigitado: string | null,
+  numero: number,
+): boolean {
+  if (textoDigitado === null) {
+    if (!Number.isFinite(numero)) return false;
+    const texto = String(numero);
+    return texto.includes("e") || (texto.split(".")[1] ?? "").length > 2;
+  }
+  const limpo = textoDigitado.trim().replace(/^R\$\s*/i, "");
+  const partes = limpo.split(",");
+  if (partes.length !== 2) return false;
+  const [inteira = "", decimal = ""] = partes;
+  if (!/^\d{3,}$/.test(decimal)) return false;
+  if (/^\d+$/.test(inteira)) return true;
+  const grupos = inteira.split(".");
+  return (
+    grupos.length > 1 &&
+    /^\d{1,3}$/.test(grupos[0] ?? "") &&
+    grupos.slice(1).every((g) => /^\d{3}$/.test(g))
+  );
+}
+
 function ErroDoCampo({
   id,
   mensagem,
@@ -239,14 +263,12 @@ function FormularioDoCupom({
       montadoRef.current = false;
     };
   }, []);
-  const camposPendentesRef = useRef(new Set<string>());
-  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposPendentesRef.current;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    setTemRascunhoPendente(campos.size > 0);
-  }, []);
+  const {
+    registro: registroDeRascunho,
+    temRascunhoPendente,
+    descarregarRascunhos,
+    limparRascunhos,
+  } = useRascunhosBufferizados();
   const onSetDirtyRef = useRef(onSetDirty);
   useLayoutEffect(() => {
     onSetDirtyRef.current = onSetDirty;
@@ -261,9 +283,17 @@ function FormularioDoCupom({
   const [textoValorFixo, setTextoValorFixo] = useState<string | null>(null);
   const [textoMinimo, setTextoMinimo] = useState<string | null>(null);
   const [textoLimite, setTextoLimite] = useState<string | null>(null);
+  const codigoDigitadoRef = useRef<string | null>(null);
+  const valorDigitadoRef = useRef<string | null>(null);
+  const minimoDigitadoRef = useRef<string | null>(null);
   const limiteDigitadoRef = useRef<string | null>(null);
   // Validade que já passou: pergunta antes de salvar (como o editor de banner).
   const [confirmarVencido, setConfirmarVencido] = useState(false);
+  useVoltarFechaAFolha(
+    confirmarVencido,
+    () => setConfirmarVencido(false),
+    true,
+  );
   const vencidoConfirmadoRef = useRef(false);
   const salvandoRef = useRef(false);
   // Texto do campo de data enquanto a data digitada ainda está incompleta.
@@ -273,6 +303,12 @@ function FormularioDoCupom({
   // salvar, para não piscar enquanto ela ainda digita o ano.
   const campoValidadeRef = useRef<HTMLInputElement>(null);
   const [avisarValidade, setAvisarValidade] = useState(false);
+  // Espelha `validity.badInput` para habilitar "Limpar validade" sem ler o ref
+  // no render; `limpezaValidade` remonta o `<input type="date">` ao limpar para
+  // apagar o texto parcial mantido pelo navegador quando `value` já era "".
+  const [validadeIncompletaNoCampo, setValidadeIncompletaNoCampo] =
+    useState(false);
+  const [limpezaValidade, setLimpezaValidade] = useState(0);
   // Vale o que o campo diz NA HORA: o navegador deixa o value vazio (com
   // `badInput`) em 31/02 ou em dia e mês sem ano, e nem sempre dispara evento.
   const validadeDigitadaNaoEntendida = () =>
@@ -479,6 +515,7 @@ function FormularioDoCupom({
     const bytes = new Uint32Array(8);
     crypto.getRandomValues(bytes);
     const codigo = Array.from(bytes, (b) => letras[b % letras.length]).join("");
+    codigoDigitadoRef.current = null;
     setFormData((prev) => ({ ...prev, code: codigo }));
   }
 
@@ -520,10 +557,11 @@ function FormularioDoCupom({
       }
 
       // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
+      descarregarRascunhos();
       setErroDeCampo(null);
 
       const cleanCode = codigoDoCupomParaSalvar(
-        formData.code,
+        codigoDigitadoRef.current ?? formData.code,
         initialData.code,
       );
       if (!cleanCode) {
@@ -560,8 +598,30 @@ function FormularioDoCupom({
         }
       }
 
-      const value = formData.value ?? 0;
-      const minPurchase = formData.minPurchase ?? 0;
+      const percentual = formData.type === "percentage";
+      const valorVivo = valorDigitadoRef.current;
+      const textoValorEfetivo =
+        !percentual && valorVivo !== null ? valorVivo : textoValorFixo;
+      const value =
+        valorVivo !== null
+          ? percentual
+            ? Number(valorVivo)
+            : Number.isFinite(formData.value) &&
+                valorVivo === dinheiroParaEditar(formData.value)
+              ? (formData.value ?? 0)
+              : dinheiroDoTexto(valorVivo)
+          : (formData.value ?? 0);
+      const minimoVivo = minimoDigitadoRef.current;
+      const textoMinimoEfetivo = minimoVivo !== null ? minimoVivo : textoMinimo;
+      const minPurchase =
+        minimoVivo !== null
+          ? Number.isFinite(formData.minPurchase) &&
+            minimoVivo === dinheiroParaEditar(formData.minPurchase)
+            ? (formData.minPurchase ?? 0)
+            : minimoVivo.trim() === ""
+              ? 0
+              : dinheiroDoTexto(minimoVivo)
+          : (formData.minPurchase ?? 0);
 
       if (value <= 0) {
         recusarCampo("value", "O valor do desconto deve ser maior que zero.");
@@ -583,13 +643,10 @@ function FormularioDoCupom({
       const lido = lidoAoAbrirRef.current ?? initialData;
       const valorIntocado =
         isEditing && value === lido.value && formData.type === lido.type;
-      const textoDoValor = (textoValorFixo ?? String(value)).trim();
       if (
         formData.type === "fixed" &&
         !valorIntocado &&
-        (textoDoValor.includes("e") ||
-          (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
-            .length > 2)
+        dinheiroComMaisDeDuasCasas(textoValorEfetivo, value)
       ) {
         recusarCampo(
           "value",
@@ -617,12 +674,9 @@ function FormularioDoCupom({
       // mínimo ela não mexeu não é barrado por isso.
       const minimoIntocado =
         isEditing && minPurchase === (lido.minPurchase ?? 0);
-      const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
       if (
         !minimoIntocado &&
-        (textoDoMinimo.includes("e") ||
-          (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
-            .length > 2)
+        dinheiroComMaisDeDuasCasas(textoMinimoEfetivo, minPurchase)
       ) {
         recusarCampo(
           "minPurchase",
@@ -681,6 +735,9 @@ function FormularioDoCupom({
       // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
       // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
       if (validadeDigitadaNaoEntendida()) {
+        setValidadeIncompletaNoCampo(
+          campoValidadeRef.current?.validity?.badInput === true,
+        );
         setAvisarValidade(true);
         toast.error(AVISO_VALIDADE_INCOMPLETA);
         campoValidadeRef.current?.focus();
@@ -712,7 +769,7 @@ function FormularioDoCupom({
       // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
       // Cupom novo manda tudo.
       const remendoAtual = remendoDoCupom(
-        { ...formData, usageLimit },
+        { ...formData, value, minPurchase, usageLimit },
         cleanCode,
       );
       const { validUntil: validadeMexida, ...mexidos } = couponId
@@ -738,6 +795,8 @@ function FormularioDoCupom({
           }
         : {
             ...semAlcance,
+            value,
+            minPurchase,
             usageLimit,
             code: cleanCode,
             ...(alcanceMudou ? { alcance } : {}),
@@ -777,8 +836,7 @@ function FormularioDoCupom({
             clientesParaSalvar === undefined &&
             Object.keys(dataToSubmit).length === 0
           ) {
-            camposPendentesRef.current.clear();
-            setTemRascunhoPendente(false);
+            limparRascunhos();
             onSetDirtyRef.current?.(false);
             onNavigate("admin-coupons");
             return;
@@ -880,6 +938,7 @@ function FormularioDoCupom({
                 }));
                 setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
                 setTextoValorFixo(null);
+                valorDigitadoRef.current = null;
                 recusarCampo(
                   "value",
                   "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
@@ -941,8 +1000,7 @@ function FormularioDoCupom({
         // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
         // mas a navegação e o aviso de "não salvo" agora são de outra tela.
         if (!montadoRef.current) return;
-        camposPendentesRef.current.clear();
-        setTemRascunhoPendente(false);
+        limparRascunhos();
         onSetDirtyRef.current?.(false); // Reset dirty state before navigating
         onNavigate("admin-coupons");
       } catch (error) {
@@ -964,16 +1022,25 @@ function FormularioDoCupom({
   const escolherTipo = (type: Coupon["type"]) => {
     if (isOffline || isSubmitting) return;
     limparErroDe("value");
-    if (type !== formData.type) setTextoValorFixo(null);
+    const valorAtual =
+      valorDigitadoRef.current !== null
+        ? formData.type === "percentage"
+          ? Number(valorDigitadoRef.current)
+          : dinheiroDoTexto(valorDigitadoRef.current)
+        : formData.value;
+    if (type !== formData.type) {
+      setTextoValorFixo(null);
+      valorDigitadoRef.current = null;
+    }
     // Para R$ Fixo o campo mostra o valor em centavos (12,56): grava o mesmo
     // número, senão 12.555 do % ficava guardado e o Salvar recusava as casas.
     const value =
       type === "fixed" &&
       formData.type !== "fixed" &&
-      typeof formData.value === "number" &&
-      Number.isFinite(formData.value)
-        ? arredondarParaCentavos(formData.value)
-        : formData.value;
+      typeof valorAtual === "number" &&
+      Number.isFinite(valorAtual)
+        ? arredondarParaCentavos(valorAtual)
+        : valorAtual;
     setFormData({ ...formData, type, value });
   };
 
@@ -997,7 +1064,7 @@ function FormularioDoCupom({
   const previaEstaAtiva = rotuloDaPrevia === "Ativo";
 
   return (
-    <RascunhosBufferizados.Provider value={informarRascunho}>
+    <RascunhosBufferizados.Provider value={registroDeRascunho}>
       <div className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12">
         <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
           <div className="cupons-largura mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
@@ -1014,7 +1081,23 @@ function FormularioDoCupom({
             </button>
           </div>
         </div>
-        <div className="cupons-largura cupom-formulario mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
+        {/* Enter / "Concluir" do teclado salva a partir dos campos do cupom,
+            nunca da busca de cliente. Sem <form>: dentro dele as chaves do
+            Radix criam um input escondido a mais. */}
+        <div
+          role="presentation"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            const alvo = e.target as HTMLInputElement;
+            if (alvo.tagName !== "INPUT") return;
+            if (alvo.type !== "text" && alvo.type !== "number") return;
+            e.preventDefault();
+            // Sem o cupom carregado, o handleSubmit explica o motivo.
+            if (isOffline || isSubmitting) return;
+            void handleSubmit();
+          }}
+          className="cupons-largura cupom-formulario mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none"
+        >
           {isOffline && (
             <div
               role="status"
@@ -1175,6 +1258,9 @@ function FormularioDoCupom({
                       name="code"
                       autoComplete="off"
                       value={formData.code || ""}
+                      onValorVivo={(val) => {
+                        codigoDigitadoRef.current = val;
+                      }}
                       onInput={() => limparErroDe("code")}
                       {...ariaDoErro("code")}
                       onFlush={(val) =>
@@ -1315,6 +1401,9 @@ function FormularioDoCupom({
                         ? formData.value || ""
                         : (textoValorFixo ?? dinheiroParaEditar(formData.value))
                     }
+                    onValorVivo={(val) => {
+                      valorDigitadoRef.current = val;
+                    }}
                     onInput={() => limparErroDe("value")}
                     {...ariaDoErro("value")}
                     onFlush={(val) => {
@@ -1323,6 +1412,7 @@ function FormularioDoCupom({
                       // edição: preserve o número original (inclusive legado).
                       if (
                         !percentual &&
+                        Number.isFinite(formData.value) &&
                         val === dinheiroParaEditar(formData.value)
                       )
                         return;
@@ -1372,6 +1462,9 @@ function FormularioDoCupom({
                       value={
                         textoMinimo ?? dinheiroParaEditar(formData.minPurchase)
                       }
+                      onValorVivo={(val) => {
+                        minimoDigitadoRef.current = val;
+                      }}
                       onInput={() => limparErroDe("minPurchase")}
                       {...ariaDoErro("minPurchase")}
                       onFlush={(val) => {
@@ -1496,6 +1589,7 @@ function FormularioDoCupom({
                     className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-sky-300"
                   />
                   <Input
+                    key={limpezaValidade}
                     id="coupon-valid-until"
                     name="validUntil"
                     type="date"
@@ -1512,15 +1606,39 @@ function FormularioDoCupom({
                         : "coupon-valid-until-dica"
                     }
                     disabled={isOffline || isSubmitting}
-                    onBlur={() =>
-                      setAvisarValidade(validadeDigitadaNaoEntendida())
+                    onInput={(e) => {
+                      const incompleta =
+                        e.currentTarget.validity?.badInput === true;
+                      setValidadeIncompletaNoCampo(incompleta);
+                      if (
+                        !incompleta &&
+                        !e.currentTarget.value &&
+                        rascunhoValidade === null
+                      ) {
+                        setAvisarValidade(false);
+                      }
+                    }}
+                    onKeyUp={(e) =>
+                      setValidadeIncompletaNoCampo(
+                        e.currentTarget.validity?.badInput === true,
+                      )
                     }
+                    onBlur={() => {
+                      const incompleta =
+                        campoValidadeRef.current?.validity?.badInput === true;
+                      setValidadeIncompletaNoCampo(incompleta);
+                      setAvisarValidade(
+                        rascunhoValidade !== null || incompleta,
+                      );
+                    }}
                     onChange={(e) => {
                       if (!e.target.value) {
+                        const incompleta = e.target.validity?.badInput === true;
+                        setValidadeIncompletaNoCampo(incompleta);
                         setRascunhoValidade(null);
                         // Vazio com `badInput` = data incompleta, não "sem
                         // validade": o aviso continua se já estava na tela.
-                        if (!e.target.validity?.badInput) {
+                        if (!incompleta) {
                           setAvisarValidade(false);
                         }
                         setFormData({ ...formData, validUntil: undefined });
@@ -1530,6 +1648,7 @@ function FormularioDoCupom({
                         e.target.value,
                       );
                       if (validade) {
+                        setValidadeIncompletaNoCampo(false);
                         setRascunhoValidade(null);
                         setAvisarValidade(false);
                         setFormData({
@@ -1542,6 +1661,9 @@ function FormularioDoCupom({
                       // dígito) ainda não é data. Guarda o texto para o campo
                       // não ser esvaziado no meio da digitação; a validade só
                       // é gravada quando a data fica válida.
+                      setValidadeIncompletaNoCampo(
+                        e.target.validity?.badInput === true,
+                      );
                       setRascunhoValidade(e.target.value);
                     }}
                     className={`${CAMPO} pl-10`}
@@ -1553,19 +1675,22 @@ function FormularioDoCupom({
                 >
                   Até 23:59 do dia escolhido, no horário de Brasília.
                 </p>
-                {avisarValidade && (
-                  <p
-                    id="coupon-valid-until-erro"
-                    role="alert"
-                    className="text-xs font-medium text-red-300"
-                  >
-                    {AVISO_VALIDADE_INCOMPLETA}
-                  </p>
-                )}
                 <button
                   type="button"
-                  disabled={isOffline || isSubmitting || !formData.validUntil}
+                  disabled={
+                    isOffline ||
+                    isSubmitting ||
+                    (!formData.validUntil &&
+                      rascunhoValidade === null &&
+                      !validadeIncompletaNoCampo &&
+                      !avisarValidade)
+                  }
                   onClick={() => {
+                    if (campoValidadeRef.current) {
+                      campoValidadeRef.current.value = "";
+                    }
+                    setLimpezaValidade((n) => n + 1);
+                    setValidadeIncompletaNoCampo(false);
                     setRascunhoValidade(null);
                     setAvisarValidade(false);
                     setFormData({ ...formData, validUntil: undefined });
@@ -1575,6 +1700,15 @@ function FormularioDoCupom({
                   <X aria-hidden="true" className="size-4 text-zinc-400" />
                   Limpar validade
                 </button>
+                {avisarValidade && (
+                  <p
+                    id="coupon-valid-until-erro"
+                    role="alert"
+                    className="text-xs font-medium text-red-300"
+                  >
+                    {AVISO_VALIDADE_INCOMPLETA}
+                  </p>
+                )}
               </section>
 
               {/* Quem pode usar (frente B). Banco sem a coluna: escondido. */}
@@ -1623,10 +1757,13 @@ function FormularioDoCupom({
               )}
             </div>
           </div>
-          <AcaoDaBarra aria-label="Ações do cupom">
+          <AcaoDaBarra aria-label="Ações do cupom" exibirComTeclado>
             <Button
+              type="button"
               onClick={handleSubmit}
-              disabled={isOffline || isSubmitting}
+              disabled={
+                isOffline || isSubmitting || (isEditing && !editingCoupon)
+              }
               className={`${PRIMARIO} admin-barra-principal h-auto w-full lg:ml-auto lg:w-72`}
             >
               <Save aria-hidden="true" className="size-5" />

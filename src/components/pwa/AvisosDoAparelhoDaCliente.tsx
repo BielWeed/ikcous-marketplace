@@ -37,6 +37,7 @@ const FALHA_AO_DESLIGAR =
 export function AvisosDoAparelhoDaCliente() {
   const {
     isSupported,
+    pushConfigurado = true,
     permission,
     subscription,
     semConta,
@@ -53,7 +54,7 @@ export function AvisosDoAparelhoDaCliente() {
   // (ou apagariam a mesma inscrição duas vezes).
   const emVoo = useRef(false);
 
-  if (semConta) return null;
+  if (semConta || !pushConfigurado) return null;
 
   const ehApple = ehAparelhoDaApple();
   const instalado = estaComoAppInstalado();

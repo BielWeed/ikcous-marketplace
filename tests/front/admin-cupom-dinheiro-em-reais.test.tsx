@@ -158,6 +158,70 @@ describe("AdminCouponFormView: dinheiro brasileiro não perde o milhar", () => {
     },
   );
 
+  it("apagar valor fixo inválido não é ignorado: limpa o texto antigo em vez de manter NaN com o texto velho", async () => {
+    await abrir();
+    await digitar("value", "12,345");
+    await salvar();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.",
+    );
+    expect(updateCoupon).not.toHaveBeenCalled();
+
+    toast.error.mockClear();
+    await digitar("value", "");
+    expect(campo("value").value).toBe("");
+    await salvar();
+    expect(campo("value").value).toBe("");
+    expect(updateCoupon).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Digite um valor de desconto válido.",
+    );
+  });
+
+  for (const nome of ["value", "minPurchase"] as const) {
+    const mensagemValido =
+      nome === "value"
+        ? "Digite um valor de desconto válido."
+        : "Digite um mínimo de compra válido (0 = sem mínimo).";
+    const mensagemCasas =
+      nome === "value"
+        ? "O desconto fixo precisa ter no máximo 2 casas depois da vírgula."
+        : "O mínimo de compra precisa ter no máximo 2 casas depois da vírgula.";
+
+    it.each(["sem", "zero", "10 reais"])(
+      `${nome}: texto com letra "e" (%j) mostra mensagem de valor inválido, não de casas decimais`,
+      async (texto) => {
+        await abrir();
+        await digitar(nome, texto);
+        await salvar();
+        expect(updateCoupon).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(mensagemValido);
+      },
+    );
+
+    it.each(["1e2", "1e-3", "1E2", "1e+2", "1,5e-3"])(
+      `${nome}: notação científica (%j) continua recusada`,
+      async (notacao) => {
+        await abrir();
+        await digitar(nome, notacao);
+        await salvar();
+        expect(updateCoupon).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(mensagemValido);
+      },
+    );
+
+    it.each(["1.200,555", "R$ 7,505"])(
+      `${nome}: dinheiro válido com mais de 2 casas (%j) continua mostrando aviso de casas decimais`,
+      async (quebrado) => {
+        await abrir();
+        await digitar(nome, quebrado);
+        await salvar();
+        expect(updateCoupon).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(mensagemCasas);
+      },
+    );
+  }
+
   for (const nome of ["value", "minPurchase"] as const) {
     it(`Menor: ${nome} aceita espaços só nas pontas sem acusar casas decimais`, async () => {
       await abrir();

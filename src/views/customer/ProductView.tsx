@@ -60,6 +60,7 @@ import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { textoEstoqueBaixo, textoSoRestam } from "@/lib/texto-estoque-baixo";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { cn, reaisComEspacoComum as reais } from "@/lib/utils";
+import { produtoDisponivel } from "@/lib/vitrine";
 import type { Product, ProductVariant, View } from "@/types";
 import { dividirEmAtributos } from "@/utils/atributos-da-variacao";
 import { triggerFlyingCartAnimation } from "@/utils/cartAnimation";
@@ -156,6 +157,8 @@ interface ProductViewProps {
   ) => unknown;
   onQuickBuy?: (product: Product, variantId?: string) => void;
   onNavigate?: (view: View, id?: string) => void;
+  /** True quando o produto já veio de consulta individual na rede (não do cache local). */
+  jaConferidoNaRede?: boolean;
 }
 
 export const ProductView = React.memo(function ProductView({
@@ -167,6 +170,7 @@ export const ProductView = React.memo(function ProductView({
   onAddToCartProduct,
   onQuickBuy,
   onNavigate,
+  jaConferidoNaRede,
 }: ProductViewProps) {
   const isReady = useDeferredRender(220);
   const [quantity, setQuantity] = useState(1);
@@ -237,6 +241,7 @@ export const ProductView = React.memo(function ProductView({
     loadingProducts,
     catalogoErro,
     catalogoDaRedeAplicado,
+    produtoReleituraErro,
     relerProduto,
   } = useStore();
   const {
@@ -514,6 +519,54 @@ export const ProductView = React.memo(function ProductView({
     [relerProduto, product.id, recarregarRecomendacoes],
   );
 
+  // Cliente recorrente que abre o link do produto vindo do cache offline
+  // (DataVault) enquanto o catálogo inteiro ainda baixa ou falhou: confere na
+  // hora só este produto na rede, tirando item pausado/excluído em centenas de
+  // ms sem esperar todas as páginas do catálogo.
+  const fichaMontadaRef = useRef(true);
+  useEffect(() => {
+    fichaMontadaRef.current = true;
+    return () => {
+      fichaMontadaRef.current = false;
+    };
+  }, []);
+  const [conferindoProduto, setConferindoProduto] = useState(false);
+  const conferindoProdutoRef = useRef(false);
+  const jaConferiuNaMontagemRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (catalogoDaRedeAplicado !== false || jaConferidoNaRede) return;
+    if (typeof relerProduto !== "function") return;
+    if (jaConferiuNaMontagemRef.current === product.id) return;
+    jaConferiuNaMontagemRef.current = product.id;
+    void Promise.resolve(relerProduto(product.id)).catch(() => {});
+  }, [catalogoDaRedeAplicado, jaConferidoNaRede, product.id, relerProduto]);
+
+  const conferenciaDoProdutoFalhou = produtoReleituraErro === product.id;
+  useEffect(() => {
+    if (!conferenciaDoProdutoFalhou || typeof relerProduto !== "function")
+      return;
+    const aoVoltarARede = () => {
+      void Promise.resolve(relerProduto(product.id)).catch(() => {});
+    };
+    window.addEventListener("online", aoVoltarARede);
+    return () => window.removeEventListener("online", aoVoltarARede);
+  }, [conferenciaDoProdutoFalhou, product.id, relerProduto]);
+
+  const tentarConferirProdutoDeNovo = useCallback(async () => {
+    if (conferindoProdutoRef.current || typeof relerProduto !== "function")
+      return;
+    conferindoProdutoRef.current = true;
+    setConferindoProduto(true);
+    try {
+      await relerProduto(product.id);
+    } catch {
+      // StoreContext já sinaliza a falha via `produtoReleituraErro`.
+    } finally {
+      conferindoProdutoRef.current = false;
+      if (fichaMontadaRef.current) setConferindoProduto(false);
+    }
+  }, [product.id, relerProduto]);
+
   useEffect(() => {
     setRecsVisible(false);
   }, [product.id]);
@@ -560,7 +613,7 @@ export const ProductView = React.memo(function ProductView({
     getReviewsByProduct(product.id);
 
     const unsubscribe = subscribeToReviews(() => {
-      getReviewsByProduct(product.id);
+      getReviewsByProduct(product.id, { silencioso: true });
     }, product.id);
 
     return () => {
@@ -744,36 +797,48 @@ export const ProductView = React.memo(function ProductView({
   };
   const estoqueDaEscolha = (escolha: Record<string, string>): number => {
     if (Object.keys(variantGroups).length === 0) return product.stock;
-    let fileirasDaEscolha: typeof fileiras;
+    const escolhidos = new Map(Object.entries(escolha));
     if (legadoIndependente) {
-      const escolhidas = variantesDaEscolha(escolha);
-      if (escolhidas.length > 0) {
-        return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
-      }
-      fileirasDaEscolha =
+      const fileirasDaEscolha =
         escolha === selectedVariants
           ? fileiras
           : fileirasDeVariacao(product.variants, escolha).fileiras;
-    } else {
-      const resolvido =
-        escolha === selectedVariants
-          ? { fileiras, variante }
-          : fileirasDeVariacao(product.variants, escolha);
-      if (resolvido.variante) {
-        return resolvido.variante.stockIncrement || 0;
-      }
-      fileirasDaEscolha = resolvido.fileiras;
+      if (fileirasDaEscolha.length === 0) return product.stock;
+      // Grupos independentes (ex.: Cor e Tamanho em linhas separadas): a
+      // cliente precisa de 1 unidade de cada grupo, então o limite real é o
+      // menor entre o valor escolhido (ou o maior disponível do grupo). Se um
+      // grupo zerou, o limite é 0 — nunca a soma das outras variantes.
+      return Math.min(
+        ...fileirasDaEscolha.map((f) => {
+          const valor = escolhidos.get(f.nome);
+          if (valor !== undefined) {
+            return f.valores.find((v) => v.valor === valor)?.estoque ?? 0;
+          }
+          return f.valores.reduce((maior, v) => Math.max(maior, v.estoque), 0);
+        }),
+      );
+    }
+    const resolvido =
+      escolha === selectedVariants
+        ? { fileiras, variante }
+        : fileirasDeVariacao(product.variants, escolha);
+    if (resolvido.variante) {
+      return resolvido.variante.stockIncrement || 0;
     }
     // Escolha PARCIAL (só o tamanho, sem a cor): cada valor marcado já traz o
-    // estoque das combinações que ainda cabem; vale o menor deles. Só sem
-    // nenhuma marcação vale o total do produto.
-    const escolhidos = new Map(Object.entries(escolha));
-    const marcados = fileirasDaEscolha.flatMap((f) =>
+    // estoque das combinações que ainda cabem; vale o menor deles. Sem
+    // nenhuma marcação vale a soma da primeira fileira (ou o total do produto
+    // quando não há fileira ativa).
+    const marcados = resolvido.fileiras.flatMap((f) =>
       f.valores
         .filter((v) => v.valor === escolhidos.get(f.nome))
         .map((v) => v.estoque),
     );
-    return marcados.length > 0 ? Math.min(...marcados) : product.stock;
+    if (marcados.length > 0) return Math.min(...marcados);
+    const primeiraFileira = resolvido.fileiras.at(0);
+    return primeiraFileira
+      ? primeiraFileira.valores.reduce((soma, v) => soma + v.estoque, 0)
+      : product.stock;
   };
   const currentStock = estoqueDaEscolha(selectedVariants);
 
@@ -967,6 +1032,11 @@ export const ProductView = React.memo(function ProductView({
   const produtoPausado = product.isActive === false;
   const indisponivel = variacaoIndisponivel || produtoPausado;
   const isOutOfStock = currentStock <= 0 || indisponivel || grupoSemEstoque;
+  // Só esconde o atalho da barra fixa quando não há nenhuma variação comprável
+  // (pausado ou grupo inteiro zerado). Se só a opção escolhida sumiu, a barra
+  // continua deixando abrir a folha para trocar para outra opção em estoque.
+  const podeEscolherNaBarra =
+    fileiras.length > 0 && !produtoPausado && !grupoSemEstoque;
   const discount = originalExibido
     ? percentualDeDesconto(originalExibido, precoExibido)
     : 0;
@@ -1098,15 +1168,24 @@ export const ProductView = React.memo(function ProductView({
       setLinkParaCopiar(null);
       // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
       // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
-      // que a lojista aprova (`montarMensagemDeCompartilhar`).
+      // que a lojista aprova (`montarMensagemDeCompartilhar`). Preço segue a
+      // escolha na página; só a opção esgotada não pode fazer o produto inteiro
+      // parecer esgotado (o link abre sem opção escolhida).
+      const soAEscolhaEsgotou =
+        isOutOfStock && !produtoPausado && produtoDisponivel(product);
+      const vitrineDoLink = soAEscolhaEsgotou
+        ? precoDeVitrine(product)
+        : vitrine;
       const {
         texto: textoDoShare,
         temLink: temMarcadorDeLink,
         completa: textoParaCopiar,
       } = montarMensagemDeCompartilhar(config.shareText, {
         nome: product.name,
-        preco: reais(precoExibido),
+        preco: reais(vitrineDoLink?.preco ?? precoExibido),
         link: urlDoProduto,
+        aPartirDe: Boolean(vitrineDoLink?.aPartirDe),
+        esgotado: isOutOfStock && !soAEscolhaEsgotou,
       });
       const shareData = {
         title: product.name,
@@ -1398,6 +1477,29 @@ export const ProductView = React.memo(function ProductView({
               </div>
             )}
 
+            {conferenciaDoProdutoFalhou && (
+              <div
+                role="status"
+                data-produto-peca="aviso-desatualizado"
+                className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[13px] leading-5 text-amber-800 dark:text-amber-300"
+              >
+                <p className="py-2">
+                  Não conseguimos conferir este produto agora. Preço e
+                  disponibilidade podem estar desatualizados.
+                </p>
+                <button
+                  type="button"
+                  disabled={conferindoProduto}
+                  onClick={() => {
+                    void tentarConferirProdutoDeNovo();
+                  }}
+                  className="min-h-11 shrink-0 rounded-xl px-2 font-bold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {conferindoProduto ? "Conferindo…" : "Tentar de novo"}
+                </button>
+              </div>
+            )}
+
             {/* A divisória separa o preço dos controles, mesmo sem variações. */}
             <div
               data-produto-peca="valor"
@@ -1434,6 +1536,7 @@ export const ProductView = React.memo(function ProductView({
                       CLASSE_SELO_DESCONTO,
                     )}
                   >
+                    {vitrine?.aPartirDe ? "até " : ""}
                     {discount}% OFF
                   </span>
                 )}
@@ -2168,12 +2271,14 @@ export const ProductView = React.memo(function ProductView({
             aviso={avisoDaEscolha}
             naFicha
           />
-          <QuantitySelector
-            quantity={quantity}
-            maxQuantity={currentStock}
-            onChange={setQuantity}
-            size="pill"
-          />
+          {!isOutOfStock && (
+            <QuantitySelector
+              quantity={quantity}
+              maxQuantity={currentStock}
+              onChange={setQuantity}
+              size="pill"
+            />
+          )}
           <button
             type="button"
             disabled={isOutOfStock}
@@ -2254,7 +2359,7 @@ export const ProductView = React.memo(function ProductView({
                       </p>
                     </div>
                   </div>
-                  {fileiras.length > 0 && (
+                  {podeEscolherNaBarra && (
                     <div className="min-w-0 flex-[1_1_3.25rem] text-center">
                       <button
                         ref={escolhaDaBarraRef}

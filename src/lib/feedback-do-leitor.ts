@@ -12,6 +12,11 @@ export interface FeedbackDoLeitor {
   confirmar(): void;
   /** Bip grave + vibração de erro: código desconhecido/esgotado. */
   recusar(): void;
+  /**
+   * Destrava o `AudioContext` dentro de um toque do usuário (no iPhone
+   * Safari/PWA o áudio criado fora de um gesto fica mudo). Idempotente.
+   */
+  destravar?(): void;
   /** Fecha o `AudioContext`. Idempotente. */
   encerrar(): void;
 }
@@ -36,15 +41,83 @@ const DURACAO_RECUSAR_MS = 250;
 /** Baixo de propósito: é um balcão, não um alarme. */
 const GANHO_DO_BIP = 0.05;
 
-function resolverConstrutorPadrao(): (() => AudioContext | null) | null {
-  const Ctor =
+function resolverConstrutorPadrao(): typeof AudioContext | null {
+  return (
     (globalThis as { AudioContext?: typeof AudioContext }).AudioContext ??
     (globalThis as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!Ctor) {
-    return null;
+      .webkitAudioContext ??
+    null
+  );
+}
+
+function precisaRetomar(ctx: AudioContext): boolean {
+  const estado = ctx.state as string;
+  return estado === "suspended" || estado === "interrupted";
+}
+
+function destravarContexto(ctx: AudioContext): void {
+  try {
+    if (precisaRetomar(ctx)) {
+      ctx.resume().catch(() => {});
+    }
+    // No iOS Safari/PWA, disparar um buffer silencioso de 1 amostra dentro do
+    // toque destrava a saída de áudio para os bips assíncronos da câmera.
+    if (
+      typeof ctx.createBuffer === "function" &&
+      typeof ctx.createBufferSource === "function"
+    ) {
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const fonte = ctx.createBufferSource();
+      fonte.buffer = buffer;
+      fonte.connect(ctx.destination);
+      fonte.start(0);
+    }
+  } catch {
+    // Som é enfeite — nunca pode derrubar a tela ou uma venda.
   }
-  return () => new Ctor();
+}
+
+let contextoPreDestravado: {
+  ctx: AudioContext;
+  ctor: typeof AudioContext;
+} | null = null;
+interface DestravadorAtivo {
+  readonly destravar: () => void;
+  readonly ctor: typeof AudioContext | null;
+}
+const destravadoresAtivos = new Set<DestravadorAtivo>();
+
+/**
+ * Destrava o áudio do leitor no toque que abre a câmera (ex.: botão "Ler com
+ * a câmera" antes de o chunk sob demanda montar, ou aba "Câmera" no PDV).
+ * No Android/desktop não altera o comportamento; no iPhone (Safari/PWA) evita
+ * que o bip fique mudo por nascer fora de um toque.
+ */
+export function destravarAudioDoLeitor(): void {
+  const Ctor = resolverConstrutorPadrao();
+  if (!Ctor) return;
+  let encontrouAtivo = false;
+  for (const ativo of destravadoresAtivos) {
+    if (ativo.ctor !== Ctor) {
+      destravadoresAtivos.delete(ativo);
+      continue;
+    }
+    encontrouAtivo = true;
+    ativo.destravar();
+  }
+  if (encontrouAtivo) return;
+  try {
+    if (
+      !contextoPreDestravado ||
+      contextoPreDestravado.ctor !== Ctor ||
+      contextoPreDestravado.ctx.state === "closed"
+    ) {
+      contextoPreDestravado = { ctx: new Ctor(), ctor: Ctor };
+    }
+    destravarContexto(contextoPreDestravado.ctx);
+  } catch {
+    contextoPreDestravado = null;
+  }
 }
 
 export function criarFeedbackDoLeitor(
@@ -52,19 +125,34 @@ export function criarFeedbackDoLeitor(
 ): FeedbackDoLeitor {
   const somLigado = opcoes.som ?? true;
   const vibracaoLigada = opcoes.vibracao ?? true;
+  const usaConstrutorPadrao = !opcoes.criarContexto;
   // `null` explícito, distinto de "ainda não decidido": permite diferenciar
   // "sem AudioContext neste navegador" de "ainda não tentamos criar".
   const criarContexto: () => AudioContext | null =
-    opcoes.criarContexto ?? resolverConstrutorPadrao() ?? (() => null);
+    opcoes.criarContexto ??
+    (() => {
+      const Ctor = resolverConstrutorPadrao();
+      return Ctor ? new Ctor() : null;
+    });
 
-  // O AudioContext NASCE PREGUIÇOSO, só na primeira chamada de
-  // confirmar/recusar — nunca aqui. Motivo real: o navegador só deixa tocar
-  // som depois de um gesto do usuário (no PDV, o toque em "Abrir leitor");
-  // criar o contexto antes disso deixa-o em "suspended" para sempre e ainda
-  // acorda o aviso de autoplay no console.
+  // O AudioContext nasce no toque que abre o leitor (`destravarAudioDoLeitor` /
+  // `destravar`) ou, se não houve toque antes, de forma preguiçosa na primeira
+  // chamada de confirmar/recusar — nunca fora de um gesto na montagem.
   let contexto: AudioContext | null = null;
   let contextoJaTentado = false;
+  let contextoDestravado = false;
   let encerrado = false;
+
+  if (usaConstrutorPadrao && somLigado && contextoPreDestravado) {
+    const Ctor = resolverConstrutorPadrao();
+    const pre = contextoPreDestravado;
+    contextoPreDestravado = null;
+    if (Ctor && pre.ctor === Ctor && pre.ctx.state !== "closed") {
+      contexto = pre.ctx;
+      contextoJaTentado = true;
+      contextoDestravado = !precisaRetomar(pre.ctx);
+    }
+  }
 
   function obterContexto(): AudioContext | null {
     if (!contextoJaTentado) {
@@ -79,13 +167,32 @@ export function criarFeedbackDoLeitor(
     return contexto;
   }
 
+  function destravar(): void {
+    if (!somLigado || encerrado) return;
+    const ctx = obterContexto();
+    if (!ctx) return;
+    if (contextoDestravado && !precisaRetomar(ctx)) return;
+    destravarContexto(ctx);
+    if (!precisaRetomar(ctx)) {
+      contextoDestravado = true;
+    }
+  }
+
+  const registroDestravador: DestravadorAtivo | null =
+    usaConstrutorPadrao && somLigado
+      ? { destravar, ctor: resolverConstrutorPadrao() }
+      : null;
+  if (registroDestravador) {
+    destravadoresAtivos.add(registroDestravador);
+  }
+
   function tocarBip(frequenciaHz: number, duracaoMs: number): void {
     if (!somLigado || encerrado) return;
     const ctx = obterContexto();
     if (!ctx) return;
 
     try {
-      if (ctx.state === "suspended") {
+      if (precisaRetomar(ctx)) {
         // Retomada assíncrona: se falhar (gesto ainda não aconteceu de
         // verdade, autoplay bloqueado...), ignora — o bip simplesmente não
         // toca desta vez.
@@ -123,6 +230,9 @@ export function criarFeedbackDoLeitor(
   function encerrar(): void {
     if (encerrado) return;
     encerrado = true;
+    if (registroDestravador) {
+      destravadoresAtivos.delete(registroDestravador);
+    }
     if (contexto) {
       try {
         contexto.close();
@@ -133,5 +243,5 @@ export function criarFeedbackDoLeitor(
     }
   }
 
-  return { confirmar, recusar, encerrar };
+  return { confirmar, recusar, destravar, encerrar };
 }

@@ -9,7 +9,9 @@ import {
   useAddresses,
 } from "@/hooks/useAddresses";
 import { useAuth } from "@/hooks/useAuth";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
+import { limparRascunhoDoEndereco } from "@/lib/rascunho-do-endereco";
 import { cn } from "@/lib/utils";
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -118,11 +120,13 @@ export function AddressFormView({
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ) => {
+  ): Promise<boolean> => {
     const permissao = permissaoDeVoltarRef.current;
-    let success;
+    const contaNoEnvio = user?.id ?? null;
+    const alvoNoEnvio = addressId ?? null;
+    let success = false;
     if (addressId) {
-      if (!confronto) return;
+      if (!confronto) return false;
       // Só o que a cliente mudou: a tela pode estar velha, e reenviar o resto
       // desfaria a correção feita em outro aparelho.
       success = await updateAddress(addressId, alteracoes ?? data, confronto);
@@ -135,6 +139,14 @@ export function AddressFormView({
       success = !!newAddr;
     }
 
+    if (success) {
+      limparRascunhoDoEndereco(
+        sessionStorageSeguro(),
+        contaNoEnvio,
+        alvoNoEnvio,
+      );
+    }
+
     if (
       success &&
       permissao !== null &&
@@ -142,6 +154,7 @@ export function AddressFormView({
     ) {
       onBack();
     }
+    return success;
   };
 
   // Editar um endereço que não está na lista (apagado em outro aparelho ou
@@ -200,6 +213,8 @@ export function AddressFormView({
       >
         <AddressForm
           initialData={editingAddress}
+          usuarioId={user?.id ?? null}
+          enderecoId={addressId ?? null}
           onSubmit={handleSubmit}
           onCancel={onBack}
           nomeDaConta={nomeDaConta}

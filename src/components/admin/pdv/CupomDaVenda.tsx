@@ -12,11 +12,13 @@
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { Button } from "@/components/ui/button";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import type {
   AcaoDaVenda,
   EstadoDaVenda,
   ItemDoCupom,
 } from "@/hooks/useVendaPresencial";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { guardarCodigoParaCadastro } from "@/lib/codigo-para-cadastro";
 import {
   MENSAGEM_DE_REDE_DA_VENDA,
@@ -233,6 +235,20 @@ export function CupomDaVenda({
     else document.getElementById("busca-manual-de-produto")?.focus();
   }, [escolha, confirmandoCancelamento, aoRetomarBusca]);
 
+  const perguntaLimparAberta =
+    Boolean(limparCupom) &&
+    temVendaParaCancelar &&
+    confirmandoCancelamento &&
+    !estado.enviando;
+  useVoltarFechaAFolha(
+    perguntaLimparAberta,
+    () => {
+      if (estado.etapa === "cupom") devolverFocoDaBuscaRef.current = true;
+      setConfirmandoCancelamento(false);
+    },
+    true,
+  );
+
   // Leitor de tela: o +/− só mudava um número na linha, sem fala, e o
   // "Remover" (quantidade 1) sumia levando o foco junto. O toque guarda o que
   // mudou; quando o cupom novo chega, a região falada (fixa, no fim da seção
@@ -324,23 +340,30 @@ export function CupomDaVenda({
     else if (escolha) despachar({ tipo: "variacao_cancelada" });
   }
 
+  // Só abaixo de 1280 px a lista ocupa a tela toda; no computador o resumo e
+  // a barra de fechar continuam à vista.
+  const telaDesktop = useMediaQuery("(min-width: 1280px)");
+  const ocultarNaEtapaCliente = estado.etapa === "cliente" && !telaDesktop;
   const talvezTenhaEntrado =
     estado.talvezGravada || estado.erro === MENSAGEM_DE_REDE_DA_VENDA;
 
   return (
     <div className="pdv-flow" data-etapa={estado.etapa}>
-      {limparCupom && temVendaParaCancelar && !confirmandoCancelamento && (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={estado.enviando}
-          className="pdv-secondary pdv-cancel"
-          onClick={() => setConfirmandoCancelamento(true)}
-        >
-          <XCircle aria-hidden="true" className="pdv-red size-5" />
-          Limpar<span className="sr-only"> a tela da venda</span>
-        </Button>
-      )}
+      {limparCupom &&
+        temVendaParaCancelar &&
+        !confirmandoCancelamento &&
+        !ocultarNaEtapaCliente && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={estado.enviando}
+            className="pdv-secondary pdv-cancel"
+            onClick={() => setConfirmandoCancelamento(true)}
+          >
+            <XCircle aria-hidden="true" className="pdv-red size-5" />
+            Limpar<span className="sr-only"> a tela da venda</span>
+          </Button>
+        )}
       {escolha && (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Esc vem dos botões da camada, como em AnularVendaDoBalcao.
         <section
@@ -494,7 +517,7 @@ export function CupomDaVenda({
         </div>
       )}
 
-      {estado.etapa !== "fechamento" && (
+      {estado.etapa !== "fechamento" && !ocultarNaEtapaCliente && (
         <section
           ref={cupomRef}
           tabIndex={-1}
@@ -727,7 +750,7 @@ export function CupomDaVenda({
         </div>
       )}
       <AcaoDaBarra
-        ativa={estado.etapa !== "fechamento"}
+        ativa={estado.etapa !== "fechamento" && !ocultarNaEtapaCliente}
         aria-label="Fechamento da venda"
       >
         <div className="pdv-footer" data-etapa={estado.etapa}>

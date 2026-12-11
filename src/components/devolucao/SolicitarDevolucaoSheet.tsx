@@ -71,6 +71,7 @@ import {
   limparRascunhoDaDevolucao,
   salvarRascunhoDaDevolucao,
 } from "@/lib/rascunho-da-devolucao";
+import { converterHeicParaJpeg, ehHeic } from "@/lib/recusa-de-foto";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { AVISO_FALHA_LEITURA_DEVOLUCAO } from "@/lib/texto-devolucao-indisponivel";
 import { cn } from "@/lib/utils";
@@ -158,26 +159,51 @@ const previaDe = (arquivo: File) =>
     : "";
 
 /**
- * Por que a foto não serve (mesmas regras de `enviarFoto`, que segue
- * conferindo ao enviar), ou `null`. O limite vale depois da redução, que só
- * vale a pena para o que já passa do limite. O tipo vem da extensão do arquivo:
- * por isso a foto também precisa ABRIR (um HEIC ou arquivo estragado salvo como
- * .jpg entraria e viraria um quadrado cinza, sem prova do defeito para a loja).
+ * Prepara e valida a foto (mesmas regras de `enviarFoto`, que segue conferindo
+ * ao enviar). Quando chega HEIC/HEIF (iPhone), tenta decodificar e converter
+ * para JPEG no aparelho; se o aparelho não decodificar HEIC (Android), mantém
+ * a recusa amigável atual e nunca deixa o HEIC cru seguir.
  */
-async function recusaDaFoto(arquivo: File): Promise<string | null> {
-  if (!TIPOS_DE_FOTO.includes(arquivo.type)) {
-    return `A foto "${arquivo.name}" não é JPG, PNG ou WEBP. Escolha outra.`;
+async function prepararFotoDaDevolucao(
+  arquivo: File,
+): Promise<
+  { arquivo: File; recusa: null } | { arquivo: null; recusa: string }
+> {
+  let pronta = arquivo;
+  let jaDecodificada = false;
+  if (ehHeic(arquivo)) {
+    const convertida = await converterHeicParaJpeg(arquivo);
+    if (!convertida) {
+      return {
+        arquivo: null,
+        recusa: `A foto "${arquivo.name}" não é JPG, PNG ou WEBP. Escolha outra.`,
+      };
+    }
+    pronta = convertida;
+    jaDecodificada = true;
   }
-  if (!(await imagemAbre(arquivo))) {
-    return `A foto "${arquivo.name}" não abre neste aparelho. Escolha outra.`;
+  if (!TIPOS_DE_FOTO.includes(pronta.type)) {
+    return {
+      arquivo: null,
+      recusa: `A foto "${arquivo.name}" não é JPG, PNG ou WEBP. Escolha outra.`,
+    };
+  }
+  if (!jaDecodificada && !(await imagemAbre(pronta))) {
+    return {
+      arquivo: null,
+      recusa: `A foto "${arquivo.name}" não abre neste aparelho. Escolha outra.`,
+    };
   }
   if (
-    arquivo.size > TAMANHO_MAXIMO_DA_FOTO &&
-    (await redimensionarImagem(arquivo)).size > TAMANHO_MAXIMO_DA_FOTO
+    pronta.size > TAMANHO_MAXIMO_DA_FOTO &&
+    (await redimensionarImagem(pronta)).size > TAMANHO_MAXIMO_DA_FOTO
   ) {
-    return `A foto "${arquivo.name}" passa de 5 MB. Escolha uma menor.`;
+    return {
+      arquivo: null,
+      recusa: `A foto "${arquivo.name}" passa de 5 MB. Escolha uma menor.`,
+    };
   }
-  return null;
+  return { arquivo: pronta, recusa: null };
 }
 
 const soltarPrevia = (previa: string) => {
@@ -226,8 +252,9 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
   const focoAnteriorRef = useRef<HTMLElement | null>(null);
   // O teclado do celular se SOBREPÕE à página: a folha sobe acima dele e cabe
   // na área visível, para o "Continuar" do rodapé não ficar escondido. Vai por
-  // variável CSS lida só nas classes do celular: a janela centrada (`sm:`) não
-  // muda, e um `bottom` inline venceria o `sm:bottom-auto`.
+  // variável CSS lida só nas classes do celular. Com teclado aberto o modo
+  // centralizado `sm:` é adiado para `lg:` — senão, no celular deitado
+  // (>= 640px), `sm:bottom-auto` e `sm:max-h-[85dvh]` anulavam a subida.
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
   // Ao focar a caixa de texto, traz ela à vista dentro do corpo que rola (o
   // teclado leva um tempo para abrir: o segundo efeito refaz a rolagem).
@@ -340,8 +367,9 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
         }
         className={cn(
           "bottom-[var(--teclado-da-folha,0px)] mx-auto flex max-h-[min(92dvh,var(--altura-da-folha,92dvh))] flex-col gap-0 rounded-t-3xl bg-background p-0 text-foreground",
-          "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85dvh] sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border",
-          "sm:data-[state=closed]:slide-out-to-left-1/2 sm:data-[state=open]:slide-in-from-left-1/2",
+          teclado === 0
+            ? "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85dvh] sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border sm:data-[state=closed]:slide-out-to-left-1/2 sm:data-[state=open]:slide-in-from-left-1/2"
+            : "lg:inset-x-auto lg:bottom-auto lg:left-1/2 lg:top-1/2 lg:max-h-[85dvh] lg:w-full lg:max-w-lg lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-3xl lg:border lg:data-[state=closed]:slide-out-to-left-1/2 lg:data-[state=open]:slide-in-from-left-1/2",
         )}
       >
         {/* `contents`: não muda o layout; `inert` tira o fluxo do toque, do
@@ -840,10 +868,10 @@ function FluxoDaDevolucao({
       for (const arquivo of escolhidas) {
         if (desmontadaRef.current) return;
         if (aceitas.length >= vagas()) break;
-        const recusa = await recusaDaFoto(arquivo);
+        const preparada = await prepararFotoDaDevolucao(arquivo);
         conferidas += 1;
-        if (recusa) toast.error(recusa);
-        else aceitas.push(arquivo);
+        if (preparada.recusa !== null) toast.error(preparada.recusa);
+        else aceitas.push(preparada.arquivo);
       }
       if (desmontadaRef.current) return;
       const novas = aceitas.slice(0, vagas()).map((arquivo) => ({
@@ -1202,7 +1230,7 @@ function FluxoDaDevolucao({
               <input
                 ref={entradaDeFotoRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                 multiple
                 data-testid="entrada-fotos-devolucao"
                 className="sr-only"

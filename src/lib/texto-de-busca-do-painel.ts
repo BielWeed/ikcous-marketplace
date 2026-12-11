@@ -1,6 +1,8 @@
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
+
 /** Texto literal para estado da tela e comparações locais, sem escape SQL. */
 export function normalizarTextoDeBuscaDoPainel(texto: string): string {
-  return texto.trim().replace(/\s+/g, " ");
+  return textoSemControlesDeDirecao(texto).trim().replace(/\s+/g, " ");
 }
 
 /** Só para RPCs que concatenam o termo em LIKE/ILIKE com escape padrão (\\).

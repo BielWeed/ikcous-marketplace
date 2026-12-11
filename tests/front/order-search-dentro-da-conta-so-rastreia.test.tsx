@@ -71,6 +71,13 @@ describe("OrderSearch — somenteRastreio", () => {
     for (const chamada of useOrders.mock.calls) expect(chamada[0]).toBe(false);
   });
 
+  it("oferece a entrada 'Quero desistir da compra' também na consulta dentro da conta", async () => {
+    await renderizar({ somenteRastreio: true, whatsappDaLoja: null });
+    expect(
+      botoes().some((texto) => texto?.includes("Quero desistir da compra")),
+    ).toBe(true);
+  });
+
   it("fora da conta continua igual: duas abas, começa em 'Entrar na Conta', hook ligado", async () => {
     await renderizar({});
     expect(botoes()).toContain("Entrar na Conta");

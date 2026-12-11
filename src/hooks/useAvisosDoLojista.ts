@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
+import { lerLinhasDeCancelamento } from "@/lib/cancelamentos-do-cliente";
 import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { statusDaEtiquetaCancelada } from "@/lib/elegibilidade-da-etiqueta";
@@ -21,7 +22,6 @@ import {
   type AvaliacaoSemResposta,
   type Aviso,
   type CancelamentoDoCliente,
-  JANELA_DE_CANCELAMENTO_HORAS,
   type LinhaDeCancelamento,
   type PedidoPendente,
   type ProdutoComEstoque,
@@ -54,25 +54,6 @@ const TETO_DE_SEGURANCA_DE_PRODUTOS = 2000;
  * conta todas; a diferenca vira o aviso de lista cortada.
  */
 const TETO_DE_AVALIACOES = 100;
-
-/**
- * Quantos cancelamentos da janela do sino (36 h) a leitura traz (os MAIS NOVOS). Conta
- * clientes E admin: o admin so sai depois, na selecao. Passando disto a leitura
- * devolve `truncou` e a tela avisa que a lista esta cortada.
- */
-const TETO_DE_CANCELAMENTOS = 100;
-
-/**
- * 27/11/2026: horas a mais na leitura dos cancelamentos, pelo relogio da
- * lojista. O `desde` da janela de 24 h e calculado no APARELHO (a resposta do
- * banco nao traz a hora do servidor): com o relogio 3 h adiantado, os
- * cancelamentos de pedido pago feitos entre 21 h e 24 h atras sumiam do sino.
- * 12 h cobre ate o erro de AM/PM de um relogio acertado a mao. O preco e o
- * aviso de um cancelamento de 24 a 36 h atras continuar no sino num aparelho
- * com o relogio certo: falso alarme custa uma linha, omissao custa um
- * reembolso que ninguem viu (a mesma conta do `truncou` abaixo).
- */
-const FOLGA_DO_RELOGIO_DA_LOJISTA_HORAS = 12;
 
 /**
  * Quantos pedidos esperando o lojista a lista mostra (os MAIS ANTIGOS, que
@@ -352,58 +333,6 @@ async function buscarCancelamentosDoCliente(): Promise<LeituraDeCancelamentos> {
     ),
     truncou,
   };
-}
-
-async function lerLinhasDeCancelamento() {
-  const desde = new Date(
-    Date.now() -
-      (JANELA_DE_CANCELAMENTO_HORAS + FOLGA_DO_RELOGIO_DA_LOJISTA_HORAS) *
-        3600 *
-        1000,
-  ).toISOString();
-
-  const { data, error, count } = await supabase
-    .from("marketplace_order_history")
-    .select(
-      "id, order_id, old_status, created_by, created_at, marketplace_orders(id, user_id, customer_name, total, payment_status, status, cancelled_after_shipping, returned_to_seller_at, shipping_label_id, shipping_label_url, customer_data->>pickup_address)",
-      { count: "exact" },
-    )
-    .eq("new_status", "cancelled")
-    .not("created_by", "is", null)
-    .gte("created_at", desde)
-    .order("created_at", { ascending: false })
-    .limit(TETO_DE_CANCELAMENTOS);
-  if (error) throw error;
-
-  const linhas = (data ?? []) as unknown as LinhaDeCancelamento[];
-  // Comparado com as linhas LIDAS (antes de tirar as do admin): o teto e limite
-  // da leitura. Sem numero na resposta, lista cheia conta como cortada: aqui ha
-  // dinheiro a devolver, e falso alarme custa uma linha, omissao custa um
-  // reembolso que ninguem viu.
-  const truncou =
-    typeof count === "number"
-      ? count > linhas.length
-      : linhas.length >= TETO_DE_CANCELAMENTOS;
-  if (linhas.length === 0)
-    return { linhas, admins: new Set<string>(), truncou };
-
-  const autores = [
-    ...new Set(
-      linhas.map((l) => l.created_by).filter((id): id is string => !!id),
-    ),
-  ];
-  const { data: perfis, error: erroPerfis } = await supabase
-    .from("profiles")
-    .select("id, role")
-    .in("id", autores);
-  if (erroPerfis) throw erroPerfis;
-
-  const admins = new Set(
-    ((perfis ?? []) as Array<{ id: string; role: string | null }>)
-      .filter((perfil) => perfil.role === "admin")
-      .map((perfil) => perfil.id),
-  );
-  return { linhas, admins, truncou };
 }
 
 // Um status pendente, mesmo sendo o último que chegou, pode ser de antes do
@@ -726,16 +655,30 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     ativoRef.current = true;
     const cancelamentos = cancelamentosDaAvaliacaoRef.current;
     void buscar();
-    // A tela fica aberta no balcão: relê quando o foco volta e quando o prazo
-    // de devolução muda, os mesmos dois gatilhos do sino da barra. Sem canal
-    // em tempo real próprio — a `rodadaRef` já descarta a rodada atropelada.
+    // A tela fica aberta no balcão: relê quando a aba volta a ficar visível,
+    // quando a janela recupera o foco e quando o prazo de devolução muda. Sem
+    // canal em tempo real próprio — a `rodadaRef` já descarta a rodada
+    // atropelada.
+    let ultimoVisivelEm = 0;
     const reler = () => {
       void buscar();
     };
     const aoMudarAVisibilidade = () => {
-      if (document.visibilityState === "visible") reler();
+      if (document.visibilityState === "visible") {
+        ultimoVisivelEm = Date.now();
+        reler();
+      }
+    };
+    const aoFocar = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - ultimoVisivelEm >= 250
+      ) {
+        reler();
+      }
     };
     document.addEventListener("visibilitychange", aoMudarAVisibilidade);
+    window.addEventListener("focus", aoFocar);
     window.addEventListener("admin:recontar-avisos", reler);
     // O sino da barra mudou de numero (chegou pedido, pergunta...): a lista
     // relê, senao ela diz "Tudo em dia" com a bolinha acesa.
@@ -745,6 +688,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       for (const cancelar of cancelamentos) cancelar();
       cancelamentos.clear();
       document.removeEventListener("visibilitychange", aoMudarAVisibilidade);
+      window.removeEventListener("focus", aoFocar);
       window.removeEventListener("admin:recontar-avisos", reler);
       window.removeEventListener("admin:sino-mudou", reler);
     };

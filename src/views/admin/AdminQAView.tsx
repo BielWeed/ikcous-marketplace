@@ -29,7 +29,9 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
 import { taxaDeResposta } from "@/lib/taxa-de-resposta";
+import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
@@ -156,7 +158,7 @@ export const AdminQAView = memo(function AdminQAView({
   const questionsLengthRef = useRef(questions.length);
   const wasOfflineRef = useRef(isOffline);
   const onQuestionEventRef = useRef<() => void>(() => {});
-  const recarregarListaAtual = useRef<() => void>(() => {});
+  const recarregarListaAtual = useRef<(silencioso?: boolean) => void>(() => {});
 
   const pageSize = 10;
 
@@ -215,6 +217,7 @@ export const AdminQAView = memo(function AdminQAView({
   const [consultaDaLista, setConsultaDaLista] = useState<
     typeof consultaDaTela | null
   >(null);
+  const consultaDaListaRef = useRef<typeof consultaDaTela | null>(null);
   const listaAtual =
     consultaDaTela.chave === chaveDaConsulta &&
     consultaDaLista === consultaDaTela;
@@ -227,7 +230,16 @@ export const AdminQAView = memo(function AdminQAView({
       const rodada = ++rodadaListaRef.current;
       const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       leiturasEmVooRef.current += 1;
-      return getAllQuestions(pageToFetch, pageSize, filter, searchQuery, silent)
+      // Só uma lista já confirmada para esta consulta pode sobreviver a uma
+      // falha silenciosa (mesmo contrato de AdminReviewsView).
+      const releitura = silent && consultaDaListaRef.current === consultaDaTela;
+      return getAllQuestions(
+        pageToFetch,
+        pageSize,
+        filter,
+        searchQuery,
+        releitura,
+      )
         .then((result) => {
           if (
             rodada !== rodadaListaRef.current ||
@@ -236,12 +248,16 @@ export const AdminQAView = memo(function AdminQAView({
             return;
           }
           if (result && !result.falhou) {
+            consultaDaListaRef.current = consultaDaTela;
             setConsultaDaLista(consultaDaTela);
             setTotalQuestions(result.total);
             const maxPage = Math.max(0, Math.ceil(result.total / pageSize) - 1);
             if (pageToFetch > maxPage) {
               setPage(maxPage);
             }
+          } else if (!releitura) {
+            consultaDaListaRef.current = null;
+            setConsultaDaLista(null);
           }
           firstLoadRef.current = false;
         })
@@ -250,6 +266,10 @@ export const AdminQAView = memo(function AdminQAView({
             rodada === rodadaListaRef.current &&
             geracaoAdmin === lerGeracaoDosCachesDeAdmin()
           ) {
+            if (!releitura) {
+              consultaDaListaRef.current = null;
+              setConsultaDaLista(null);
+            }
             firstLoadRef.current = false;
           }
         })
@@ -267,12 +287,12 @@ export const AdminQAView = memo(function AdminQAView({
   );
 
   useLayoutEffect(() => {
-    recarregarListaAtual.current = () => {
+    recarregarListaAtual.current = (silencioso = true) => {
       if (isTyping) {
         recargaAdiada.current = consultaDaTela;
         return;
       }
-      void loadQuestions(page);
+      void loadQuestions(page, silencioso);
     };
 
     if (!isTyping && recargaAdiada.current) {
@@ -280,13 +300,13 @@ export const AdminQAView = memo(function AdminQAView({
       recargaAdiada.current = null;
       // Uma busca nova já terá a sua própria leitura. Se o texto voltou ao
       // que já estava aplicado, só a recarga adiada atualiza a lista.
-      if (consultaAdiada === consultaDaTela) void loadQuestions(page);
+      if (consultaAdiada === consultaDaTela) void loadQuestions(page, true);
     }
   }, [consultaDaTela, isTyping, loadQuestions, page]);
 
   useLayoutEffect(() => {
     onQuestionEventRef.current = () => {
-      void loadQuestions(page);
+      void loadQuestions(page, true);
       // Pergunta nova também mexe nos números do topo (Pendentes, Todas, %).
       void fetchStats();
     };
@@ -405,7 +425,7 @@ export const AdminQAView = memo(function AdminQAView({
       toast.success("Conexão restabelecida. Atualizando dúvidas...", {
         icon: "⚡",
       });
-      loadQuestions(page);
+      void loadQuestions(page, true);
       fetchStats();
     }
     wasOfflineRef.current = isOffline;
@@ -463,6 +483,12 @@ export const AdminQAView = memo(function AdminQAView({
       toast.error("A resposta não pode ser vazia.");
       return;
     }
+    if (cleanAnswer.length > TETO_DA_RESPOSTA_DA_LOJA) {
+      toast.error(
+        `A resposta passou de ${TETO_DA_RESPOSTA_DA_LOJA} caracteres. Encurte o texto e envie de novo.`,
+      );
+      return;
+    }
 
     // A resposta mudou (ou a pergunta saiu da lista) em outro aparelho depois
     // que esta folha abriu: publicar agora apagaria a mais nova sem ninguém
@@ -504,8 +530,11 @@ export const AdminQAView = memo(function AdminQAView({
       // este ramo, falha (rede, permissão, sessão vencida) deixava a tela
       // muda, com o diálogo aberto como se nada tivesse acontecido.
       if (!success) {
-        // Sem "tente de novo" seco: se o aviso de rede sem resposta (do hook)
-        // aparecer junto, os dois dizem a mesma coisa — conferir a lista.
+        // No estouro de rede o hook já exibiu o aviso próprio (mesmo com
+        // `silent: true`): evitar dois avisos seguidos.
+        if (ehConsultaSemResposta(erroDoEnvio)) {
+          return;
+        }
         toast.error(
           mensagemDeErroDeSessaoDoPainel(erroDoEnvio)
             ? "Sua sessão expirou ou esta conta não tem permissão para publicar a resposta. Se a resposta ainda estiver na tela, copie o texto antes de sair da conta. Entre de novo e tente publicar a resposta outra vez."
@@ -516,7 +545,7 @@ export const AdminQAView = memo(function AdminQAView({
 
       toast.success("Resposta enviada com sucesso!");
       setRefreshTrigger((prev) => prev + 1);
-      loadQuestions(page);
+      void loadQuestions(page, true);
       // O sucesso pertence ao texto enviado, não a outro diálogo ou rascunho.
       if (
         formularioAtual.current.selectedQuestion === selectedQuestion &&
@@ -575,6 +604,9 @@ export const AdminQAView = memo(function AdminQAView({
       });
       return;
     }
+    // Página que esvazia relê com o esqueleto: silenciosa, mostraria "Fila limpa"
+    // com perguntas ainda pendentes.
+    const sobraNaPagina = questions.length > 1;
     // `deleteQuestion`: true confirma, false falha, null é ausente/sem acesso.
     // Sem checar, "Pergunta excluída" em
     // verde aparecia mesmo quando o apagamento falhava (rede, permissão,
@@ -586,7 +618,7 @@ export const AdminQAView = memo(function AdminQAView({
       focoPendente.current = () => tituloListaRef.current;
       setConfirmDeleteId(null);
       setRefreshTrigger((prev) => prev + 1);
-      recarregarListaAtual.current();
+      recarregarListaAtual.current(sobraNaPagina);
       return;
     }
 
@@ -606,7 +638,7 @@ export const AdminQAView = memo(function AdminQAView({
     toast.success("Pergunta excluída");
     setConfirmDeleteId(null);
     setRefreshTrigger((prev) => prev + 1);
-    recarregarListaAtual.current();
+    recarregarListaAtual.current(sobraNaPagina);
   };
 
   const totalPages = Math.ceil(totalQuestions / pageSize);
@@ -1073,6 +1105,7 @@ export const AdminQAView = memo(function AdminQAView({
 
       {/* Modal de Ajuda */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Como funcionam as perguntas"

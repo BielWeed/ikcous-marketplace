@@ -501,7 +501,7 @@ export function DevolucaoDoPedidoCard({
             <p className="text-[11px] font-bold text-zinc-500">
               Código de postagem (também é o rastreio)
             </p>
-            <code className="block truncate font-mono text-sm font-black tracking-wide text-zinc-900">
+            <code className="block break-all font-mono text-sm font-black tracking-wide text-zinc-900">
               {atual.codigo_postagem}
             </code>
           </div>

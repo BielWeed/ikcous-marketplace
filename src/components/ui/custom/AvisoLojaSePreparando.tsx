@@ -2,6 +2,7 @@ import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useStore } from "@/contexts/StoreContext";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
+  FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS,
   type ItemDoPedidoPeloWhatsapp,
   fatosDoPedidoPossivel,
   linkDoPedidoPeloWhatsapp,
@@ -11,8 +12,7 @@ import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { usePagamentoPeloAppNaSessao } from "@/lib/pagamento-pelo-app-na-sessao";
 import type { CartItem } from "@/types";
 
-export const FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS =
-  "Esta loja ainda está se preparando para receber pedidos pelo site.";
+export { FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS };
 
 /** A variação como o carrinho a mostra (CartItemsList): `variantNames`, senão o par do cadastro. */
 function variacaoDaLinha(item: CartItem): string | undefined {
@@ -48,7 +48,7 @@ export function AvisoLojaSePreparando({
   className?: string;
 }) {
   const { config } = useStore();
-  const pagamentoPeloApp = usePagamentoPeloAppNaSessao();
+  const pagamentoPeloApp = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   if (
     !lojaAindaNaoRecebePedido(fatosDoPedidoPossivel(config, pagamentoPeloApp))
   )

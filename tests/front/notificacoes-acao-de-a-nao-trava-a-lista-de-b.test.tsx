@@ -8,14 +8,20 @@ type ResultadoConsulta = {
   data: Record<string, unknown>[] | null;
   error: { message: string } | null;
 };
-type ResultadoMutacao = { error: { message: string } | null };
+type ResultadoMutacao = {
+  data?: { id: string }[] | null;
+  error: { message: string } | null;
+};
 
 const rede = vi.hoisted(() => ({
   user: { id: "cliente-a" },
   respostas: new Map<string, ResultadoConsulta>(),
   campanhas: [] as Record<string, unknown>[],
   consulta: null as Promise<ResultadoConsulta> | null,
-  mutacao: Promise.resolve({ error: null }) as Promise<ResultadoMutacao>,
+  mutacao: Promise.resolve({
+    data: [{ id: "ok" }],
+    error: null,
+  }) as Promise<ResultadoMutacao>,
   buscasDosProprios: 0,
 }));
 
@@ -54,12 +60,21 @@ vi.mock("@/lib/supabase", () => ({
           );
         },
       };
-      const mutacao = Object.assign(rede.mutacao, { eq: () => mutacao });
+      const mutacao = Object.assign(rede.mutacao, {
+        eq: () => mutacao,
+        select: () => mutacao,
+      });
       return {
         select: () => consulta,
         update: () => mutacao,
         delete: () => mutacao,
       };
+    },
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: rede.user } },
+        error: null,
+      }),
     },
   },
 }));
@@ -164,7 +179,7 @@ describe("notificações — a resposta atrasada de uma ação de A não mexe em
     ]);
     rede.campanhas = [aviso("campanha", null)];
     rede.consulta = null;
-    rede.mutacao = Promise.resolve({ error: null });
+    rede.mutacao = Promise.resolve({ data: [{ id: "ok" }], error: null });
     rede.buscasDosProprios = 0;
     espelho.atual = null;
     host = document.createElement("div");
@@ -203,7 +218,7 @@ describe("notificações — a resposta atrasada de uma ação de A não mexe em
 
       // A resposta de A chega por último, com a busca de B ainda no ar.
       await act(async () => {
-        bancoDeA.resolver({ error: null });
+        bancoDeA.resolver({ data: [{ id: "aviso-a" }], error: null });
         await acao;
       });
       await act(async () => {
@@ -292,7 +307,7 @@ describe("notificações — a resposta atrasada de uma ação de A não mexe em
     });
     const buscasAntes = rede.buscasDosProprios;
     await act(async () => {
-      bancoDeA.resolver({ error: null });
+      bancoDeA.resolver({ data: [{ id: "aviso-a" }], error: null });
       await acao;
     });
     // A leitura reconcilia com uma busca nova.
@@ -333,7 +348,7 @@ describe("notificações — a resposta atrasada de uma ação de A não mexe em
     rede.respostas.set("cliente-a", { data: [], error: null });
     const buscasAntes = rede.buscasDosProprios;
     await act(async () => {
-      bancoDeA.resolver({ error: null });
+      bancoDeA.resolver({ data: [{ id: "aviso-a" }], error: null });
       await acao;
     });
     expect(rede.buscasDosProprios).toBe(buscasAntes + 1);

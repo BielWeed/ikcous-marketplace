@@ -112,9 +112,13 @@ interface EstornosDoPedido {
   /** Saída dos 7 dias da linha `refundId` (frase já conferida na tela). */
   registrarPorForaAposEspera: (refundId: string) => Promise<boolean>;
   registrarEstornoManual: (origemSaida?: OrigemDaSaida) => Promise<void>;
+  lerHistoricoDoCaixa?: () => PromiseLike<{ data: unknown; error: unknown }>;
   /** Uma ação (`solicitarEstorno` ou a saída dos 7 dias) está em voo. */
   enviando: boolean;
 }
+
+const lerHistoricoDoCaixa = () =>
+  supabase.rpc("fin_caixa_historico", { p_limite: 1 });
 
 const ESTADOS_EM_CURSO: readonly StatusEstorno[] = [
   "solicitado",
@@ -208,7 +212,12 @@ export function useEstornosDoPedido(
   orderId: string,
   status?: string,
   paymentStatus?: string | null,
+  aoEstornar?: (orderId: string) => void,
 ): EstornosDoPedido {
+  const aoEstornarRef = useRef(aoEstornar);
+  useEffect(() => {
+    aoEstornarRef.current = aoEstornar;
+  });
   // "Foto" do pedido que importa para o saldo (inclui `orderId` para que uma
   // troca de pedido na mesma instância nunca aproveite o saldo anterior).
   // Cancelar um pedido PAGO grava a devolução total no banco na hora, com a
@@ -596,11 +605,17 @@ export function useEstornosDoPedido(
         // Recusa do servidor vem SEM erro (`resultado` no jsonb).
         const saida = lerSaidaAposEspera(data);
         if (!saida.gravou) {
+          if (saida.estornado) {
+            aoEstornarRef.current?.(orderId);
+          }
           toast.info(`Pedido #${numero}: ${saida.aviso}`);
           if (ativoRef.current && orderIdAtualRef.current === orderId) {
             await carregar();
           }
           return false;
+        }
+        if (saida.estornado) {
+          aoEstornarRef.current?.(orderId);
         }
         toast.warning(
           saida.aindaADevolver !== undefined && linha
@@ -643,6 +658,7 @@ export function useEstornosDoPedido(
         () => erroDeConsultaSemResposta(),
       );
       if (error) throw error;
+      aoEstornarRef.current?.(orderId);
       if (ativoRef.current && orderIdAtualRef.current === orderId) {
         await carregar();
       }
@@ -671,6 +687,7 @@ export function useEstornosDoPedido(
     solicitarEstorno,
     registrarPorForaAposEspera,
     registrarEstornoManual,
+    lerHistoricoDoCaixa,
     enviando: pedidosEnviando.has(orderId),
   };
 }

@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { branding } from "@/config/branding";
 import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   ESPACOS_NO_INICIO_DO_EMAIL,
   apararEmailColado,
@@ -196,6 +197,8 @@ export function AuthView({
     resendConfirmationEmail,
     isPasswordRecovery,
     setIsPasswordRecovery,
+    estadoDaRecuperacao,
+    tentarValidarLinkDeRecuperacao,
     linkDeRecuperacaoVencido,
     limparLinkDeRecuperacaoVencido,
     linkDeConfirmacaoVencido,
@@ -290,6 +293,12 @@ export function AuthView({
   }, [isPasswordRecovery, setViewMode]);
 
   const temUsuario = !!user;
+  const recuperacaoValidando =
+    viewMode === "new-password" && estadoDaRecuperacao === "validando";
+  const recuperacaoComErroDeRede =
+    viewMode === "new-password" && estadoDaRecuperacao === "erro-rede";
+  const aguardandoValidacaoDoLink =
+    recuperacaoValidando || recuperacaoComErroDeRede;
   useEffect(() => {
     // Só sai de Nova Senha após a recuperação acabar: não antecipa a chegada
     // da sessão de um link válido. Cobre também a saída em outra aba.
@@ -311,12 +320,13 @@ export function AuthView({
     setViewMode,
   ]);
 
+  const navegadorInterno = navegadorInternoDaMeta();
   const [googleLigado, setGoogleLigado] = useState(false);
   const [entrandoGoogle, setEntrandoGoogle] = useState(false);
   const [erroGoogle, setErroGoogle] = useState<string | null>(null);
   const googleEmCurso = useRef(false);
+  const mostrarBotaoGoogle = googleLigado && !navegadorInterno;
   useEffect(() => {
-    if (navegadorInternoDaMeta()) return;
     let ativa = true;
     void googleLigadoNestaLoja().then((ligado) => {
       if (ativa) setGoogleLigado(ligado);
@@ -369,19 +379,20 @@ export function AuthView({
   }, []);
   const handleEntrarComPasskey = async () => {
     if (passkeyEmCurso.current || !entrarComPasskey) return;
+    const fluxoEnviado = fluxoDaTela.current;
     passkeyEmCurso.current = true;
     setEntrandoPasskey(true);
     setErroPasskey(null);
     try {
       const resultado = await entrarComPasskey();
-      if (!telaMontada.current) return;
+      if (!telaMontada.current || fluxoDaTela.current !== fluxoEnviado) return;
       if (!resultado.ok) {
         setErroPasskey(resultado.mensagem ?? mensagemDoErroDePasskey(null));
       }
       // Em sucesso, a sessão entra por onAuthStateChange e o efeito de `user`
       // redireciona sem oferecer novo cadastro de passkey.
     } catch (erro) {
-      if (!telaMontada.current) return;
+      if (!telaMontada.current || fluxoDaTela.current !== fluxoEnviado) return;
       setErroPasskey(mensagemDoErroDePasskey(erro));
     } finally {
       passkeyEmCurso.current = false;
@@ -463,6 +474,27 @@ export function AuthView({
   // O oráculo que separa esse caso de "credenciais incorretas" já existia
   // antes desta issue; aqui só guardamos qual dos dois foi o motivo.
   const [emailNaoConfirmado, setEmailNaoConfirmado] = useState(false);
+
+  // No Cadastro e no Esqueci a senha do cliente, o Voltar do Android volta
+  // para Entrar sem apagar o e-mail em vez de sair de /auth. Fica desligado na
+  // recuperação vinda do painel (onde o Voltar retorna ao login do painel), no
+  // link de nova senha e nas telas de confirmação já concluídas.
+  const origemPainel =
+    new URLSearchParams(globalThis.location.search).get("origem") === "painel";
+  const voltarParaEntrar =
+    !showConfirmation &&
+    !isPasswordRecovery &&
+    (viewMode === "signup" || (viewMode === "forgot" && !origemPainel));
+  useVoltarFechaAFolha(
+    voltarParaEntrar,
+    () => {
+      setLoginError(null);
+      setEmailNaoConfirmado(false);
+      setAvisoDoLink(null);
+      setViewMode("login");
+    },
+    true,
+  );
   const [reenviandoConfirmacao, setReenviandoConfirmacao] = useState(false);
   const reenvioConfirmacaoEmCurso = useRef(false);
   // O formulário e o reenvio da recuperação usam a mesma trava por endereço.
@@ -780,6 +812,10 @@ export function AuthView({
           toast.error(res.message || "Erro ao solicitar link de recuperação.");
         }
       } else if (viewMode === "new-password") {
+        if (aguardandoValidacaoDoLink) {
+          setIsLoading(false);
+          return;
+        }
         // O GoTrue exige 8 (medido na auditoria de 20/08: senha de 7 volta
         // "at least 8 characters"). A tela precisa cobrar a MESMA regra que
         // o servidor, senão o cliente confia no app e leva recusa em inglês.
@@ -1180,7 +1216,11 @@ export function AuthView({
               {viewMode === "forgot" &&
                 "Insira seu e-mail para receber o link de recuperação."}
               {viewMode === "new-password" &&
-                "Escolha uma nova senha segura para sua conta."}
+                (recuperacaoValidando
+                  ? "Validando seu link de recuperação…"
+                  : recuperacaoComErroDeRede
+                    ? "Não foi possível validar o link agora."
+                    : "Escolha uma nova senha segura para sua conta.")}
             </motion.p>
           </div>
 
@@ -1203,7 +1243,7 @@ export function AuthView({
                     {erroGoogle || mensagemRetornoGoogle}
                   </p>
                 )}
-                {navegadorInternoDaMeta() && (
+                {navegadorInterno && googleLigado && (
                   <p className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                     Criou sua conta com o Google? Este navegador não permite
                     entrar com o Google. Toque nos três pontinhos e escolha
@@ -1240,7 +1280,7 @@ export function AuthView({
                         </p>
                       )}
                     </div>
-                    {!googleLigado && (
+                    {!mostrarBotaoGoogle && (
                       <div className="my-4 flex items-center gap-3 text-sm text-zinc-500">
                         <span className="h-px flex-1 bg-zinc-200" />
                         ou
@@ -1249,7 +1289,7 @@ export function AuthView({
                     )}
                   </>
                 )}
-                {googleLigado && (
+                {mostrarBotaoGoogle && (
                   <>
                     <Button
                       type="button"
@@ -1297,430 +1337,481 @@ export function AuthView({
                 )}
               </>
             )}
-            <form
-              onSubmit={handleSubmit}
-              action="#"
-              className="space-y-4 sm:space-y-6"
-            >
-              {viewMode === "signup" && (
-                <>
-                  <motion.div
-                    initial={reduzirMovimento ? false : "hidden"}
-                    animate="visible"
-                    variants={reduzirMovimento ? {} : itemVariants}
-                    className="space-y-2"
-                  >
-                    <label
-                      htmlFor="fullName"
-                      className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
-                    >
-                      NOME COMPLETO
-                    </label>
-                    <div className="group/field relative">
-                      <User className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
-                      <Input
-                        id="fullName"
-                        name="fullName"
-                        type="text"
-                        autoComplete="name"
-                        maxLength={120}
-                        placeholder="Seu nome"
-                        value={fullName}
-                        onChange={(e) => {
-                          setFullName(e.target.value);
-                          if (nomeErro) setNomeErro(false);
-                          if (loginError) setLoginError(null);
-                        }}
-                        className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                        aria-invalid={nomeErro ? true : undefined}
-                        aria-describedby={
-                          nomeErro ? "fullName-erro" : undefined
-                        }
-                        required={viewMode === "signup"}
-                      />
-                    </div>
-                    {nomeErro && (
-                      <p
-                        id="fullName-erro"
-                        role="alert"
-                        className="ml-1 text-xs font-bold text-red-600"
-                      >
-                        Informe seu nome
-                      </p>
-                    )}
-                  </motion.div>
-
-                  <motion.div
-                    initial={reduzirMovimento ? false : "hidden"}
-                    animate="visible"
-                    variants={reduzirMovimento ? {} : itemVariants}
-                    data-acesso-campo="telefone"
-                    className="space-y-2"
-                  >
-                    <label
-                      htmlFor="phone"
-                      className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
-                    >
-                      WHATSAPP
-                    </label>
-                    <div className="group/field relative">
-                      <Smartphone className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
-                      <Input
-                        id="phone"
-                        name="phone"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="tel"
-                        placeholder="(DDD) 99999-9999"
-                        value={phone}
-                        onChange={(e) => {
-                          handlePhoneChange(e);
-                          if (whatsappErro) setWhatsappErro(null);
-                          if (loginError) setLoginError(null);
-                        }}
-                        aria-invalid={whatsappErro !== null}
-                        aria-describedby={
-                          whatsappErro !== null ? "phone-erro" : undefined
-                        }
-                        className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                        required={viewMode === "signup"}
-                      />
-                    </div>
-                    {whatsappErro !== null && (
-                      <p
-                        id="phone-erro"
-                        className="ml-1 text-xs font-bold text-red-600"
-                      >
-                        {whatsappErro}
-                      </p>
-                    )}
-                  </motion.div>
-
-                  <motion.div
-                    initial={reduzirMovimento ? false : "hidden"}
-                    animate="visible"
-                    variants={reduzirMovimento ? {} : itemVariants}
-                    data-acesso-campo="cpf"
-                    className="space-y-2"
-                  >
-                    <label
-                      htmlFor="cpf"
-                      className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
-                    >
-                      CPF (OPCIONAL)
-                    </label>
-                    <div className="group/field relative">
-                      <IdCard className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
-                      <Input
-                        id="cpf"
-                        name="cpf"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        placeholder="000.000.000-00"
-                        value={cpf}
-                        onChange={(e) => {
-                          setCpf(formatarCpf(e.target.value).formatado);
-                          if (cpfErro) setCpfErro(false);
-                          if (loginError) setLoginError(null);
-                        }}
-                        aria-invalid={cpfErro}
-                        aria-describedby={cpfErro ? "cpf-erro" : undefined}
-                        className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                      />
-                    </div>
-                    {cpfErro && (
-                      <p
-                        id="cpf-erro"
-                        className="ml-1 text-xs font-bold text-red-600"
-                      >
-                        CPF inválido. Confira os números ou deixe em branco.
-                      </p>
-                    )}
-                  </motion.div>
-                </>
-              )}
-
-              {(viewMode === "login" ||
-                viewMode === "signup" ||
-                viewMode === "forgot") && (
-                <motion.div
-                  initial={reduzirMovimento ? false : "hidden"}
-                  animate="visible"
-                  variants={reduzirMovimento ? {} : itemVariants}
-                  className="space-y-2"
+            {recuperacaoValidando ? (
+              <div
+                role="status"
+                className="flex flex-col items-center justify-center space-y-4 py-8 text-center"
+              >
+                <Loader2
+                  aria-hidden="true"
+                  className="size-8 animate-spin text-zinc-900"
+                />
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-zinc-900">
+                    Confirmando seu link de recuperação…
+                  </p>
+                  <p className="text-xs text-zinc-600">
+                    Isso pode levar alguns segundos se a conexão estiver lenta.
+                  </p>
+                </div>
+              </div>
+            ) : recuperacaoComErroDeRede ? (
+              <div role="alert" className="space-y-4 py-4 text-center">
+                <p className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  Não foi possível validar seu link agora por instabilidade na
+                  conexão. Verifique sua internet e tente novamente.
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    void tentarValidarLinkDeRecuperacao?.();
+                  }}
+                  className="h-14 w-full rounded-2xl bg-zinc-900 text-xs font-black uppercase tracking-[0.2em] text-white hover:bg-zinc-800"
                 >
-                  <label
-                    htmlFor="email"
-                    className="ml-1 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
-                  >
-                    E-mail
-                  </label>
-                  <div className="group/field relative">
-                    <Mail className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
-                    <Input
-                      id="email"
-                      name="email"
-                      // type="email" não dá acesso à seleção do texto.
-                      type="text"
-                      inputMode="email"
-                      // Espaço comum nas pontas é aceito (o envio usa trim(), como
-                      // o type="email" fazia); espaço no meio continua inválido.
-                      pattern={String.raw`\s*(?:${PADRAO_DO_EMAIL})\s*`}
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      placeholder="seu@email.com"
-                      ref={campoEmail}
-                      value={email}
-                      onChange={(e) => {
-                        const {
-                          value,
-                          selectionStart,
-                          selectionEnd,
-                          selectionDirection,
-                        } = e.currentTarget;
-                        // Durante a digitação, um espaço na ponta pode virar
-                        // interno na próxima tecla. Só apare texto colado.
-                        const veioDeColagem =
-                          "inputType" in e.nativeEvent &&
-                          e.nativeEvent.inputType === "insertFromPaste";
-                        const aparado = veioDeColagem
-                          ? apararEmailColado(value)
-                          : value;
-                        if (
-                          value !== aparado &&
-                          selectionStart !== null &&
-                          selectionEnd !== null
-                        ) {
-                          const removidosNoInicio =
-                            value.match(ESPACOS_NO_INICIO_DO_EMAIL)?.[0]
-                              .length ?? 0;
-                          setSelecaoDoEmail([
-                            Math.max(0, selectionStart - removidosNoInicio),
-                            Math.max(0, selectionEnd - removidosNoInicio),
-                            selectionDirection ?? "none",
-                          ]);
-                        } else {
-                          setSelecaoDoEmail(null);
-                        }
-                        setEmail(aparado);
-                        if (loginError) setLoginError(null);
-                        if (emailNaoConfirmado) setEmailNaoConfirmado(false);
-                      }}
-                      className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                      required
-                    />
-                  </div>
-                </motion.div>
-              )}
-
-              {(viewMode === "login" ||
-                viewMode === "signup" ||
-                viewMode === "new-password") && (
-                <motion.div
-                  initial={reduzirMovimento ? false : "hidden"}
-                  animate="visible"
-                  variants={reduzirMovimento ? {} : itemVariants}
-                  className="space-y-2"
+                  TENTAR NOVAMENTE
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAvisoDoLink(null);
+                    setViewMode("forgot");
+                    setIsPasswordRecovery(false);
+                  }}
+                  className="text-xs font-bold uppercase tracking-wider text-zinc-600 underline hover:text-zinc-900"
                 >
-                  {viewMode === "new-password" && user?.email && (
-                    // A tela só tem campos de senha: este campo escondido diz
-                    // ao gerenciador de senhas de QUAL conta é a senha nova.
-                    // É o e-mail da própria sessão de recuperação; não é
-                    // lido nem enviado (o envio usa só a senha digitada).
-                    <input
-                      type="email"
-                      name="email"
-                      autoComplete="username"
-                      value={user.email}
-                      readOnly
-                      hidden
-                      tabIndex={-1}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <div className="ml-1 flex items-center justify-between">
-                    <label
-                      htmlFor="password"
-                      className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                  Pedir um novo link
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSubmit}
+                action="#"
+                className="space-y-4 sm:space-y-6"
+              >
+                {viewMode === "signup" && (
+                  <>
+                    <motion.div
+                      initial={reduzirMovimento ? false : "hidden"}
+                      animate="visible"
+                      variants={reduzirMovimento ? {} : itemVariants}
+                      className="space-y-2"
                     >
-                      Senha
-                    </label>
-                    {viewMode === "login" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          // Mesma limpeza das outras quatro transições (e-mail,
-                          // senha, toggle login/cadastro, novo submit): sem
-                          // isto o banner de erro — e o botão de reenvio junto
-                          // com ele — sobrevive à ida para "Recuperar senha".
-                          if (loginError) setLoginError(null);
-                          if (emailNaoConfirmado) setEmailNaoConfirmado(false);
-                          setViewMode("forgot");
-                        }}
-                        data-acesso-esqueci=""
-                        className="relative text-[10px] font-bold uppercase tracking-widest text-zinc-700 transition-colors after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-[''] hover:text-zinc-900"
-                      >
-                        Esqueceu?
-                      </button>
-                    )}
-                  </div>
-                  <div className="group/field relative">
-                    <Lock className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
-                    <Input
-                      id="password"
-                      name="password"
-                      aria-invalid={
-                        (viewMode === "signup" && senhaErro) ||
-                        (viewMode === "new-password" && novaSenhaErro)
-                      }
-                      aria-describedby={
-                        viewMode === "signup"
-                          ? senhaErro
-                            ? "password-dica password-erro"
-                            : "password-dica"
-                          : viewMode === "new-password" && novaSenhaErro
-                            ? "password-erro"
-                            : undefined
-                      }
-                      type={showPassword ? "text" : "password"}
-                      autoComplete={
-                        viewMode === "login"
-                          ? "current-password"
-                          : "new-password"
-                      }
-                      // Com "Mostrar senha" o campo vira type="text" e o teclado
-                      // do celular passaria a pôr maiúscula e "corrigir" a senha.
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      placeholder={
-                        viewMode === "new-password" ? "Nova senha" : "••••••••"
-                      }
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                        if (senhaErro) setSenhaErro(false);
-                        if (novaSenhaErro) setNovaSenhaErro(false);
-                        if (confirmacaoErro) setConfirmacaoErro(false);
-                        if (loginError) setLoginError(null);
-                        if (emailNaoConfirmado) setEmailNaoConfirmado(false);
-                      }}
-                      className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 px-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                      required
-                    />
-                    <button
-                      type="button"
-                      aria-label={
-                        showPassword ? "Ocultar senha" : "Mostrar senha"
-                      }
-                      aria-pressed={showPassword}
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-700"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="size-4" />
-                      ) : (
-                        <Eye className="size-4" />
-                      )}
-                    </button>
-                  </div>
-                  {viewMode === "new-password" && novaSenhaErro && (
-                    <p
-                      id="password-erro"
-                      role="alert"
-                      className="ml-1 text-xs font-bold text-red-600"
-                    >
-                      {senhaPassaDoTetoDoServidor(password)
-                        ? MENSAGEM_SENHA_LONGA
-                        : "A senha precisa ter pelo menos 8 caracteres"}
-                    </p>
-                  )}
-                  {viewMode === "new-password" && (
-                    <div className="space-y-2 pt-2">
                       <label
-                        htmlFor="password-confirmacao"
-                        className="ml-1 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                        htmlFor="fullName"
+                        className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
                       >
-                        Confirmar senha
+                        NOME COMPLETO
                       </label>
                       <div className="group/field relative">
-                        <Lock className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                        <User className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
                         <Input
-                          id="password-confirmacao"
-                          name="password-confirmacao"
-                          type={showPassword ? "text" : "password"}
-                          autoComplete="new-password"
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          placeholder="Repita a nova senha"
-                          value={confirmaSenha}
+                          id="fullName"
+                          name="fullName"
+                          type="text"
+                          autoComplete="name"
+                          maxLength={120}
+                          placeholder="Seu nome"
+                          value={fullName}
                           onChange={(e) => {
-                            setConfirmaSenha(e.target.value);
-                            if (confirmacaoErro) setConfirmacaoErro(false);
+                            setFullName(e.target.value);
+                            if (nomeErro) setNomeErro(false);
+                            if (loginError) setLoginError(null);
                           }}
-                          aria-invalid={confirmacaoErro ? true : undefined}
+                          className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                          aria-invalid={nomeErro ? true : undefined}
                           aria-describedby={
-                            confirmacaoErro
-                              ? "password-confirmacao-erro"
-                              : undefined
+                            nomeErro ? "fullName-erro" : undefined
                           }
-                          className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 px-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
-                          required
+                          required={viewMode === "signup"}
                         />
                       </div>
-                      {confirmacaoErro && (
+                      {nomeErro && (
                         <p
-                          id="password-confirmacao-erro"
+                          id="fullName-erro"
                           role="alert"
                           className="ml-1 text-xs font-bold text-red-600"
                         >
-                          As senhas não conferem
+                          Informe seu nome
                         </p>
                       )}
+                    </motion.div>
+
+                    <motion.div
+                      initial={reduzirMovimento ? false : "hidden"}
+                      animate="visible"
+                      variants={reduzirMovimento ? {} : itemVariants}
+                      data-acesso-campo="telefone"
+                      className="space-y-2"
+                    >
+                      <label
+                        htmlFor="phone"
+                        className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                      >
+                        WHATSAPP
+                      </label>
+                      <div className="group/field relative">
+                        <Smartphone className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                        <Input
+                          id="phone"
+                          name="phone"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="tel"
+                          placeholder="(DDD) 99999-9999"
+                          value={phone}
+                          onChange={(e) => {
+                            handlePhoneChange(e);
+                            if (whatsappErro) setWhatsappErro(null);
+                            if (loginError) setLoginError(null);
+                          }}
+                          aria-invalid={whatsappErro !== null}
+                          aria-describedby={
+                            whatsappErro !== null ? "phone-erro" : undefined
+                          }
+                          className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                          required={viewMode === "signup"}
+                        />
+                      </div>
+                      {whatsappErro !== null && (
+                        <p
+                          id="phone-erro"
+                          className="ml-1 text-xs font-bold text-red-600"
+                        >
+                          {whatsappErro}
+                        </p>
+                      )}
+                    </motion.div>
+
+                    <motion.div
+                      initial={reduzirMovimento ? false : "hidden"}
+                      animate="visible"
+                      variants={reduzirMovimento ? {} : itemVariants}
+                      data-acesso-campo="cpf"
+                      className="space-y-2"
+                    >
+                      <label
+                        htmlFor="cpf"
+                        className="ml-1 block text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                      >
+                        CPF (OPCIONAL)
+                      </label>
+                      <div className="group/field relative">
+                        <IdCard className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                        <Input
+                          id="cpf"
+                          name="cpf"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          placeholder="000.000.000-00"
+                          value={cpf}
+                          onChange={(e) => {
+                            setCpf(formatarCpf(e.target.value).formatado);
+                            if (cpfErro) setCpfErro(false);
+                            if (loginError) setLoginError(null);
+                          }}
+                          aria-invalid={cpfErro}
+                          aria-describedby={cpfErro ? "cpf-erro" : undefined}
+                          className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                        />
+                      </div>
+                      {cpfErro && (
+                        <p
+                          id="cpf-erro"
+                          className="ml-1 text-xs font-bold text-red-600"
+                        >
+                          CPF inválido. Confira os números ou deixe em branco.
+                        </p>
+                      )}
+                    </motion.div>
+                  </>
+                )}
+
+                {(viewMode === "login" ||
+                  viewMode === "signup" ||
+                  viewMode === "forgot") && (
+                  <motion.div
+                    initial={reduzirMovimento ? false : "hidden"}
+                    animate="visible"
+                    variants={reduzirMovimento ? {} : itemVariants}
+                    className="space-y-2"
+                  >
+                    <label
+                      htmlFor="email"
+                      className="ml-1 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                    >
+                      E-mail
+                    </label>
+                    <div className="group/field relative">
+                      <Mail className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                      <Input
+                        id="email"
+                        name="email"
+                        // type="email" não dá acesso à seleção do texto.
+                        type="text"
+                        inputMode="email"
+                        // Espaço comum nas pontas é aceito (o envio usa trim(), como
+                        // o type="email" fazia); espaço no meio continua inválido.
+                        pattern={String.raw`\s*(?:${PADRAO_DO_EMAIL})\s*`}
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder="seu@email.com"
+                        ref={campoEmail}
+                        value={email}
+                        onChange={(e) => {
+                          const {
+                            value,
+                            selectionStart,
+                            selectionEnd,
+                            selectionDirection,
+                          } = e.currentTarget;
+                          // Durante a digitação, um espaço na ponta pode virar
+                          // interno na próxima tecla. Só apare texto colado.
+                          const veioDeColagem =
+                            "inputType" in e.nativeEvent &&
+                            e.nativeEvent.inputType === "insertFromPaste";
+                          const aparado = veioDeColagem
+                            ? apararEmailColado(value)
+                            : value;
+                          if (
+                            value !== aparado &&
+                            selectionStart !== null &&
+                            selectionEnd !== null
+                          ) {
+                            const removidosNoInicio =
+                              value.match(ESPACOS_NO_INICIO_DO_EMAIL)?.[0]
+                                .length ?? 0;
+                            setSelecaoDoEmail([
+                              Math.max(0, selectionStart - removidosNoInicio),
+                              Math.max(0, selectionEnd - removidosNoInicio),
+                              selectionDirection ?? "none",
+                            ]);
+                          } else {
+                            setSelecaoDoEmail(null);
+                          }
+                          setEmail(aparado);
+                          if (loginError) setLoginError(null);
+                          if (emailNaoConfirmado) setEmailNaoConfirmado(false);
+                        }}
+                        className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 pl-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                        required
+                      />
                     </div>
-                  )}
-                  {viewMode === "signup" && (
-                    <p
-                      id="password-dica"
-                      className="ml-1 text-xs font-bold uppercase tracking-widest text-zinc-600"
-                    >
-                      Mínimo 8 caracteres
-                    </p>
-                  )}
-                  {viewMode === "signup" && senhaErro && (
-                    <p
-                      id="password-erro"
-                      className="ml-1 text-xs font-bold text-red-600"
-                    >
-                      {mensagemDaSenhaRecusada(password)}
-                    </p>
-                  )}
-                </motion.div>
-              )}
+                  </motion.div>
+                )}
 
-              {avisoVisivel && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-center text-sm font-bold text-amber-800"
-                >
-                  {avisoDoLink}
-                </div>
-              )}
+                {(viewMode === "login" ||
+                  viewMode === "signup" ||
+                  viewMode === "new-password") && (
+                  <motion.div
+                    initial={reduzirMovimento ? false : "hidden"}
+                    animate="visible"
+                    variants={reduzirMovimento ? {} : itemVariants}
+                    className="space-y-2"
+                  >
+                    {viewMode === "new-password" && user?.email && (
+                      // A tela só tem campos de senha: este campo escondido diz
+                      // ao gerenciador de senhas de QUAL conta é a senha nova.
+                      // É o e-mail da própria sessão de recuperação; não é
+                      // lido nem enviado (o envio usa só a senha digitada).
+                      <input
+                        type="email"
+                        name="email"
+                        autoComplete="username"
+                        value={user.email}
+                        readOnly
+                        hidden
+                        tabIndex={-1}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="ml-1 flex items-center justify-between">
+                      <label
+                        htmlFor="password"
+                        className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                      >
+                        Senha
+                      </label>
+                      {viewMode === "login" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Mesma limpeza das outras quatro transições (e-mail,
+                            // senha, toggle login/cadastro, novo submit): sem
+                            // isto o banner de erro — e o botão de reenvio junto
+                            // com ele — sobrevive à ida para "Recuperar senha".
+                            if (loginError) setLoginError(null);
+                            if (emailNaoConfirmado)
+                              setEmailNaoConfirmado(false);
+                            setViewMode("forgot");
+                          }}
+                          data-acesso-esqueci=""
+                          className="relative text-[10px] font-bold uppercase tracking-widest text-zinc-700 transition-colors after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-[''] hover:text-zinc-900"
+                        >
+                          Esqueceu?
+                        </button>
+                      )}
+                    </div>
+                    <div className="group/field relative">
+                      <Lock className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                      <Input
+                        id="password"
+                        name="password"
+                        aria-invalid={
+                          (viewMode === "signup" && senhaErro) ||
+                          (viewMode === "new-password" && novaSenhaErro)
+                        }
+                        aria-describedby={
+                          viewMode === "signup"
+                            ? senhaErro
+                              ? "password-dica password-erro"
+                              : "password-dica"
+                            : viewMode === "new-password" && novaSenhaErro
+                              ? "password-erro"
+                              : undefined
+                        }
+                        type={showPassword ? "text" : "password"}
+                        autoComplete={
+                          viewMode === "login"
+                            ? "current-password"
+                            : "new-password"
+                        }
+                        // Com "Mostrar senha" o campo vira type="text" e o teclado
+                        // do celular passaria a pôr maiúscula e "corrigir" a senha.
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder={
+                          viewMode === "new-password"
+                            ? "Nova senha"
+                            : "••••••••"
+                        }
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (senhaErro) setSenhaErro(false);
+                          if (novaSenhaErro) setNovaSenhaErro(false);
+                          if (confirmacaoErro) setConfirmacaoErro(false);
+                          if (loginError) setLoginError(null);
+                          if (emailNaoConfirmado) setEmailNaoConfirmado(false);
+                        }}
+                        className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 px-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                        required
+                      />
+                      <button
+                        type="button"
+                        aria-label={
+                          showPassword ? "Ocultar senha" : "Mostrar senha"
+                        }
+                        aria-pressed={showPassword}
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-700"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="size-4" />
+                        ) : (
+                          <Eye className="size-4" />
+                        )}
+                      </button>
+                    </div>
+                    {viewMode === "new-password" && novaSenhaErro && (
+                      <p
+                        id="password-erro"
+                        role="alert"
+                        className="ml-1 text-xs font-bold text-red-600"
+                      >
+                        {senhaPassaDoTetoDoServidor(password)
+                          ? MENSAGEM_SENHA_LONGA
+                          : "A senha precisa ter pelo menos 8 caracteres"}
+                      </p>
+                    )}
+                    {viewMode === "new-password" && (
+                      <div className="space-y-2 pt-2">
+                        <label
+                          htmlFor="password-confirmacao"
+                          className="ml-1 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-600"
+                        >
+                          Confirmar senha
+                        </label>
+                        <div className="group/field relative">
+                          <Lock className="absolute left-5 top-1/2 size-4 -translate-y-1/2 text-zinc-300 transition-colors group-focus-within/field:text-zinc-900" />
+                          <Input
+                            id="password-confirmacao"
+                            name="password-confirmacao"
+                            type={showPassword ? "text" : "password"}
+                            autoComplete="new-password"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            placeholder="Repita a nova senha"
+                            value={confirmaSenha}
+                            onChange={(e) => {
+                              setConfirmaSenha(e.target.value);
+                              if (confirmacaoErro) setConfirmacaoErro(false);
+                            }}
+                            aria-invalid={confirmacaoErro ? true : undefined}
+                            aria-describedby={
+                              confirmacaoErro
+                                ? "password-confirmacao-erro"
+                                : undefined
+                            }
+                            className="h-14 rounded-2xl border-zinc-100 bg-zinc-50/50 px-14 font-bold text-zinc-900 shadow-none transition-all placeholder:text-zinc-500 focus-visible:border-zinc-200 focus-visible:ring-1 focus-visible:ring-zinc-900/10 sm:h-16 sm:rounded-[2rem]"
+                            required
+                          />
+                        </div>
+                        {confirmacaoErro && (
+                          <p
+                            id="password-confirmacao-erro"
+                            role="alert"
+                            className="ml-1 text-xs font-bold text-red-600"
+                          >
+                            As senhas não conferem
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {viewMode === "signup" && (
+                      <p
+                        id="password-dica"
+                        className="ml-1 text-xs font-bold uppercase tracking-widest text-zinc-600"
+                      >
+                        Mínimo 8 caracteres
+                      </p>
+                    )}
+                    {viewMode === "signup" && senhaErro && (
+                      <p
+                        id="password-erro"
+                        className="ml-1 text-xs font-bold text-red-600"
+                      >
+                        {mensagemDaSenhaRecusada(password)}
+                      </p>
+                    )}
+                  </motion.div>
+                )}
 
-              {viewMode === "login" && loginError && (
-                <motion.div
-                  role="alert"
-                  initial={reduzirMovimento ? false : { opacity: 0, height: 0 }}
-                  transition={reduzirMovimento ? { duration: 0 } : undefined}
-                  animate={{ opacity: 1, height: "auto" }}
-                  className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-center text-sm font-bold text-red-700"
-                >
-                  {loginError}
-                  {/* #200 — só aparece no ramo "e-mail ainda não confirmado":
+                {avisoVisivel && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-center text-sm font-bold text-amber-800"
+                  >
+                    {avisoDoLink}
+                  </div>
+                )}
+
+                {viewMode === "login" && loginError && (
+                  <motion.div
+                    role="alert"
+                    initial={
+                      reduzirMovimento ? false : { opacity: 0, height: 0 }
+                    }
+                    transition={reduzirMovimento ? { duration: 0 } : undefined}
+                    animate={{ opacity: 1, height: "auto" }}
+                    className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-center text-sm font-bold text-red-700"
+                  >
+                    {loginError}
+                    {/* #200 — só aparece no ramo "e-mail ainda não confirmado":
                   esse é o único caso, dentro do erro de login, em que a
                   informação "esta conta existe e não está confirmada" já
                   era revelada ANTES desta mudança (oráculo pré-existente),
@@ -1732,74 +1823,76 @@ export function AuthView({
                   5,94:1, e o sublinhado fixo (em vez de só no hover) mantém a
                   leitura de "ação" sem depender só da cor para se distinguir
                   do texto do banner ao lado. */}
-                  {emailNaoConfirmado && (
-                    <div className="mt-2">
-                      <button
-                        type="button"
-                        onClick={handleResendConfirmation}
-                        disabled={
-                          reenviandoConfirmacao || emEsperaDeConfirmacao
-                        }
-                        className="text-red-700 underline underline-offset-2 disabled:no-underline disabled:opacity-60"
-                      >
-                        {reenviandoConfirmacao
-                          ? "Reenviando..."
-                          : emEsperaDeConfirmacao
-                            ? `Reenviar em ${esperaReenvioConfirmacao}s`
-                            : "Reenviar link de confirmação"}
-                      </button>
-                    </div>
-                  )}
-                </motion.div>
-              )}
+                    {emailNaoConfirmado && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={handleResendConfirmation}
+                          disabled={
+                            reenviandoConfirmacao || emEsperaDeConfirmacao
+                          }
+                          className="text-red-700 underline underline-offset-2 disabled:no-underline disabled:opacity-60"
+                        >
+                          {reenviandoConfirmacao
+                            ? "Reenviando..."
+                            : emEsperaDeConfirmacao
+                              ? `Reenviar em ${esperaReenvioConfirmacao}s`
+                              : "Reenviar link de confirmação"}
+                        </button>
+                      </div>
+                    )}
+                  </motion.div>
+                )}
 
-              {/* Termos e Privacidade junto de quem entra ou cria conta
+                {/* Termos e Privacidade junto de quem entra ou cria conta
                   (LGPD/CDC). Só texto e links — não é caixa de marcar e não
                   trava o botão. Os links abrem uma FOLHA por cima: o que a
                   pessoa já digitou no cadastro continua no formulário. */}
-              {(viewMode === "login" || viewMode === "signup") && (
-                <FraseDeAceite
-                  acao={viewMode === "signup" ? "criar sua conta" : "entrar"}
-                  className="mt-2 text-center"
-                />
-              )}
-
-              <motion.button
-                variants={reduzirMovimento ? {} : itemVariants}
-                whileHover={reduzirMovimento ? undefined : { scale: 1.01 }}
-                whileTap={reduzirMovimento ? undefined : { scale: 0.98 }}
-                type="submit"
-                disabled={
-                  enviandoFormulario ||
-                  aguardandoNoFormulario ||
-                  saindoDaRecuperacao
-                }
-                className="group mt-2 flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-zinc-900 text-xs font-black uppercase tracking-[0.2em] text-white shadow-lg shadow-zinc-200/50 disabled:opacity-70 sm:mt-4 sm:rounded-3xl"
-              >
-                {enviandoFormulario ? (
-                  <>
-                    <Loader2 className="size-5 animate-spin" />
-                    <span className="sr-only">
-                      {viewMode === "login" && "Entrando…"}
-                      {viewMode === "signup" && "Criando sua conta…"}
-                      {viewMode === "forgot" && "Enviando o link…"}
-                      {viewMode === "new-password" && "Atualizando a senha…"}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    {viewMode === "login" && "ENTRAR AGORA"}
-                    {viewMode === "signup" && "FINALIZAR REGISTRO"}
-                    {viewMode === "forgot" &&
-                      (aguardandoNoFormulario
-                        ? `Dá para pedir outro link em ${esperaReenvioRecuperacao} s.`
-                        : "SOLICITAR LINK")}
-                    {viewMode === "new-password" && "ATUALIZAR SENHA"}
-                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-                  </>
+                {(viewMode === "login" || viewMode === "signup") && (
+                  <FraseDeAceite
+                    acao={viewMode === "signup" ? "criar sua conta" : "entrar"}
+                    className="mt-2 text-center"
+                  />
                 )}
-              </motion.button>
-            </form>
+
+                <motion.button
+                  variants={reduzirMovimento ? {} : itemVariants}
+                  whileHover={reduzirMovimento ? undefined : { scale: 1.01 }}
+                  whileTap={reduzirMovimento ? undefined : { scale: 0.98 }}
+                  type="submit"
+                  disabled={
+                    enviandoFormulario ||
+                    aguardandoNoFormulario ||
+                    saindoDaRecuperacao ||
+                    aguardandoValidacaoDoLink
+                  }
+                  className="group mt-2 flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-zinc-900 text-xs font-black uppercase tracking-[0.2em] text-white shadow-lg shadow-zinc-200/50 disabled:opacity-70 sm:mt-4 sm:rounded-3xl"
+                >
+                  {enviandoFormulario ? (
+                    <>
+                      <Loader2 className="size-5 animate-spin" />
+                      <span className="sr-only">
+                        {viewMode === "login" && "Entrando…"}
+                        {viewMode === "signup" && "Criando sua conta…"}
+                        {viewMode === "forgot" && "Enviando o link…"}
+                        {viewMode === "new-password" && "Atualizando a senha…"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {viewMode === "login" && "ENTRAR AGORA"}
+                      {viewMode === "signup" && "FINALIZAR REGISTRO"}
+                      {viewMode === "forgot" &&
+                        (aguardandoNoFormulario
+                          ? `Dá para pedir outro link em ${esperaReenvioRecuperacao} s.`
+                          : "SOLICITAR LINK")}
+                      {viewMode === "new-password" && "ATUALIZAR SENHA"}
+                      <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
+                    </>
+                  )}
+                </motion.button>
+              </form>
+            )}
           </div>
 
           <motion.div
@@ -1824,6 +1917,11 @@ export function AuthView({
                 if (emailNaoConfirmado) setEmailNaoConfirmado(false);
                 setAvisoDoLink(null);
                 if (viewMode === "new-password") {
+                  if (aguardandoValidacaoDoLink) {
+                    voltarDaRecuperacao();
+                    setIsPasswordRecovery(false);
+                    return;
+                  }
                   if (envioEmCurso.current) return;
                   envioEmCurso.current = true;
                   setSaindoDaRecuperacao(true);

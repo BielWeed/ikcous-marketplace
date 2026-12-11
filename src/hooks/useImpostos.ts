@@ -41,6 +41,18 @@ import {
 } from "@/lib/fiscal/cadastro";
 import type { LancamentoDaGuia } from "@/lib/fiscal/caderno";
 import {
+  type CancelamentoDoCsv,
+  type HistoricoDeCancelamentoParaContador,
+  type PedidoCanceladoParaContador,
+  STATUS_DE_PAGAMENTO_CONCLUIDO,
+  diaAnteriorIso,
+  diaNoFusoDaLoja,
+  fatiasDeIntervalo,
+  montarCancelamentosDoCsv,
+  resolverPedidosCancelados,
+  somarSaidasAnterioresPorPedido,
+} from "@/lib/fiscal/cancelamentos-do-contador";
+import {
   type EntradaDoCsvDoContador,
   type ModoDoCsv,
   periodoDaReferencia,
@@ -59,7 +71,11 @@ import {
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import type { Database, Json } from "@/types/database.types";
-import type { DreFinanceira, IntervaloDeDatas } from "@/types/financeiro";
+import type {
+  DreFinanceira,
+  IntervaloDeDatas,
+  LinhaDoExtrato,
+} from "@/types/financeiro";
 
 // ---------------------------------------------------------------------------
 // Frases de erro
@@ -269,15 +285,242 @@ export function useSerieDaReceita(
 const FRASE_SESSAO_MUDOU =
   "Sua sessão mudou ou acabou. Entre de novo para exportar o arquivo.";
 
+const IDS_POR_CONSULTA_DE_CANCELAMENTOS = 100;
+const FRASE_CANCELAMENTOS_INCOMPLETOS =
+  "Não consegui ler todos os pedidos cancelados do período.";
+
+function dividirEmBlocos<T>(itens: readonly T[], tamanho: number): T[][] {
+  const blocos: T[][] = [];
+  for (let i = 0; i < itens.length; i += tamanho) {
+    blocos.push(itens.slice(i, i + tamanho));
+  }
+  return blocos;
+}
+
+async function lerExtratoDoIntervalo(
+  periodo: IntervaloDeDatas,
+): Promise<LinhaDoExtrato[]> {
+  const { data, error } = await supabase.rpc("fin_extrato", {
+    p_inicio: periodo.inicio,
+    p_fim: periodo.fim,
+  });
+  if (error) throw falhaDeLeitura(error, "financeiro");
+  return parseExtrato(data);
+}
+
+/**
+ * Lê os pedidos pagos e cancelados elegíveis (espelhando o CTE `cancelados` de
+ * `fin_dre`, migration 20261690000000):
+ *  - os do período entram no CSV na data do cancelamento (já descontando saídas
+ *    anteriores a essa data);
+ *  - os de períodos anteriores também são devolvidos para suprimir estornos e
+ *    devoluções concluídos depois do cancelamento (sem duplo desconto).
+ *
+ * Para saídas anteriores a `periodo.inicio`, confere apenas os pedidos do período
+ * que nasceram ou foram pagos antes dele, consultando somente colunas autorizadas
+ * de `order_refunds` e `devolucoes` (nunca `saida_registrada_em` nem
+ * `origem_saida`, que não têm SELECT de coluna para `authenticated`) e, só quando
+ * existe alguma saída potencial, chama `fin_extrato` (SECURITY DEFINER) nas
+ * fatias anteriores de até 400 dias para obter a data exata de `fin__movimentos`.
+ */
+async function lerCancelamentosParaOContador(
+  periodo: IntervaloDeDatas,
+): Promise<CancelamentoDoCsv[]> {
+  const erroIncompleto = () =>
+    new ErroDeLeituraFiscal(FRASE_CANCELAMENTOS_INCOMPLETOS);
+
+  const pedidos = await lerEmPaginasComContagem<PedidoCanceladoParaContador>(
+    async (de, ate) => {
+      const { data, count, error } = await supabase
+        .from("marketplace_orders")
+        .select(
+          "id, total, payment_status, pagamento_recebido_em, paid_at, cancelled_after_shipping, returned_to_seller_at, created_at, customer_name, canal, estorno_manual_registrado_em, updated_at",
+          { count: "exact" },
+        )
+        .eq("status", "cancelled")
+        .in("payment_status", [...STATUS_DE_PAGAMENTO_CONCLUIDO])
+        .order("id", { ascending: true })
+        .range(de, ate);
+      if (error) throw falhaDeLeitura(error, "financeiro");
+      return { data, count };
+    },
+    erroIncompleto,
+  );
+
+  // Pré-filtro barato antes de buscar histórico: só quem foi pago de verdade
+  // e não está esperando a mercadoria voltar de um envio cancelado.
+  const candidatos = pedidos.filter(
+    (p) =>
+      (p.pagamento_recebido_em !== null || p.paid_at !== null) &&
+      !(
+        p.cancelled_after_shipping === true && p.returned_to_seller_at === null
+      ),
+  );
+  if (candidatos.length === 0) return [];
+
+  const historico: HistoricoDeCancelamentoParaContador[] = [];
+  for (const bloco of dividirEmBlocos(
+    candidatos.map((p) => p.id),
+    IDS_POR_CONSULTA_DE_CANCELAMENTOS,
+  )) {
+    const linhas = await lerEmPaginasComContagem<
+      HistoricoDeCancelamentoParaContador & { id: string }
+    >(async (de, ate) => {
+      const { data, count, error } = await supabase
+        .from("marketplace_order_history")
+        .select("id, order_id, old_status, created_at", { count: "exact" })
+        .in("order_id", bloco)
+        .eq("new_status", "cancelled")
+        .order("id", { ascending: true })
+        .range(de, ate);
+      if (error) throw falhaDeLeitura(error, "financeiro");
+      return { data, count };
+    }, erroIncompleto);
+    historico.push(...linhas);
+  }
+
+  const elegiveis = resolverPedidosCancelados(candidatos, historico);
+  if (elegiveis.length === 0) return [];
+
+  // Só pedidos cancelados DENTRO do período pedido que nasceram ou foram pagos
+  // antes dele podem ter estorno/devolução realizado antes de `periodo.inicio`.
+  const candidatosComSaidaAnterior = elegiveis.filter(
+    (e) =>
+      e.dia >= periodo.inicio &&
+      e.dia <= periodo.fim &&
+      (e.diaPagamento < periodo.inicio ||
+        e.diaCriacao === null ||
+        e.diaCriacao < periodo.inicio ||
+        (e.estornado &&
+          e.diaEstornoExterno !== null &&
+          e.diaEstornoExterno < periodo.inicio)),
+  );
+  if (candidatosComSaidaAnterior.length === 0) {
+    return montarCancelamentosDoCsv(elegiveis);
+  }
+
+  const estornosConcluidos: {
+    id: string;
+    order_id: string;
+    concluido_em: string | null;
+  }[] = [];
+  const devolucoesManuais: {
+    id: string;
+    order_id: string;
+    concluida_em: string | null;
+  }[] = [];
+
+  for (const bloco of dividirEmBlocos(
+    candidatosComSaidaAnterior.map((e) => e.pedidoId),
+    IDS_POR_CONSULTA_DE_CANCELAMENTOS,
+  )) {
+    const [estornosDoBloco, devolucoesDoBloco] = await Promise.all([
+      lerEmPaginasComContagem<{
+        id: string;
+        order_id: string;
+        concluido_em: string | null;
+      }>(async (de, ate) => {
+        const { data, count, error } = await supabase
+          .from("order_refunds")
+          .select("id, order_id, concluido_em", { count: "exact" })
+          .in("order_id", bloco)
+          .eq("status", "concluido")
+          .not("concluido_em", "is", null)
+          .order("id", { ascending: true })
+          .range(de, ate);
+        if (error) throw falhaDeLeitura(error, "financeiro");
+        return { data, count };
+      }, erroIncompleto),
+      lerEmPaginasComContagem<{
+        id: string;
+        order_id: string;
+        concluida_em: string | null;
+      }>(async (de, ate) => {
+        const { data, count, error } = await supabase
+          .from("devolucoes")
+          .select("id, order_id, concluida_em", { count: "exact" })
+          .in("order_id", bloco)
+          .eq("status", "concluida")
+          .eq("reembolso_manual", true)
+          .gt("valor_reembolso", 0)
+          .order("id", { ascending: true })
+          .range(de, ate);
+        if (error) throw falhaDeLeitura(error, "financeiro");
+        return { data, count };
+      }, erroIncompleto),
+    ]);
+    estornosConcluidos.push(...estornosDoBloco);
+    devolucoesManuais.push(...devolucoesDoBloco);
+  }
+
+  const comAlgumaSaida = new Set<string>();
+  for (const e of candidatosComSaidaAnterior) {
+    if (e.estornado) comAlgumaSaida.add(e.pedidoId.toLowerCase());
+  }
+  for (const r of estornosConcluidos) {
+    comAlgumaSaida.add(r.order_id.toLowerCase());
+  }
+  for (const d of devolucoesManuais) {
+    comAlgumaSaida.add(d.order_id.toLowerCase());
+  }
+  if (comAlgumaSaida.size === 0) {
+    return montarCancelamentosDoCsv(elegiveis);
+  }
+
+  const diasAnteriores: string[] = [];
+  const incluirSeAnterior = (dia: string | null) => {
+    if (dia && dia < periodo.inicio) diasAnteriores.push(dia);
+  };
+  for (const e of candidatosComSaidaAnterior) {
+    if (!comAlgumaSaida.has(e.pedidoId.toLowerCase())) continue;
+    incluirSeAnterior(e.diaCriacao);
+    incluirSeAnterior(e.diaPagamento);
+    incluirSeAnterior(e.diaEstornoExterno);
+  }
+  for (const r of estornosConcluidos) {
+    incluirSeAnterior(diaNoFusoDaLoja(r.concluido_em));
+  }
+  for (const d of devolucoesManuais) {
+    incluirSeAnterior(diaNoFusoDaLoja(d.concluida_em));
+  }
+
+  const menorDiaAnterior = diasAnteriores.sort().at(0);
+  if (!menorDiaAnterior) {
+    return montarCancelamentosDoCsv(elegiveis);
+  }
+
+  const fatias = fatiasDeIntervalo(
+    menorDiaAnterior,
+    diaAnteriorIso(periodo.inicio),
+  );
+  const extratosAnteriores = await Promise.all(
+    fatias.map((fatia) => lerExtratoDoIntervalo(fatia)),
+  );
+  const linhasAnteriores = extratosAnteriores.flat();
+
+  const limitePorPedido = new Map<string, string>();
+  for (const e of candidatosComSaidaAnterior) {
+    const chave = e.pedidoId.toLowerCase();
+    if (comAlgumaSaida.has(chave)) {
+      limitePorPedido.set(chave, periodo.inicio);
+    }
+  }
+  const saidasAnteriores = somarSaidasAnterioresPorPedido(
+    linhasAnteriores,
+    limitePorPedido,
+  );
+  return montarCancelamentosDoCsv(elegiveis, saidasAnteriores);
+}
+
 /**
  * Lê o que o arquivo do contador precisa do período (`modo` + `referencia`, a mesma
- * referência do gerador): o extrato (`fin_extrato`, vendas e devoluções) e as guias
- * lançadas. SÓ lê, e entrega as duas leituras inteiras ou rejeita: arquivo parcial
- * nunca sai daqui.
+ * referência do gerador): o extrato (`fin_extrato`, vendas e devoluções), as guias
+ * lançadas e os pedidos pagos e cancelados (em paridade com `fin_dre`). SÓ lê, e
+ * entrega todas as leituras inteiras ou rejeita: arquivo parcial nunca sai daqui.
  *
- * CONFERÊNCIA DE SESSÃO: a tabela de guias é lida sob RLS, e uma sessão que acabou (ou
- * que trocou de conta no tablet do balcão) devolve lista VAZIA sem erro, que o arquivo
- * trataria como "esta loja não teve guia". Por isso a conta que abriu a tela
+ * CONFERÊNCIA DE SESSÃO: as tabelas lidas sob RLS devolvem lista VAZIA sem erro se
+ * a sessão acabou (ou trocou de conta no tablet do balcão), o que o arquivo trataria
+ * como "esta loja não teve guia nem cancelamento". Por isso a conta que abriu a tela
  * (`contaId`) é conferida ANTES e DEPOIS das leituras, e conta diferente, ausente ou
  * que não respondeu rejeita. Prazo de 20 s no conjunto (rede que conecta e não
  * responde não deixa o botão girando para sempre).
@@ -285,7 +528,9 @@ const FRASE_SESSAO_MUDOU =
 export async function lerLinhasParaOContador(
   periodoPedido: { readonly modo: ModoDoCsv; readonly referencia: string },
   contaId: string | null,
-): Promise<Pick<EntradaDoCsvDoContador, "extrato" | "guias">> {
+): Promise<
+  Pick<EntradaDoCsvDoContador, "extrato" | "guias" | "cancelamentos">
+> {
   // Referência torta é erro de quem chamou: lança antes de gastar rede.
   const periodo = periodoDaReferencia(
     periodoPedido.modo,
@@ -303,19 +548,13 @@ export async function lerLinhasParaOContador(
   return aguardarComPrazo(
     (async () => {
       await conferirASessao();
-      const [extrato, guias] = await Promise.all([
-        (async () => {
-          const { data, error } = await supabase.rpc("fin_extrato", {
-            p_inicio: periodo.inicio,
-            p_fim: periodo.fim,
-          });
-          if (error) throw falhaDeLeitura(error, "financeiro");
-          return parseExtrato(data);
-        })(),
+      const [extrato, guias, cancelamentos] = await Promise.all([
+        lerExtratoDoIntervalo(periodo),
         lerGuiasDoPeriodo(periodo),
+        lerCancelamentosParaOContador(periodo),
       ]);
       await conferirASessao();
-      return { extrato, guias };
+      return { extrato, guias, cancelamentos };
     })(),
     PRAZO_DA_CONSULTA_DO_PAINEL_MS,
     () => erroDeConsultaSemResposta(),
