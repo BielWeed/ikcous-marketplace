@@ -3927,6 +3927,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       </div>
       {regiaoDoAvisoDoStatus}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Guia de Controle de Pedidos"

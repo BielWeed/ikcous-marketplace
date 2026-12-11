@@ -471,6 +471,16 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
         // Mantém "0,0" até a próxima tecla, sem salvar preço zero.
         if (!zeroDecimalSemValor.current) val = "";
         rawVal = "";
+      } else if (
+        permiteNegativo &&
+        !editandoDecimal.current &&
+        rawVal === "-0.00" &&
+        (tipo ? tipo.startsWith("delete") : textoBruto.length < localVal.length)
+      ) {
+        // Apagar dígitos até zerar um valor negativo não pode prender o campo
+        // em "-0,00": fica só o sinal "-" (que o próximo Backspace apaga).
+        val = "-";
+        rawVal = "-";
       }
     }
 

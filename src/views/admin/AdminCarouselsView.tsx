@@ -1265,6 +1265,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
 
       {/* Modal de Ajuda */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title={`Como usar as ${NOMES_DO_PAINEL["admin-carousels"]}`}

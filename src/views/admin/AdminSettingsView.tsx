@@ -1560,6 +1560,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
 
       {/* Modal de Ajuda — mapa atualizado ao desenho SALÃO+PORÃO */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Guia de Configurações do Sistema"

@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { branding } from "@/config/branding";
 import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   ESPACOS_NO_INICIO_DO_EMAIL,
   apararEmailColado,
@@ -472,6 +473,27 @@ export function AuthView({
   // O oráculo que separa esse caso de "credenciais incorretas" já existia
   // antes desta issue; aqui só guardamos qual dos dois foi o motivo.
   const [emailNaoConfirmado, setEmailNaoConfirmado] = useState(false);
+
+  // No Cadastro e no Esqueci a senha do cliente, o Voltar do Android volta
+  // para Entrar sem apagar o e-mail em vez de sair de /auth. Fica desligado na
+  // recuperação vinda do painel (onde o Voltar retorna ao login do painel), no
+  // link de nova senha e nas telas de confirmação já concluídas.
+  const origemPainel =
+    new URLSearchParams(globalThis.location.search).get("origem") === "painel";
+  const voltarParaEntrar =
+    !showConfirmation &&
+    !isPasswordRecovery &&
+    (viewMode === "signup" || (viewMode === "forgot" && !origemPainel));
+  useVoltarFechaAFolha(
+    voltarParaEntrar,
+    () => {
+      setLoginError(null);
+      setEmailNaoConfirmado(false);
+      setAvisoDoLink(null);
+      setViewMode("login");
+    },
+    true,
+  );
   const [reenviandoConfirmacao, setReenviandoConfirmacao] = useState(false);
   const reenvioConfirmacaoEmCurso = useRef(false);
   // O formulário e o reenvio da recuperação usam a mesma trava por endereço.

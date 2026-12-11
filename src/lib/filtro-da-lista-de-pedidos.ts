@@ -75,9 +75,7 @@ export function fimDoDiaDaLoja(dia: string | undefined): string | undefined {
  * normalizados. Continua literal em memória; só a chamada da RPC escapa LIKE.
  */
 export function termoDeBuscaDoPedido(termo: string | undefined): string {
-  return normalizarTextoDeBuscaDoPainel(
-    (termo ?? "").trim().replace(/^#\s*/, ""),
-  );
+  return normalizarTextoDeBuscaDoPainel(termo ?? "").replace(/^#\s*/, "");
 }
 
 function emMilissegundos(valor: string | undefined): number | undefined {

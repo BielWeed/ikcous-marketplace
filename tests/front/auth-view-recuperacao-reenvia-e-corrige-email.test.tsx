@@ -134,6 +134,9 @@ describe("AuthView — recuperação: reenviar, spam e corrigir o e-mail", () =>
     const urlAnterior = globalThis.location.href;
     const estadoAnterior = globalThis.history.state;
     const navegar = vi.fn();
+    // Casos anteriores deixam um history.back() a caminho (o Voltar devolve a
+    // entrada própria); aqui a URL é a prova, então ele chega antes.
+    await act(async () => new Promise((pronto) => setTimeout(pronto, 60)));
     const abrir = async (chave: string, url: string) => {
       navegar.mockClear();
       globalThis.history.replaceState(null, "", url);

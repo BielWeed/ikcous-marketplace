@@ -1105,6 +1105,7 @@ export const AdminQAView = memo(function AdminQAView({
 
       {/* Modal de Ajuda */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Como funcionam as perguntas"

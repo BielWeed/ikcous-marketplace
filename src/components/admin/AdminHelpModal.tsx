@@ -1,4 +1,5 @@
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import type { LucideIcon } from "lucide-react";
 import type React from "react";
 
@@ -8,6 +9,8 @@ interface AdminHelpModalProps {
   title: string;
   children: React.ReactNode;
   icon?: LucideIcon;
+  /** Ligar onde a tela não trata o Voltar desta ajuda por conta própria. */
+  fecharAoVoltar?: boolean;
 }
 
 /**
@@ -23,7 +26,10 @@ export function AdminHelpModal({
   title,
   children,
   icon,
+  fecharAoVoltar = false,
 }: AdminHelpModalProps) {
+  useVoltarFechaAFolha(isOpen && fecharAoVoltar, onClose, true);
+
   return (
     <FolhaDoPainel
       aberta={isOpen}

@@ -1,4 +1,15 @@
 {
+  "1.5.295": {
+    "titulo": "Botão voltar e financeiro",
+    "novidades": [],
+    "correcoes": [
+      "O botão voltar não perde mais o que foi digitado no cadastro nem passa por telas repetidas depois de uma compra.",
+      "Na ajuda do painel e na política de privacidade, o voltar fecha só a janela.",
+      "No financeiro, salvar logo depois de digitar grava o valor que está na tela e a tela mostra o campo que falta.",
+      "A busca do painel funciona com texto colado de outros aplicativos."
+    ],
+    "melhorias": []
+  },
   "1.5.294": {
     "titulo": "Preço certo antes de cobrar",
     "novidades": [],

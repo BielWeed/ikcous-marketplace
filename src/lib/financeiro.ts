@@ -1438,17 +1438,16 @@ export function situacaoDoVencimento(
 }
 
 /**
- * Estorno em andamento não é conta atrasada: o vencimento dele é só o dia em
- * que o pedido de estorno foi criado (a Visão já o tira do "vencido").
+ * Estorno em andamento nunca tem vencimento a cumprir: a data dele é só o dia
+ * em que o pedido de estorno foi criado, então não entra em "Vencidos",
+ * "Vencem hoje" nem "Próximos 7 dias".
  */
 export function situacaoDoPrevisto(
   item: Pick<LancamentoPrevisto, "vencimento" | "origem">,
   hoje: DataIso,
 ): SituacaoDoVencimento {
-  const situacao = situacaoDoVencimento(item.vencimento, hoje);
-  return situacao === "vencido" && item.origem === "estorno"
-    ? "andamento"
-    : situacao;
+  if (item.origem === "estorno") return "andamento";
+  return situacaoDoVencimento(item.vencimento, hoje);
 }
 
 export function textoDoVencimento(

@@ -77,6 +77,7 @@ import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { consultarSituacaoDoCaixa } from "@/lib/situacao-do-caixa";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { linkWhatsappDoClienteDoBalcao } from "@/lib/whatsapp-do-cliente";
 import type { View } from "@/types";
 import { Keyboard, ScanBarcode, Search } from "lucide-react";
@@ -567,7 +568,7 @@ export function AdminPdvView({
     const { data, error } = await aguardarComPrazo(
       Promise.resolve(
         supabase.rpc("get_admin_products_paged", {
-          p_search: termo,
+          p_search: textoSemControlesDeDirecao(termo).trim(),
           p_category: "all",
           p_status: "active",
           p_stock: "all",

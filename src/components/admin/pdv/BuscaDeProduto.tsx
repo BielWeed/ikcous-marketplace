@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import type { AcaoDaVenda, ItemDoCupom } from "@/hooks/useVendaPresencial";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
 import {
@@ -311,7 +312,8 @@ export function BuscaDeProduto({
     setTermoDeBusca(valor);
     // Menos de duas letras mostra a lista base do banco. Se ela já está
     // na tela (ou a caminho), a guarda abaixo evita repetir a consulta.
-    const termoLimpo = valor.trim().length < 2 ? "" : valor.trim();
+    const aparado = textoSemControlesDeDirecao(valor).trim();
+    const termoLimpo = aparado.length < 2 ? "" : aparado;
     // O campo entrega o texto de novo quando PERDE O FOCO. No celular o toque
     // em "Mostrar mais" tira o foco do campo antes do clique: refazer aqui a
     // busca do termo que já está na tela (ou a caminho) travava o botão no

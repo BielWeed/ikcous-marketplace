@@ -22,6 +22,7 @@ export function ExplicacaoDoRelatorio({
         <Info className="size-4" aria-hidden="true" />
       </button>
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={aberta}
         onClose={() => setAberta(false)}
         title={titulo}

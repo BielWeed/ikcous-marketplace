@@ -1579,6 +1579,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
       {/* Modal de Ajuda */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Guia de Moderação de Avaliações"
