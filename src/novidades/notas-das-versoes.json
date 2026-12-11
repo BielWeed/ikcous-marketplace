@@ -1,4 +1,12 @@
 {
+  "1.5.299": {
+    "titulo": "Caixa fechado protegido",
+    "novidades": [],
+    "correcoes": [
+      "Desfazer um recebimento em dinheiro de um caixa já fechado agora é recusado, e o aviso diz o que fazer, sem criar falta falsa no caixa."
+    ],
+    "melhorias": []
+  },
   "1.5.298": {
     "titulo": "Datas e loja em manutenção",
     "novidades": [],
