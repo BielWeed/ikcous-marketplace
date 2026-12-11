@@ -6,6 +6,7 @@ import {
   EstadoVazioDoCrm,
 } from "@/components/admin/crm/PecasDoCrm";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
+import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import {
   estadoDasVisitas,
   formatarInteiro,
@@ -234,7 +235,12 @@ function Pipeline({
                 <li key={etapa.status}>
                   <button
                     type="button"
-                    onClick={() => onNavigate("admin-orders")}
+                    onClick={() => {
+                      // Pedidos guarda o filtro da última visita; sem este recado a
+                      // fila tocada abriria atrás de um "Cancelados" ou de uma busca antiga.
+                      pedirPedidosSemFiltroAntigo();
+                      onNavigate("admin-orders");
+                    }}
                     className={cn(
                       CLICAVEL_DO_CRM,
                       "flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left",

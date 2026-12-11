@@ -154,3 +154,36 @@ it("sem dados da visão, nenhum dos atalhos aparece", async () => {
   await montar(null);
   expect(botao("Ver bons clientes sumindo")).toBeUndefined();
 });
+
+const soSumindo = lerVisaoDoCrm({
+  ...base,
+  segmentos: [
+    { segmento: "em_risco", clientes: 0, receita: 0 },
+    { segmento: "nao_pode_perder", clientes: 3, receita: 2200 },
+  ],
+})!;
+
+it("só 'Bons clientes sumindo' tem gente: o atalho do cartão abre esse grupo, sem lista vazia", async () => {
+  const aoVerSegmento = await montar(soSumindo);
+  expect(botao("Ver quem pode não voltar")).toBeUndefined();
+  const unico = botoes().filter(
+    (b) => texto(b) === "Ver bons clientes sumindo",
+  );
+  // O cartão faz o papel do aviso: não aparecem dois botões iguais.
+  expect(unico).toHaveLength(1);
+  act(() => unico[0]!.click());
+  expect(aoVerSegmento).toHaveBeenCalledTimes(1);
+  expect(aoVerSegmento).toHaveBeenLastCalledWith("nao_pode_perder");
+});
+
+it("sem nenhum dos dois grupos com gente, o atalho continua em 'Podem não voltar'", async () => {
+  const semGente = lerVisaoDoCrm({
+    ...base,
+    segmentos: [{ segmento: "em_risco", clientes: 0, receita: 0 }],
+  })!;
+  const aoVerSegmento = await montar(semGente);
+  const primeiro = botao("Ver quem pode não voltar");
+  expect(primeiro).toBeTruthy();
+  act(() => primeiro!.click());
+  expect(aoVerSegmento).toHaveBeenLastCalledWith("em_risco");
+});
