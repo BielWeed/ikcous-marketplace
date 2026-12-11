@@ -132,7 +132,7 @@ describe("definirCargo: cada erro", () => {
     });
   });
 
-  it("22023 (cargo inválido): mensagem do servidor", async () => {
+  it("22023 (cargo inválido com termos técnicos): vira frase genérica", async () => {
     h.rpc.mockResolvedValue({
       data: null,
       error: {
@@ -143,7 +143,8 @@ describe("definirCargo: cada erro", () => {
     expect(await definirCargo(ID, "admin")).toMatchObject({
       ok: false,
       codigo: "22023",
-      mensagem: "Cargo inválido: informe a pessoa e use admin ou customer.",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
     });
   });
 
@@ -231,6 +232,57 @@ describe("definirCargo: cada erro", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.mensagem.length).toBeGreaterThan(10);
   });
+
+  it.each([
+    "JWT expired",
+    "function public.definir_cargo(uuid, text) does not exist",
+    "permission denied for table profiles",
+    "invalid input syntax for type uuid",
+    "PGRST301: token inválido",
+    "new row violates check constraint profiles_role_check",
+  ])("erro técnico do banco (%s) vira frase genérica", async (msg) => {
+    h.rpc.mockResolvedValue({
+      data: null,
+      error: { code: "42501", message: msg },
+    });
+    expect(await definirCargo(ID, "admin")).toEqual({
+      ok: false,
+      codigo: "42501",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
+    });
+  });
+
+  it("texto em português limpo do banco continua repassado", async () => {
+    h.rpc.mockResolvedValue({
+      data: null,
+      error: {
+        code: "42501",
+        message: "Esta conta não pode receber acesso de administrador agora.",
+      },
+    });
+    expect(await definirCargo(ID, "admin")).toEqual({
+      ok: false,
+      codigo: "42501",
+      mensagem: "Esta conta não pode receber acesso de administrador agora.",
+    });
+  });
+
+  it.each(["", "   "])(
+    "mensagem vazia (%j) devolve a frase genérica",
+    async (msg) => {
+      h.rpc.mockResolvedValue({
+        data: null,
+        error: { code: "XX000", message: msg },
+      });
+      expect(await definirCargo(ID, "admin")).toEqual({
+        ok: false,
+        codigo: "XX000",
+        mensagem:
+          "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
+      });
+    },
+  );
 });
 
 // Rede que conecta e não responde (r63-b, achado 15): sem prazo, a janela de

@@ -297,7 +297,7 @@ describe("Dashboard CRM", () => {
       );
     await act(async () => desenhar());
     await esperarAte(
-      () => !!hospedeiro.querySelector('[aria-label="Seções do CRM"]'),
+      () => !!hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
     );
     await act(async () => botao(hospedeiro, "7 dias").click());
     await act(async () => botao(hospedeiro, "Clientes").click());
@@ -377,7 +377,7 @@ describe("Dashboard CRM", () => {
     // Navegar para outra seção encerra esta visita; uma abertura nova começa limpa.
     await act(async () => navegar("admin-coupons"));
     await esperarAte(
-      () => !hospedeiro.querySelector('[aria-label="Seções do CRM"]'),
+      () => !hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
     );
     await act(async () => navegar("admin-crm"));
     expect(
@@ -482,7 +482,7 @@ describe("Dashboard CRM", () => {
       );
     await act(async () => desenhar());
     await esperarAte(
-      () => !!hospedeiro.querySelector('[aria-label="Seções do CRM"]'),
+      () => !!hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
     );
     await act(async () => botao(hospedeiro, "Clientes").click());
     await esperarAte(() => texto(hospedeiro).includes("Ana Souza"));
@@ -491,7 +491,7 @@ describe("Dashboard CRM", () => {
     await esperarAte(() => texto(hospedeiro).includes("Voltar da ficha"));
     // O CRM segue montado (guarda aba e página), só que escondido.
     expect(
-      hospedeiro.querySelector('[aria-label="Seções do CRM"]'),
+      hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
     ).not.toBeNull();
 
     // Deixa assentar a carga de entrada das telas (o dublê de analytics muda
@@ -535,15 +535,19 @@ describe("Dashboard CRM", () => {
       );
     await act(async () => desenhar());
     await esperarAte(
-      () => !!hospedeiro.querySelector('[aria-label="Seções do CRM"]'),
+      () => !!hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
     );
     await act(async () => navegar("admin-customers"));
     await esperarAte(() => texto(hospedeiro).includes("Clientes fictícios"));
-    expect(hospedeiro.querySelector('[aria-label="Seções do CRM"]')).toBeNull();
+    expect(
+      hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
+    ).toBeNull();
     await act(async () => navegar("admin-user-detail"));
     await esperarAte(() => texto(hospedeiro).includes("Voltar da ficha"));
     // Esta ficha não veio do CRM: o CRM não pode reaparecer escondido nem ser o destino.
-    expect(hospedeiro.querySelector('[aria-label="Seções do CRM"]')).toBeNull();
+    expect(
+      hospedeiro.querySelector('[aria-label="Seções dos relatórios"]'),
+    ).toBeNull();
     await act(async () => botao(hospedeiro, "Voltar da ficha").click());
     expect(voltarAntigo).toHaveBeenCalledTimes(1);
     expect(tela).not.toBe("admin-crm");

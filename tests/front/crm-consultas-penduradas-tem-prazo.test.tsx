@@ -155,7 +155,7 @@ describe("CRM — consulta pendurada tem prazo", () => {
     await passar(20_000); // o prazo estoura
 
     expect(ultimo.carregando).toBe(false);
-    expect(ultimo.erro).toContain("carregar o CRM");
+    expect(ultimo.erro).toContain("carregar os relatórios");
     expect(ultimo.visao).toBeNull();
 
     // A trava de "consulta em voo" foi solta: voltar ao app (30 s depois do

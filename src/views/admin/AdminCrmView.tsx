@@ -196,7 +196,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
   const estavaOfflineRef = useRef(isOffline);
   useEffect(() => {
     if (estavaOfflineRef.current && !isOffline && ativo) {
-      toast.success("Conexão restabelecida. Atualizando o CRM...", {
+      toast.success("Conexão restabelecida. Atualizando os relatórios...", {
         icon: "⚡",
       });
       sincronizar();
@@ -249,7 +249,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
               onClick={sincronizar}
               data-relatorios-sincronizar=""
               className="group flex min-h-11 min-w-11 items-center justify-center gap-3 rounded-full border border-solid border-admin-border bg-admin-surface p-2 transition-all hover:bg-admin-raised disabled:opacity-50 sm:px-4"
-              aria-label="Sincronizar os números do CRM"
+              aria-label="Sincronizar os números dos relatórios"
             >
               <RefreshCw
                 className={cn(
@@ -314,7 +314,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
         >
           <div
             role="tablist"
-            aria-label="Seções do CRM"
+            aria-label="Seções dos relatórios"
             className={cn(
               SUPERFICIE_DO_CRM,
               "mx-4 grid grid-cols-4 gap-1 rounded-[18px] p-1 sm:mx-6 lg:mx-0 lg:flex lg:w-auto",

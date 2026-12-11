@@ -136,7 +136,7 @@ describe("CRM — lista de clientes e visitas do funil", () => {
 
   async function sincronizar() {
     const botao = hospedeiro.querySelector<HTMLButtonElement>(
-      'button[aria-label="Sincronizar os números do CRM"]',
+      'button[aria-label="Sincronizar os números dos relatórios"]',
     );
     expect(botao).toBeTruthy();
     expect(botao?.disabled).toBe(false);

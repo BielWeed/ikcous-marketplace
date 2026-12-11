@@ -2276,7 +2276,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     toast.success("Contraste otimizado com sucesso!", {
       icon: "⚡",
       description:
-        "Ajustamos a opacidade do overlay e cores dos textos para o padrão WCAG.",
+        "Escurecemos o fundo e ajustamos as cores para o texto ficar fácil de ler.",
     });
   };
 
@@ -3971,8 +3971,11 @@ export const AdminBannersView = memo(function AdminBannersView({
                               {schedulingConflicts.activeCount > 0 && (
                                 <p className="text-sm">
                                   Neste período:{" "}
-                                  {schedulingConflicts.activeCount} banners
-                                  ligados neste setor.{" "}
+                                  {schedulingConflicts.activeCount}{" "}
+                                  {schedulingConflicts.activeCount === 1
+                                    ? "banner ligado"
+                                    : "banners ligados"}{" "}
+                                  neste setor.{" "}
                                   {schedulingConflicts.list
                                     .map((b) => b.title || "Sem título")
                                     .join(", ")}

@@ -1,4 +1,15 @@
 {
+  "1.5.300": {
+    "titulo": "Textos mais claros no painel",
+    "novidades": [],
+    "correcoes": [
+      "Em Relatórios, o aviso de quem pediu e não pagou concorda com o número (1 cliente, vários clientes).",
+      "Os avisos de Relatórios falam em \"relatórios\", sem a sigla CRM.",
+      "Nos banners, os avisos de contraste e de datas ficam em português claro.",
+      "Ao mudar o acesso de administrador, um erro técnico não aparece mais cru: a mensagem pede para tentar de novo."
+    ],
+    "melhorias": []
+  },
   "1.5.299": {
     "titulo": "Caixa fechado protegido",
     "novidades": [],
