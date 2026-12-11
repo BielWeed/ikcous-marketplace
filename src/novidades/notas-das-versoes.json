@@ -1,4 +1,15 @@
 {
+  "1.5.297": {
+    "titulo": "Pagamento, avisos e perguntas",
+    "novidades": [],
+    "correcoes": [
+      "Ao ligar o pagamento pelo app, o celular da cliente reconhece na hora, sem precisar fechar a loja.",
+      "Um pedido recusado não prende mais a compra: a cliente ajusta e envia de novo.",
+      "O convite de notificações só aparece quando funciona, e os avisos não cobrem a compra.",
+      "Perguntas e avaliações não perdem a resposta nem ficam carregando com internet fraca."
+    ],
+    "melhorias": []
+  },
   "1.5.296": {
     "titulo": "Teclado, notificações e primeiros passos",
     "novidades": [],

@@ -206,8 +206,8 @@ describe("useReviews — DELETE em tempo real fora das 20 carregadas invalida e 
     function Sonda() {
       const r = useReviews();
       const rRef = useRef(r);
-      rRef.current = r;
       useEffect(() => {
+        rRef.current = r;
         api = r;
       });
       useEffect(() => {
@@ -217,7 +217,6 @@ describe("useReviews — DELETE em tempo real fora das 20 carregadas invalida e 
             silencioso: true,
           });
         }, productId);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
       return null;
     }

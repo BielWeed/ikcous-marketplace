@@ -181,8 +181,8 @@ describe("useQuestions — pergunta enviada durante leitura em voo recebe respos
     function Sonda() {
       const q = useQuestions(productId);
       const qRef = useRef(q);
-      qRef.current = q;
       useEffect(() => {
+        qRef.current = q;
         api = q;
       });
       useEffect(() => {
@@ -191,7 +191,6 @@ describe("useQuestions — pergunta enviada durante leitura em voo recebe respos
           desinscrever?.();
           desinscrever = null;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
       return null;
     }
