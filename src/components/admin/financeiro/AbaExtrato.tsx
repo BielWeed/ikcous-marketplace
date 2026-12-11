@@ -152,11 +152,13 @@ function LinhaDoExtratoItem({
 function CabecalhoDoDia({
   grupo,
   hoje,
+  diaPorExtenso,
   comSaldoPorDia,
   comFiltroDeTipo,
 }: {
   readonly grupo: DiaDoExtrato;
   readonly hoje: DataIso;
+  readonly diaPorExtenso: string;
   /** A tela sabe reconstruir o saldo por dia (conta escolhida, período até hoje). */
   readonly comSaldoPorDia: boolean;
   readonly comFiltroDeTipo?: boolean;
@@ -164,7 +166,7 @@ function CabecalhoDoDia({
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pb-2 pt-4 lg:border-b lg:border-admin-border lg:pb-3">
       <h3 className="min-w-0 text-base font-bold text-white">
-        {tituloDoDia(grupo.dia, hoje, formatarDiaPorExtenso(grupo.dia))}
+        {tituloDoDia(grupo.dia, hoje, diaPorExtenso)}
       </h3>
       <p className="flex flex-wrap items-baseline justify-end gap-x-3 text-sm text-zinc-400">
         {/* Com a frase longa do filtro, o texto quebra linha; o valor, não. */}
@@ -313,6 +315,12 @@ export function AbaExtrato({
     extrato.erro && (!extrato.dados || extrato.dados.length === 0)
       ? extrato.erro
       : null;
+  const anoAtual = hoje.slice(0, 4);
+  const cruzaAnos =
+    (intervalo !== null &&
+      intervalo.inicio.slice(0, 4) !== intervalo.fim.slice(0, 4)) ||
+    (grupos.length > 1 &&
+      grupos.some((g) => g.dia.slice(0, 4) !== grupos[0].dia.slice(0, 4)));
 
   return (
     <div className="flex min-w-0 flex-col gap-4 lg:gap-5">
@@ -443,32 +451,42 @@ export function AbaExtrato({
                 aria-label={`${quantidade} ${quantidade === 1 ? "lançamento" : "lançamentos"}`}
                 className="flex flex-col gap-3"
               >
-                {desenhados.map(({ grupo, linhas }) => (
-                  <section
-                    key={grupo.dia}
-                    aria-label={formatarDiaPorExtenso(grupo.dia)}
-                    className={cn(CLASSE_CARTAO_DA_LISTA, "px-4 pb-1 lg:px-6")}
-                  >
-                    <CabecalhoDoDia
-                      grupo={grupo}
-                      hoje={hoje}
-                      comSaldoPorDia={saldoAtual !== null}
-                      comFiltroDeTipo={filtro !== "todos"}
-                    />
-                    <ul className="flex flex-col">
-                      {linhas.map((linha) => (
-                        <LinhaDoExtratoItem
-                          key={linha.id}
-                          linha={linha}
-                          contaFiltrada={contaFiltrada}
-                          aoAbrir={(l) =>
-                            abrirFolha({ tipo: "detalhe", linha: l })
-                          }
-                        />
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+                {desenhados.map(({ grupo, linhas }) => {
+                  const diaPorExtenso = formatarDiaPorExtenso(
+                    grupo.dia,
+                    cruzaAnos || grupo.dia.slice(0, 4) !== anoAtual,
+                  );
+                  return (
+                    <section
+                      key={grupo.dia}
+                      aria-label={diaPorExtenso}
+                      className={cn(
+                        CLASSE_CARTAO_DA_LISTA,
+                        "px-4 pb-1 lg:px-6",
+                      )}
+                    >
+                      <CabecalhoDoDia
+                        grupo={grupo}
+                        hoje={hoje}
+                        diaPorExtenso={diaPorExtenso}
+                        comSaldoPorDia={saldoAtual !== null}
+                        comFiltroDeTipo={filtro !== "todos"}
+                      />
+                      <ul className="flex flex-col">
+                        {linhas.map((linha) => (
+                          <LinhaDoExtratoItem
+                            key={linha.id}
+                            linha={linha}
+                            contaFiltrada={contaFiltrada}
+                            aoAbrir={(l) =>
+                              abrirFolha({ tipo: "detalhe", linha: l })
+                            }
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
               </div>
               {faltam > 0 ? (
                 <button

@@ -6,8 +6,8 @@
 import type { ReactNode } from "react";
 
 import {
+  ehDataIso,
   formatarDataCurta,
-  formatarDataHora,
   formatarHora,
   hojeEmSaoPaulo,
   paraCentavos,
@@ -18,6 +18,7 @@ import {
   tomDoValor,
 } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
+import type { DataIso } from "@/types/financeiro";
 import {
   CLASSE_BOTAO_PRIMARIO,
   Dinheiro,
@@ -108,48 +109,62 @@ export function classeDoValorDoHeroi(valor: number, ocultos: boolean): string {
 // Instantes (hora da loja)
 // ---------------------------------------------------------------------------
 
-/** "26/09" e "09:12" de um instante; `null` quando a data não se lê. */
+/** Dia ISO ("2026-09-26") e hora ("09:12") em Brasília; `null` se não se lê. */
 function partesDoInstante(
   instante: string | null | undefined,
-): { readonly dia: string; readonly hora: string } | null {
-  const [dia, hora] = formatarDataHora(instante).split(/,?\s+/);
-  return dia && hora ? { dia, hora } : null;
+): { readonly diaIso: DataIso; readonly hora: string } | null {
+  if (!instante || ehDataIso(instante)) return null;
+  const data = new Date(instante);
+  if (Number.isNaN(data.getTime())) return null;
+  return {
+    diaIso: hojeEmSaoPaulo(data),
+    hora: formatarHora(instante),
+  };
 }
 
-/** Só a hora se foi hoje; senão dia e hora (o caixa pode passar da meia-noite). */
+/** Só a hora se foi hoje; senão dia e hora (com /AA se outro ano). */
 export function quandoCurto(instante: string | null | undefined): string {
   const partes = partesDoInstante(instante);
   if (!partes) return "—";
-  return partes.dia === formatarDataCurta(hojeEmSaoPaulo())
-    ? formatarHora(instante)
-    : `${partes.dia}, ${partes.hora}`;
+  const hoje = hojeEmSaoPaulo();
+  if (partes.diaIso === hoje) return partes.hora;
+  const mostrarAno = partes.diaIso.slice(0, 4) !== hoje.slice(0, 4);
+  return `${formatarDataCurta(partes.diaIso, mostrarAno)}, ${partes.hora}`;
 }
 
-/** "hoje às 19:02" ou "em 25/09 às 19:02"; `null` quando a data não se lê. */
+/** "hoje às 19:02" ou "em 25/09 às 19:02" (com /AA se outro ano); `null` se inválida. */
 export function quandoPorExtenso(
   instante: string | null | undefined,
 ): string | null {
   const partes = partesDoInstante(instante);
   if (!partes) return null;
-  return partes.dia === formatarDataCurta(hojeEmSaoPaulo())
-    ? `hoje às ${partes.hora}`
-    : `em ${partes.dia} às ${partes.hora}`;
+  const hoje = hojeEmSaoPaulo();
+  if (partes.diaIso === hoje) return `hoje às ${partes.hora}`;
+  const mostrarAno = partes.diaIso.slice(0, 4) !== hoje.slice(0, 4);
+  return `em ${formatarDataCurta(partes.diaIso, mostrarAno)} às ${partes.hora}`;
 }
 
-/** "21/10 · 08:00 – 18:30" (ou com a data do fim, se virou o dia). */
+/** "21/10 · 08:00 – 18:30" (com data do fim se virou o dia; com /AA se outro ano ou cruzar anos). */
 export function periodoDaSessao(
   abertoEm: string,
   fechadoEm: string | null,
 ): string {
   const abertura = partesDoInstante(abertoEm);
   if (!abertura) return "—";
-  const inicio = `${abertura.dia} · ${abertura.hora}`;
+  const anoAtual = hojeEmSaoPaulo().slice(0, 4);
+  const fim = fechadoEm ? partesDoInstante(fechadoEm) : null;
+  const cruzaAnos =
+    fim !== null && abertura.diaIso.slice(0, 4) !== fim.diaIso.slice(0, 4);
+  const mostrarAnoAbertura =
+    cruzaAnos || abertura.diaIso.slice(0, 4) !== anoAtual;
+  const inicio = `${formatarDataCurta(abertura.diaIso, mostrarAnoAbertura)} · ${abertura.hora}`;
   if (!fechadoEm) return `${inicio} – em aberto`;
-  const fim = partesDoInstante(fechadoEm);
   if (!fim) return inicio;
-  return fim.dia === abertura.dia
-    ? `${inicio} – ${fim.hora}`
-    : `${inicio} – ${fim.dia} · ${fim.hora}`;
+  if (fim.diaIso === abertura.diaIso) {
+    return `${inicio} – ${fim.hora}`;
+  }
+  const mostrarAnoFim = cruzaAnos || fim.diaIso.slice(0, 4) !== anoAtual;
+  return `${inicio} – ${formatarDataCurta(fim.diaIso, mostrarAnoFim)} · ${fim.hora}`;
 }
 
 // ---------------------------------------------------------------------------
