@@ -809,6 +809,9 @@ describe("StoreContext.updateConfig — não declara sucesso sem conferir o reto
       // Só leitura: o updateConfig NÃO os manda (a comparação abaixo cobra).
       entregaLocalLiberada: true,
       pagamentoNaEntregaLiberado: true,
+      // Somente leitura do banco: o updateConfig nao os manda.
+      pagamentoOnline: true,
+      mpPublicKey: "x",
     };
 
     await act(async () => {

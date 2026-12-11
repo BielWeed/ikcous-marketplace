@@ -35,12 +35,72 @@ const CONFIGURACAO_FECHADA: ConfiguracaoDaLoja = {
   manutencao: false,
 };
 
+// Valores confirmados pelo BANCO nesta sessão (`v_store_config`/`store_config`,
+// lidos pelo StoreContext). Sobrepõem a ficha do HTML (que pode vir do cache
+// do service worker) só para `pagamentoOnline` e `mpPublicKey`; ausente = vale
+// a ficha (ou falha fechada em produção sem ficha).
+let pagamentoOnlineDoBanco: boolean | undefined;
+let mpPublicKeyDoBanco: string | null | undefined;
+const ouvintesDaConfiguracao = new Set<() => void>();
+
 /** Env DEFINIDA e vazia ("") atravessa `?? null` sem virar `null` — viola o
  * contrato (string não vazia ou `null`). Normaliza: vazia (depois de trim) →
  * `null`, valor com conteúdo → o valor trimado. */
 function stringNaoVaziaOuNull(valor: string | undefined): string | null {
   const normalizado = valor?.trim();
   return normalizado ? normalizado : null;
+}
+
+/**
+ * Propaga `pagamento_online` e `mp_public_key` confirmados por leitura viva do
+ * banco. Falha fechada: ignora tipos inválidos (nunca liga pagamento sem
+ * booleano `true` real) e normaliza chave vazia para `null`.
+ */
+export function atualizarPagamentoDaLojaPeloBanco(atualizacao: {
+  readonly pagamentoOnline?: unknown;
+  readonly mpPublicKey?: unknown;
+}): void {
+  let mudou = false;
+  if (typeof atualizacao.pagamentoOnline === "boolean") {
+    if (pagamentoOnlineDoBanco !== atualizacao.pagamentoOnline) {
+      pagamentoOnlineDoBanco = atualizacao.pagamentoOnline;
+      mudou = true;
+    }
+  }
+  if (
+    atualizacao.mpPublicKey === null ||
+    typeof atualizacao.mpPublicKey === "string"
+  ) {
+    const normalizada =
+      typeof atualizacao.mpPublicKey === "string"
+        ? stringNaoVaziaOuNull(atualizacao.mpPublicKey)
+        : null;
+    if (mpPublicKeyDoBanco !== normalizada) {
+      mpPublicKeyDoBanco = normalizada;
+      mudou = true;
+    }
+  }
+  if (mudou) {
+    for (const ouvinte of ouvintesDaConfiguracao) ouvinte();
+  }
+}
+
+export function assinarConfiguracaoDaLoja(ouvinte: () => void): () => void {
+  ouvintesDaConfiguracao.add(ouvinte);
+  return () => {
+    ouvintesDaConfiguracao.delete(ouvinte);
+  };
+}
+
+/** Só para teste: volta a leitura à ficha do HTML / ambiente de build. */
+export function esquecerPagamentoDaLojaDoBanco(): void {
+  const tinhaAlgo =
+    pagamentoOnlineDoBanco !== undefined || mpPublicKeyDoBanco !== undefined;
+  pagamentoOnlineDoBanco = undefined;
+  mpPublicKeyDoBanco = undefined;
+  if (tinhaAlgo) {
+    for (const ouvinte of ouvintesDaConfiguracao) ouvinte();
+  }
 }
 
 function configuracaoDoAmbienteDeBuild(): ConfiguracaoDaLoja {
@@ -58,13 +118,30 @@ function configuracaoDoAmbienteDeBuild(): ConfiguracaoDaLoja {
 
 export function lerConfiguracaoDaLoja(): ConfiguracaoDaLoja {
   const ficha = lerFichaDaLoja();
-  if (ficha) return ficha.configuracao;
-
   // Sem ficha: só em DEV (build local, sem porteiro na frente) o valor
   // assado do ambiente é aceito. Em produção, falha fechada.
-  return import.meta.env.DEV
-    ? configuracaoDoAmbienteDeBuild()
-    : CONFIGURACAO_FECHADA;
+  const base = ficha
+    ? ficha.configuracao
+    : import.meta.env.DEV
+      ? configuracaoDoAmbienteDeBuild()
+      : CONFIGURACAO_FECHADA;
+
+  if (
+    pagamentoOnlineDoBanco === undefined &&
+    mpPublicKeyDoBanco === undefined
+  ) {
+    return base;
+  }
+
+  return {
+    ...base,
+    ...(pagamentoOnlineDoBanco !== undefined
+      ? { pagamentoOnline: pagamentoOnlineDoBanco }
+      : {}),
+    ...(mpPublicKeyDoBanco !== undefined
+      ? { mpPublicKey: mpPublicKeyDoBanco }
+      : {}),
+  };
 }
 
 /** Falha fechada por desenho: só `true` liga o checkout online. */

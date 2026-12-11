@@ -487,6 +487,11 @@ export interface StoreConfig {
   // leitura publica; o painel deriva das datas acima). Ausente = liberado.
   entregaLocalLiberada?: boolean;
   pagamentoNaEntregaLiberado?: boolean;
+  // 20261150000000: espelho vivo de `v_store_config` (`pagamento_online` e
+  // `mp_public_key`), para não congelar na ficha velha do HTML em cache.
+  // Ausente = leitura do banco ainda não chegou ou falhou (vale a ficha).
+  pagamentoOnline?: boolean;
+  mpPublicKey?: string | null;
 }
 
 /** As 5 estratégias de `store_config.national_shipping_strategy` — mesmos nomes do CHECK da migration 20261171000000. */
