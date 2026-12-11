@@ -7,6 +7,8 @@
 // banco. Valor estranho já gravado (dado antigo, edição por fora) vira "sem
 // atalho", nunca um link perigoso.
 
+import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
+
 export const LIMITE_DO_NOME = 80;
 export const LIMITE_DA_CIDADE = 80;
 export const LIMITE_DAS_OBSERVACOES = 500;
@@ -302,19 +304,17 @@ export function validarFornecedor(
 }
 
 /**
- * `https://wa.me/55...` — sem país (até 11 números) ganha 55; com país fica como está.
- * Zeros à esquerda (o zero antigo de operadora/DDD, "(011) 90000-0000") saem só do LINK;
- * o número salvo no banco não muda. Só números do Brasil ou já com 55 são suportados.
+ * `https://wa.me/55...` — exige valor já válido na regra do banco (10 a 13
+ * dígitos) e delega a normalização para `linkWhatsappDoCliente` (tira zero
+ * de tronco/operadora como `015 11 3333-4444`, põe 55 em 10-11 dígitos e
+ * preserva números já com DDI). O número salvo no banco não muda.
  */
 export function linkDoWhatsapp(
   valor: string | null | undefined,
 ): string | null {
   if (typeof valor !== "string" || !SO_NUMEROS_DO_BANCO.test(valor))
     return null;
-  const nacional = valor.replace(/^0+/, "");
-  // Telefone do Brasil com DDD tem no mínimo 10 números; menos que isso, depois de tirar os zeros, não é número.
-  if (nacional.length < 10) return null;
-  return `https://wa.me/${nacional.length <= 11 ? `55${nacional}` : nacional}`;
+  return linkWhatsappDoCliente(valor);
 }
 
 /** `https://instagram.com/usuario` — só de usuário que passa na regra do banco. */

@@ -1,4 +1,14 @@
 {
+  "1.5.302": {
+    "titulo": "Links de WhatsApp mais certos",
+    "novidades": [],
+    "correcoes": [
+      "O link de WhatsApp do fornecedor funciona também quando o número foi salvo com o zero de operadora na frente.",
+      "A mensagem de WhatsApp da página do produto deixa de mostrar o preço quando o produto está esgotado ou pausado.",
+      "O texto do modelo de mensagem \"Clube de Vantagens\" não promete mais um clube que a loja não tem: diz só o produto, o preço e o link."
+    ],
+    "melhorias": []
+  },
   "1.5.301": {
     "titulo": "Ajuda do painel de acordo com a tela",
     "novidades": [],
