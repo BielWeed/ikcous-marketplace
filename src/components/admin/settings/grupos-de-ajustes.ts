@@ -93,7 +93,7 @@ export const GRUPOS_DE_AJUSTES: readonly GrupoDeAjustes[] = [
     chave: "pagamentos",
     titulo: "Pagamentos",
     ajuda:
-      "No topo, o termômetro do PIX pelo app (funcionando, chave ausente ou desligado); depois, o que a loja aceita na entrega e o Mercado Pago: pausar ou retomar o recebimento pelo app e, em Avançado, as chaves com o teste de conexão.",
+      "No topo, os sinais de Pagamento online (PIX) e de Cartão pelo app (funcionando, chave ausente ou desligado); depois, Formas de pagamento (o que a loja aceita na entrega ou retirada e o Cartão pelo app) e Mercado Pago: pausar ou retomar o recebimento pelo app e, em Configurar Mercado Pago, as chaves e o teste de conexão.",
     portas: [],
   },
   {

@@ -1446,7 +1446,7 @@ export function ProfileView({
                         </div>
 
                         <p className="text-center text-xs font-medium leading-relaxed text-muted-foreground">
-                          Esta foto é exibida publicamente no marketplace.
+                          Esta foto é exibida publicamente na loja.
                           <br />
                           Você pode trocá-la ou removê-la a qualquer momento.
                         </p>

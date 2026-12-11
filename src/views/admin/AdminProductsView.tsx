@@ -2183,19 +2183,19 @@ export const AdminProductsView = memo(function AdminProductsView({
                       formula: "(Preço − Custo) × Estoque",
                     },
                     {
-                      titulo: "Receita bruta potencial",
+                      titulo: "Venda prevista (com custo)",
                       icone: DollarSign,
                       cor: "text-amber-300",
                       descricao:
-                        "Quanto entraria em vendas de todo o estoque ativo pelo preço de cada variação, inclusive produtos sem custo cadastrado. Ainda não desconta custo, descontos ou despesas.",
-                      formula: "Preço de venda × unidades em estoque",
+                        "Quanto entraria em vendas dos produtos ativos com custo cadastrado, pelo preço de cada variação, antes de descontar custo, descontos ou despesas. A soma de todo o estoque ativo (inclusive sem custo) aparece na folha ao tocar em Entender valores, como Venda de todo o estoque.",
+                      formula: "Preço de venda × unidades em estoque com custo",
                     },
                     {
                       titulo: "Lucro líquido potencial",
                       icone: Calculator,
                       cor: "text-sky-300",
                       descricao:
-                        "O que sobraria depois do custo dos produtos e de todas as despesas. Como descontos, taxas, frete, impostos e outras despesas futuras não estão definidos aqui, este valor não é calculado.",
+                        "O que sobraria depois do custo dos produtos e das despesas previstas (taxas, frete, impostos, descontos e outras). Começa como Não calculado até você tocar em Informar despesas (ou em Entender valores) para informar as despesas e calcular o Lucro líquido estimado.",
                       formula: "Receita − custo − descontos − despesas",
                     },
                     {
@@ -2230,7 +2230,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                       icone: ShoppingBag,
                       cor: "text-indigo-300",
                       descricao:
-                        "O total muda com o recorte: Catálogo Geral, Resultados da busca, Só desta categoria ou Só sem custo.",
+                        "O total muda com o recorte: Catálogo Geral, Resultados da busca, Só desta categoria, Só estoque baixo ou Só sem custo.",
                       formula: "Total de produtos do recorte consultado",
                     },
                     {

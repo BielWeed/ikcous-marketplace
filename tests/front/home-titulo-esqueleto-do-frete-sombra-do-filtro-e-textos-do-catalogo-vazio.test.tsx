@@ -186,7 +186,7 @@ describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do
       montaHome([produto("a")]);
       expect(titulo()).toBe("Loja Azul | Campinas, SP");
       expect(descricao()).toBe(
-        "O marketplace online de Campinas, SP - Loja Azul",
+        "Produtos e novidades de Loja Azul em Campinas, SP",
       );
     });
 
@@ -198,7 +198,7 @@ describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do
       };
       montaHome([produto("a")]);
       expect(titulo()).toBe("Loja Azul | Campinas");
-      expect(descricao()).toBe("O marketplace online de Campinas - Loja Azul");
+      expect(descricao()).toBe("Produtos e novidades de Loja Azul em Campinas");
     });
 
     it("sem cidade (mesmo com estado): só o nome da loja", () => {
@@ -209,7 +209,7 @@ describe("HomeView — título, esqueleto do frete, sombra do filtro e textos do
       };
       montaHome([produto("a")]);
       expect(titulo()).toBe("Loja Azul");
-      expect(descricao()).toBe("O marketplace online - Loja Azul");
+      expect(descricao()).toBe("Produtos e novidades de Loja Azul");
     });
 
     it("nome da loja só com espaços cai no nome do app, no título e no h1", () => {

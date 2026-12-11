@@ -625,8 +625,7 @@ describe("App + AuthProvider — o PIX pendente sobrevive à recarga com a sess�
   const checkoutVazioNaTela = () =>
     textoDaTela().includes("Seu carrinho está vazio");
 
-  const carregandoNaTela = () =>
-    textoDaTela().includes("Carregando marketplace...");
+  const carregandoNaTela = () => textoDaTela().includes("Carregando...");
 
   const clicar = async (marca: string) => {
     await esperarAte(() => naTela(marca) !== null);

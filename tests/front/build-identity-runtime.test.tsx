@@ -161,7 +161,7 @@ describe("a identidade compilada permanece na apresentação", () => {
         document
           .querySelector('meta[property="og:title"]')
           ?.getAttribute("content"),
-      ).toBe("Nome do banco - Seu Shopping Local");
+      ).toBe("Nome do banco");
       expect(config).toEqual({
         storeName: "Nome do banco",
         storeCity: "Cidade",
