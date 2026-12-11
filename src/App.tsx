@@ -24,9 +24,11 @@ import {
 } from "@/lib/chave-do-pedido";
 import {
   destinoPosLogin,
+  idDeDevolucaoDoPainel,
   idDeEndereco,
   idDePedidoDoPainel,
   idDeProdutoDoPainel,
+  idDeUsuarioDoPainel,
   idDoDestinoPosLogin,
   painelSemContaPedeEntrada,
 } from "@/lib/destinoPosLogin";
@@ -56,6 +58,7 @@ import {
 import { esquecerReciboDeVisitanteDoCheckout } from "@/lib/recibo-do-checkout";
 import { esquecerRolagemDoProdutoAberto } from "@/lib/rolagemDaEntradaNova";
 import { rolarAoCatalogo } from "@/lib/rolar-ao-catalogo";
+import { uuidDeUsuarioValido } from "@/lib/uuid-valido";
 
 // Mesmo padrão de useUpdateCheck/recuperacao-chunk: o `define` mora no build;
 // fora dele (runner de teste), o app segue de pé.
@@ -293,7 +296,7 @@ function AdminAccessDenied({
 import { modoManutencao } from "@/config/configuracaoDaLoja";
 import { corPrimariaEfetiva } from "@/config/cor-da-loja";
 import { NOMES_DO_PAINEL, type TelaDoPainel } from "@/config/nomes-do-painel";
-import { TELAS_DE_ENTRADA } from "@/config/rotas";
+import { TELAS_COM_ID_NA_URL, TELAS_DE_ENTRADA } from "@/config/rotas";
 import { CartProvider } from "@/contexts/CartContext";
 import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { StoreProvider, useStore } from "@/contexts/StoreContext";
@@ -643,18 +646,7 @@ const ADMIN_TABS_SET = new Set([
   "admin-settings",
 ]);
 
-const VIEWS_COM_ID_NA_URL = new Set<View>([
-  "product-detail",
-  "user-profile",
-  "order-details",
-  "admin-product-form",
-  "admin-coupon-form",
-  "admin-user-detail",
-  "admin-orders",
-  "admin-devolucoes",
-  "admin-push",
-  "address-form",
-]);
+const VIEWS_COM_ID_NA_URL = TELAS_COM_ID_NA_URL;
 
 const limparEstadoDoHistorico = (
   state: unknown,
@@ -896,6 +888,7 @@ const AppContent = () => {
   const [pendingNavigation, setPendingNavigation] = useState<{
     view: View;
     id?: string;
+    category?: string;
     // O aviso nasceu de um Voltar do aparelho: o navegador JÁ recuou para a
     // entrada de destino. "Descartar e Sair" não pode empurrar o destino de
     // novo (a pilha ganharia uma cópia e o Voltar seguinte reabriria o
@@ -1316,6 +1309,7 @@ const AppContent = () => {
         trocarEntradaDeLogin?: boolean;
         substituirEntrada?: boolean;
         abrirRecuperacao?: boolean;
+        category?: string;
       },
     ) => {
       // Pedido NO AR (caça 8, 03/11/2026): sair do checkout agora desmontaria a
@@ -1334,6 +1328,10 @@ const AppContent = () => {
         toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
         return;
       }
+      const categoriaDestino = view === "home" ? opts?.category : undefined;
+      const mesmaCategoriaNaHome =
+        categoriaDestino === undefined ||
+        selectedCategoryRef.current === categoriaDestino;
       setCheckoutRetomadaId(opts?.retomarPedidoId ?? null);
       setRetomadaDaRecarga(false);
       navegouAntesDaRecargaRef.current = true;
@@ -1352,7 +1350,8 @@ const AppContent = () => {
       // nunca desmontava o formulário, mas já tinha desligado a guarda.
       if (
         currentViewRef.current === view &&
-        selectedProductIdRef.current === (id || null)
+        selectedProductIdRef.current === (id || null) &&
+        mesmaCategoriaNaHome
       ) {
         cancelarPreloadPendente({ view, id });
         const scrollContainer =
@@ -1367,7 +1366,7 @@ const AppContent = () => {
       }
 
       if (bloquearSaidaDoFormularioRef.current && !bypassDirtyCheck) {
-        setPendingNavigation({ view, id });
+        setPendingNavigation({ view, id, category: categoriaDestino });
         return;
       }
 
@@ -1483,6 +1482,18 @@ const AppContent = () => {
 
       // Handle click on same active tab/view (Scroll to Top)
       if (!isReallyDifferent) {
+        if (
+          targetView === "home" &&
+          categoriaDestino !== undefined &&
+          selectedCategoryRef.current !== categoriaDestino
+        ) {
+          cancelarPreloadPendente({ view: targetView, id });
+          handleCategoryChange(categoriaDestino);
+          if (categoriaDestino !== "Todas") {
+            rolarAoCatalogo();
+          }
+          return;
+        }
         cancelarPreloadPendente({ view: targetView, id });
         const scrollContainer =
           targetView.startsWith("admin") ||
@@ -1696,6 +1707,14 @@ const AppContent = () => {
           } else {
             // Align fallback timeout with transition animation length (340ms + padding)
             setTimeout(onTransitionEnd, 350);
+          }
+        }
+
+        if (targetView === "home" && categoriaDestino !== undefined) {
+          selectedCategoryRef.current = categoriaDestino;
+          setSelectedCategory(categoriaDestino);
+          if (categoriaDestino !== "Todas") {
+            rolarAoCatalogo();
           }
         }
 
@@ -1939,6 +1958,7 @@ const AppContent = () => {
       saveCurrentScroll,
       cargaNoCheckout,
       cancelarPreloadPendente,
+      handleCategoryChange,
     ],
   );
 
@@ -2075,8 +2095,8 @@ const AppContent = () => {
   // recarregar apagaria o que a lojista digitou e não salvou).
   useEffect(() => {
     return instalarConsumidorDoAtalhoDoIcone({
-      navegar: (view) => {
-        void handleNavigate(view);
+      navegar: (view, id, opcoes) => {
+        void handleNavigate(view, id, false, opcoes);
       },
     });
   }, [handleNavigate]);
@@ -2662,24 +2682,42 @@ const AppContent = () => {
           !authLoading &&
           !user
         ) {
-          // O endereço em edição precisa atravessar o login com seu id.
-          // Se o parâmetro for inválido, o destino seguro continua o Perfil,
-          // não o formulário sem id (que é de cadastro).
-          const idDoEndereco =
-            targetView === "address-form"
-              ? idDeEndereco(
-                  new URLSearchParams(globalThis.location.search).get("id"),
-                )
-              : undefined;
+          const pedida = targetView;
+          const idBruto = new URLSearchParams(globalThis.location.search).get(
+            "id",
+          );
+          let estadoDoLogin: Record<string, unknown> = { view: "auth" };
+          if (pedida === "account-settings" || pedida === "profile") {
+            estadoDoLogin = { view: "auth", requested: pedida };
+          } else if (pedida === "address-form") {
+            // Sem `?id=` é cadastro de endereço novo; com `?id=` válido retoma
+            // a edição. Com `?id=` presente mas inválido, mantém a guarda e cai
+            // no Perfil para não transformar edição quebrada em cadastro novo.
+            if (idBruto === null) {
+              estadoDoLogin = { view: "auth", requested: "address-form" };
+            } else {
+              const idDoEndereco = idDeEndereco(idBruto);
+              if (idDoEndereco !== undefined) {
+                estadoDoLogin = {
+                  view: "auth",
+                  requested: "address-form",
+                  id: idDoEndereco,
+                };
+              }
+            }
+          } else if (pedida === "user-profile") {
+            const idDoPerfil = uuidDeUsuarioValido(idBruto);
+            if (idDoPerfil !== undefined) {
+              estadoDoLogin = {
+                view: "auth",
+                requested: "user-profile",
+                id: idDoPerfil,
+              };
+            }
+          }
           targetView = "auth";
           if (globalThis.location.pathname !== "/auth") {
-            globalThis.history.replaceState(
-              idDoEndereco === undefined
-                ? { view: "auth" }
-                : { view: "auth", requested: "address-form", id: idDoEndereco },
-              "",
-              "/auth",
-            );
+            globalThis.history.replaceState(estadoDoLogin, "", "/auth");
           }
         }
 
@@ -2690,9 +2728,9 @@ const AppContent = () => {
         if (painelSemContaPedeEntrada(targetView, { authLoading, user })) {
           const pedida = targetView;
           // O `?id=` do aviso some com a troca da URL por `/auth` logo abaixo
-          // (os parâmetros só são lidos mais adiante): lê AQUI, antes. Só a
-          // ficha de pedido (só se for um uuid, `idDePedidoDoPainel`) e o
-          // produto em edição (idem, `idDeProdutoDoPainel`) o usam;
+          // (os parâmetros só são lidos mais adiante): lê AQUI, antes. Só as
+          // fichas com UUID (`admin-orders`, `admin-product-form`,
+          // `admin-devolucoes` e `admin-user-detail`) o usam;
           // `handleAuthSuccess` o devolve à mesma tela e a entrada de login
           // é substituída pelo destino, então o id não fica guardado.
           const idDaUrl = new URLSearchParams(globalThis.location.search).get(
@@ -2703,6 +2741,10 @@ const AppContent = () => {
             idDaTela = idDePedidoDoPainel(idDaUrl);
           } else if (pedida === "admin-product-form") {
             idDaTela = idDeProdutoDoPainel(idDaUrl);
+          } else if (pedida === "admin-devolucoes") {
+            idDaTela = idDeDevolucaoDoPainel(idDaUrl);
+          } else if (pedida === "admin-user-detail") {
+            idDaTela = idDeUsuarioDoPainel(idDaUrl);
           }
           targetView = "auth";
           if (globalThis.location.pathname !== "/auth") {
@@ -4740,6 +4782,9 @@ const AppContent = () => {
                       pendingNavigation.view,
                       pendingNavigation.id,
                       true,
+                      pendingNavigation.category !== undefined
+                        ? { category: pendingNavigation.category }
+                        : undefined,
                     );
                   }
                   setPendingNavigation(null);
