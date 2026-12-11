@@ -24,6 +24,7 @@ import {
 } from "@/lib/chave-do-pedido";
 import {
   destinoPosLogin,
+  entradaDoPainelEmManutencao,
   idDeDevolucaoDoPainel,
   idDeEndereco,
   idDePedidoDoPainel,
@@ -851,9 +852,10 @@ const AppContent = () => {
     if (pedido) {
       setCheckoutRetomadaId(pedido);
       setRetomadaDaRecarga(true);
-    } else if (!cargaNoCheckout) {
+    } else if (!cargaNoCheckout && !modoManutencao()) {
       // A página carregou FORA do checkout: um registro que sobrou na aba
-      // não tem mais tela para voltar.
+      // não tem mais tela para voltar. Em manutenção a vitrine não abre e o
+      // pedido pendente do checkout precisa sobreviver até a loja voltar.
       esquecerTodosOsPedidosPendentesDoCheckout();
       esquecerReciboDeVisitanteDoCheckout();
     }
@@ -1373,16 +1375,21 @@ const AppContent = () => {
       // Recarga: sair do checkout (toque do cliente — "Ver meus pedidos",
       // "Voltar", a aba) larga o pedido em pagamento, e entrar num checkout
       // NOVO (sem retomada) não pode herdar um registro que sobrou — senão o
-      // F5 do checkout novo cairia no pedido velho.
+      // F5 do checkout novo cairia no pedido velho. Em manutenção o checkout
+      // não está no ar, então navegar ali não apaga o pedido pendente.
       if (
-        view === "checkout"
+        !modoManutencao() &&
+        (view === "checkout"
           ? !opts?.retomarPedidoId
-          : currentViewRef.current === "checkout"
+          : currentViewRef.current === "checkout")
       ) {
         esquecerTodosOsPedidosPendentesDoCheckout();
       }
 
-      if (view === "checkout" || currentViewRef.current === "checkout") {
+      if (
+        !modoManutencao() &&
+        (view === "checkout" || currentViewRef.current === "checkout")
+      ) {
         esquecerReciboDeVisitanteDoCheckout();
       }
 
@@ -2300,16 +2307,27 @@ const AppContent = () => {
       restaurarDestinoGoogleRef.current?.();
       let estadoNoLogin = globalThis.history.state;
       const conta = userRef.current;
+      const emManutencaoAgora = modoManutencao();
       const veioDoPainel =
         /^\/(?:auth|login)\/?$/i.test(globalThis.location.pathname) &&
         new URLSearchParams(globalThis.location.search).get("origem") ===
           "painel";
+      const destinoComEstadoAtual = destinoPosLogin(estadoNoLogin, {
+        emManutencao: emManutencaoAgora,
+      });
       if (!veioDoPainel || !conta) {
         retornoDaRecuperacaoRef.current = null;
       } else if (origem === "recuperacao") {
         retornoDaRecuperacaoRef.current = conta.id;
       } else if (redefinicaoEmCursoRef.current === conta.id) {
         return;
+      } else if (
+        emManutencaoAgora &&
+        estadoNoLogin?.retornoGoogle !== true &&
+        destinoComEstadoAtual !== null &&
+        !destinoComEstadoAtual.startsWith("admin")
+      ) {
+        retornoDaRecuperacaoRef.current = conta.id;
       }
 
       if (conta && retornoDaRecuperacaoRef.current === conta.id) {
@@ -2329,7 +2347,9 @@ const AppContent = () => {
         globalThis.history.replaceState(estadoNoLogin, "");
       }
 
-      const destinoCalculado = destinoPosLogin(estadoNoLogin);
+      const destinoCalculado = destinoPosLogin(estadoNoLogin, {
+        emManutencao: emManutencaoAgora,
+      });
       if (destinoCalculado !== null) {
         const destino =
           estadoNoLogin?.retornoGoogle === true &&
@@ -2361,6 +2381,10 @@ const AppContent = () => {
 
   const handleAdminLoginSuccess = useCallback(() => {
     handleNavigate("admin", undefined, false, { trocarEntradaDeLogin: true });
+  }, [handleNavigate]);
+
+  const handleAcessarPainel = useCallback(() => {
+    void handleNavigate("admin");
   }, [handleNavigate]);
 
   const handleAdminUserDetailBack = useCallback(() => {
@@ -2623,7 +2647,15 @@ const AppContent = () => {
       // O endereço também vai para /auth: a sincronização com a URL (efeito
       // logo abaixo) lê o caminho e, fora de /auth, devolveria a vitrine.
       if (globalThis.location.pathname !== "/auth") {
-        globalThis.history.replaceState({ view: "auth" }, "", "/auth");
+        const origemPainel =
+          linkDeRecuperacaoVencido &&
+          new URLSearchParams(globalThis.location.search).get("origem") ===
+            "painel";
+        globalThis.history.replaceState(
+          { view: "auth" },
+          "",
+          origemPainel ? "/auth?origem=painel" : "/auth",
+        );
       }
       setCurrentView("auth");
     }
@@ -2826,17 +2858,39 @@ const AppContent = () => {
           if (origem === "efeito") {
             restaurarDestinoGoogleRef.current?.();
           }
+          const emManutencaoAgora = modoManutencao();
           const estadoNoLogin =
             origem === "efeito" ? globalThis.history.state : null;
           const veioDoGoogle = estadoNoLogin?.retornoGoogle === true;
+          const veioDoPainelNaUrl =
+            origem === "efeito" &&
+            !veioDoGoogle &&
+            new URLSearchParams(globalThis.location.search).get("origem") ===
+              "painel";
           const destinoCalculado =
             origem === "efeito"
-              ? (destinoPosLogin(estadoNoLogin) ?? "profile")
+              ? (destinoPosLogin(estadoNoLogin, {
+                  emManutencao: emManutencaoAgora,
+                }) ?? "profile")
               : "profile";
+          if (
+            emManutencaoAgora &&
+            veioDoPainelNaUrl &&
+            !destinoCalculado.startsWith("admin") &&
+            adminStatus === "unknown" &&
+            !adminVerificacaoFalhou
+          ) {
+            return;
+          }
           const destino =
             veioDoGoogle && destinoCalculado.startsWith("admin")
               ? "profile"
-              : destinoCalculado;
+              : emManutencaoAgora &&
+                  veioDoPainelNaUrl &&
+                  !destinoCalculado.startsWith("admin") &&
+                  isAdmin
+                ? "admin"
+                : destinoCalculado;
           const idDoDestino =
             origem === "efeito"
               ? idDoDestinoPosLogin(destino, estadoNoLogin)
@@ -2980,8 +3034,10 @@ const AppContent = () => {
           : nextSelectedProductId;
 
         // Recarga: o Voltar do navegador que sai do checkout larga o pedido
-        // em pagamento — a mesma limpeza da saída por `handleNavigate`.
+        // em pagamento — a mesma limpeza da saída por `handleNavigate`. Em
+        // manutenção o checkout não está no ar, então não apaga o pedido.
         if (
+          !modoManutencao() &&
           origem === "popstate" &&
           currentViewRef.current === "checkout" &&
           targetView !== "checkout"
@@ -3063,7 +3119,7 @@ const AppContent = () => {
             estadoNovo?.loginTrocadoSemOrigem !== true &&
             targetView !== "home"
           ) {
-            if (currentViewRef.current === "checkout") {
+            if (!modoManutencao() && currentViewRef.current === "checkout") {
               navegouAntesDaRecargaRef.current = true;
               esquecerTodosOsPedidosPendentesDoCheckout();
               esquecerReciboDeVisitanteDoCheckout();
@@ -3402,6 +3458,7 @@ const AppContent = () => {
     user,
     isAdmin,
     adminStatus,
+    adminVerificacaoFalhou,
     isPasswordRecovery,
     startTransition,
     isTransitionSupported,
@@ -4047,19 +4104,23 @@ const AppContent = () => {
     }
   };
 
+  const emManutencaoDoCliente =
+    modoManutencao() &&
+    !currentView.startsWith("admin") &&
+    !entradaDoPainelEmManutencao(
+      currentView,
+      globalThis.history.state,
+      globalThis.location.search,
+    );
+
   const renderCustomerContent = () => {
-    if (modoManutencao() && currentView !== "admin-login") {
-      // Sem sessão, a entrada pelo painel usa /auth e guarda o destino em
-      // `requested`. O /auth aberto pela vitrine continua em manutenção.
-      const entrada = currentView === "auth" ? globalThis.history.state : null;
-      const destino = entrada?.requested;
-      if (
-        entrada?.view !== "auth" ||
-        typeof destino !== "string" ||
-        !destino.startsWith("admin")
-      ) {
-        return <MaintenanceView whatsappDaLoja={config.whatsappNumber} />;
-      }
+    if (emManutencaoDoCliente) {
+      return (
+        <MaintenanceView
+          whatsappDaLoja={config.whatsappNumber}
+          onAcessarPainel={isAdmin ? handleAcessarPainel : undefined}
+        />
+      );
     }
 
     const adminViews: View[] = [
@@ -4536,7 +4597,7 @@ const AppContent = () => {
           <RouteLoadingProgress active={isRouteLoading} />
         </React.Suspense>
       )}
-      {!currentView.startsWith("admin") && (
+      {!currentView.startsWith("admin") && !emManutencaoDoCliente && (
         // Componente (não div literal): é este elemento o stacking context
         // que compete na raiz contra o sheet portalado no body — o degrau
         // transitório do toast mora nele (ver BarraSuperiorCliente.tsx).
@@ -4667,7 +4728,7 @@ const AppContent = () => {
         )}
       </main>
 
-      {currentView === "home" && !isKeyboardOpen && (
+      {currentView === "home" && !isKeyboardOpen && !emManutencaoDoCliente && (
         <React.Suspense fallback={null}>
           <CartReminder
             onAction={() => handleNavigate("cart")}
@@ -4676,36 +4737,41 @@ const AppContent = () => {
         </React.Suspense>
       )}
 
-      {!currentView.startsWith("admin") && !isKeyboardOpen && (
-        <>
-          <React.Suspense fallback={null}>
-            <PushNotificationBanner
-              currentView={currentView}
-              isKeyboardOpen={isKeyboardOpen}
-              onVisibleChange={setConviteVisivel}
-            />
-          </React.Suspense>
-          {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
+      {!currentView.startsWith("admin") &&
+        !isKeyboardOpen &&
+        !emManutencaoDoCliente && (
+          <>
+            <React.Suspense fallback={null}>
+              <PushNotificationBanner
+                currentView={currentView}
+                isKeyboardOpen={isKeyboardOpen}
+                onVisibleChange={setConviteVisivel}
+              />
+            </React.Suspense>
+            {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
                 safe-area + fundo, e as mesmas classes md: da barra real,
                 para o desktop não ver a faixa virar pílula): a barra é
                 fixed e não salta, mas sem reserva o toque no lugar do
                 carrinho cedia no card por baixo durante a janela do chunk
                 (achado b3 do laudo). As classes são cópia literal do
                 <nav> de BottomNav.tsx — se ele mudar, este fallback muda. */}
-          <React.Suspense
-            fallback={
-              <nav
-                aria-label="Navegação principal"
-                className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
-              >
-                <div className="h-[64px]" />
-              </nav>
-            }
-          >
-            <BottomNav currentView={currentView} onNavigate={handleNavigate} />
-          </React.Suspense>
-        </>
-      )}
+            <React.Suspense
+              fallback={
+                <nav
+                  aria-label="Navegação principal"
+                  className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
+                >
+                  <div className="h-[64px]" />
+                </nav>
+              }
+            >
+              <BottomNav
+                currentView={currentView}
+                onNavigate={handleNavigate}
+              />
+            </React.Suspense>
+          </>
+        )}
 
       <AlertDialog
         open={!!pendingNavigation}

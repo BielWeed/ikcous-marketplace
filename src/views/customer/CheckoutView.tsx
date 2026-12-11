@@ -7153,6 +7153,17 @@ export function CheckoutViewDaConta({
     // "noopener,noreferrer": mesma razão das duas funções de WhatsApp acima.
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+  // Loja em manutenção ou pausada no último clique: o pedido não nasceu,
+  // então a mensagem não cita número nem confirmação — apenas abre o contato.
+  const falarComALojaSobrePausa = () => {
+    if (!lojaTemWhatsappNoCheckout) return;
+    let phone = numeroLimpoDoCheckout;
+    if (phone.length === 11 || phone.length === 10) phone = `55${phone}`;
+    const mensagem =
+      "Olá! Tentei finalizar um pedido pelo app, mas a loja não está aceitando pedidos agora. Podem me ajudar?";
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
+    globalThis.open(url, "_blank", "noopener,noreferrer");
+  };
   // C4 (M1): o pedido vem por parâmetro — na retomada do cartão em dúvida o
   // `orderId` ainda não foi ligado (nada monta), e o pedido é o retomado.
   // Caça r0912 (achado 4): o texto segue o método do pedido — "ja_pago" é o
@@ -10899,10 +10910,14 @@ export function CheckoutViewDaConta({
                             setRecusaDoUltimoClique(null);
                           }}
                           onFalarComALoja={
-                            recusaDoUltimoClique.acao ===
-                              "reenviar_mesma_compra" &&
                             lojaTemWhatsappNoCheckout
-                              ? falarComALojaSemConfirmacao
+                              ? recusaDoUltimoClique.acao ===
+                                "reenviar_mesma_compra"
+                                ? falarComALojaSemConfirmacao
+                                : recusaDoUltimoClique.acao ===
+                                    "aguardar_a_loja"
+                                  ? falarComALojaSobrePausa
+                                  : undefined
                               : undefined
                           }
                         />

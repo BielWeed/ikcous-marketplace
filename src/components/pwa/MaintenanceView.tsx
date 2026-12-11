@@ -30,8 +30,10 @@ const MENSAGEM_PARA_A_LOJA =
  */
 export function MaintenanceView({
   whatsappDaLoja,
+  onAcessarPainel,
 }: {
   whatsappDaLoja?: string | null;
+  onAcessarPainel?: () => void;
 }) {
   useVoltaDaManutencao();
   const [tentando, setTentando] = useState(false);
@@ -105,6 +107,16 @@ export function MaintenanceView({
       >
         {tentando ? "Verificando..." : "Tentar de novo"}
       </button>
+
+      {onAcessarPainel && (
+        <button
+          type="button"
+          onClick={onAcessarPainel}
+          className="mt-3 min-h-11 rounded-full bg-primary px-6 text-xs font-black uppercase tracking-widest text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          Acessar painel
+        </button>
+      )}
 
       {linkDaLoja && (
         <BotaoWhatsapp

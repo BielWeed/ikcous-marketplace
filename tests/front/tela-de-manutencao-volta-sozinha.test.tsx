@@ -173,7 +173,9 @@ describe("tela de manutenção — checagem automática", () => {
 
     await passar(INTERVALO_DA_CHECAGEM_MS);
     expect(ordem).toEqual(["apagou", "navegou"]);
-    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/");
+    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+      ignoreVary: true,
+    });
 
     // a página ainda está aqui (a navegação é falsa): não pode repetir.
     await passar(INTERVALO_DA_CHECAGEM_MS * 5);
@@ -247,7 +249,9 @@ describe("tela de manutenção — a pergunta na abertura", () => {
     await montar();
     await passar(0);
     expect(buscar).toHaveBeenCalledTimes(1);
-    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/");
+    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+      ignoreVary: true,
+    });
     expect(navegar).toHaveBeenCalledTimes(1);
   });
 
@@ -401,7 +405,9 @@ describe("tela de manutenção — botão 'Tentar de novo'", () => {
       botao.click();
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/");
+    expect(apagouDoCache).toHaveBeenCalledWith("https://loja.exemplo.com/", {
+      ignoreVary: true,
+    });
     expect(navegar).toHaveBeenCalledTimes(1);
     expect(buscar).toHaveBeenCalledTimes(perguntasAntesDoToque);
   });

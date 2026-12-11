@@ -1,3 +1,4 @@
+import { TELAS_DE_ENTRADA } from "@/config/rotas";
 import type { View } from "@/types";
 
 /**
@@ -56,6 +57,52 @@ const VIEWS_REDIRECIONAVEIS = new Set<string>([
   // "user-profile", só vale COM o id do produto no state (ver abaixo).
   "product-detail",
 ]);
+
+const TELAS_DO_PAINEL: ReadonlySet<string> = new Set(
+  TELAS_DE_ENTRADA.filter(
+    (tela) => tela.startsWith("admin") && tela !== "admin-login",
+  ),
+);
+
+/**
+ * Diz se o valor é uma tela real do painel (lista fechada vinda de
+ * `TELAS_DE_ENTRADA`, excluindo `admin-login`). Não concede permissão — só
+ * distingue rotas reais do painel de texto livre em `history.state`.
+ */
+export function ehTelaDoPainel(valor: unknown): valor is View {
+  return typeof valor === "string" && TELAS_DO_PAINEL.has(valor);
+}
+
+/**
+ * Em manutenção, a tela de entrada (`auth`/`login`) só pode abrir quando
+ * pertence a um fluxo do painel: pedido vindo de uma sub-rota real `/admin*`
+ * (guardado em `history.state.requested`) ou recuperação/retorno marcado com
+ * `?origem=painel` (sem `requested` de cliente). Nenhuma tela de cliente passa
+ * por aqui, e a permissão continua sendo do servidor (`is_admin`).
+ */
+export function entradaDoPainelEmManutencao(
+  view: View,
+  state: unknown,
+  search: string,
+): boolean {
+  if (view !== "auth" && view !== "login") return false;
+  const registro = comoRegistro(state);
+  const estadoDaEntrada =
+    registro?.view === "auth" || registro?.view === "login";
+  if (estadoDaEntrada && ehTelaDoPainel(registro?.requested)) {
+    return true;
+  }
+  if (new URLSearchParams(search).get("origem") !== "painel") {
+    return false;
+  }
+  if (
+    typeof registro?.requested === "string" &&
+    !ehTelaDoPainel(registro.requested)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * O painel (`admin*`, menos a entrada própria `admin-login`) foi pedido por
@@ -261,7 +308,10 @@ export function idDoDestinoPosLogin(
  *   3. qualquer outra coisa (inclusive `state` nulo, lixo, `from`
  *      desconhecido) — cai no perfil.
  */
-export function destinoPosLogin(state: unknown): View | null {
+export function destinoPosLogin(
+  state: unknown,
+  opcoes?: { readonly emManutencao?: boolean },
+): View | null {
   const registro = comoRegistro(state);
 
   const view = registro?.view;
@@ -282,7 +332,7 @@ export function destinoPosLogin(state: unknown): View | null {
     }
     // `admin-user-detail` só existe para um cliente específico (UUID válido):
     // abrir sem id dispararia a RPC com `""`. Sem UUID válido, cai nas regras
-    // seguintes (from/perfil).
+    // seguintes (from/perfil) — ou em `"admin"` quando em manutenção.
     if (requested === "admin-user-detail") {
       if (idDeUsuarioDoPainel(registro?.id) !== undefined) {
         return "admin-user-detail";
@@ -297,6 +347,14 @@ export function destinoPosLogin(state: unknown): View | null {
     ) {
       return requested as View;
     }
+  }
+
+  // Em manutenção, sub-rotas reais do painel fora da lista fechada (ou
+  // `admin-user-detail` sem UUID) não podem cair no perfil de cliente (que
+  // abre a tela de manutenção): seguem para a porta do painel (`"admin"`),
+  // onde a guarda de `isAdmin` continua valendo integralmente.
+  if (opcoes?.emManutencao && ehTelaDoPainel(requested)) {
+    return "admin";
   }
 
   const from = registro?.from;

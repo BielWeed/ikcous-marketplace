@@ -141,22 +141,93 @@ export function registrarRecargaSozinha(agora: number = Date.now()): boolean {
   }
 }
 
+const PARAMETROS_EFEMEROS_DE_CAMPANHA = new Set([
+  "fbclid",
+  "gclid",
+  "igshid",
+  "mc_cid",
+  "mc_eid",
+]);
+
+function ehParametroEfemero(
+  pathname: string,
+  nome: string,
+  valor: string,
+): boolean {
+  const chave = nome.toLowerCase();
+  if (
+    PARAMETROS_EFEMEROS_DE_CAMPANHA.has(chave) ||
+    /^utm_[a-z0-9_]+$/i.test(chave)
+  ) {
+    return true;
+  }
+  return (
+    pathname === "/" && chave === "source" && valor.toLowerCase() === "pwa"
+  );
+}
+
 /**
- * Tira dos caches a cópia da PÁGINA ATUAL que o service worker guardou na
- * navegação. Só a entrada desta URL (sem o `#fragmento`), em cada cache — o
- * precache e o resto ficam. Em `/index.html` (arquivo do precache, não cópia
- * de navegação) não faz nada. Nunca lança.
+ * URLs que podem guardar a página em manutenção no cache de navegação:
+ * a chave normalizada do service worker (sem `utm_*`, `fbclid`, `gclid`,
+ * `igshid`, `mc_cid`, `mc_eid` nem `source=pwa` na raiz), a URL original se
+ * diferir e a raiz `"/"` (fallback de navegação). Em `.html` (ex.:
+ * `/index.html`, precache) devolve lista vazia.
+ */
+export function enderecosParaApagarDoCache(
+  origin: string,
+  pathname: string,
+  search: string,
+): string[] {
+  if (pathname.endsWith(".html")) return [];
+  const original = `${origin}${pathname}${search}`;
+  const raiz = `${origin}/`;
+  let normalizado = original;
+  try {
+    const url = new URL(original);
+    if (url.search) {
+      const filtrados = new URLSearchParams();
+      let alterou = false;
+      for (const [nome, valor] of url.searchParams.entries()) {
+        if (ehParametroEfemero(url.pathname, nome, valor)) {
+          alterou = true;
+        } else {
+          filtrados.append(nome, valor);
+        }
+      }
+      if (alterou) {
+        const novaBusca = filtrados.toString();
+        url.search = novaBusca ? `?${novaBusca}` : "";
+        normalizado = url.href;
+      }
+    }
+  } catch {
+    // Endereço fora do padrão: mantém o valor original.
+  }
+  return [...new Set([normalizado, original, raiz])];
+}
+
+/**
+ * Tira dos caches a cópia da PÁGINA ATUAL (normalizada como no service worker,
+ * além da URL original se diferir e da raiz `"/"`) usando `ignoreVary: true`
+ * porque o porteiro responde com cabeçalho `Vary`. O precache (`/index.html`)
+ * e o resto ficam intactos. Nunca lança.
  */
 export async function apagarCopiaDaPaginaGuardada(): Promise<void> {
   try {
     if (typeof caches === "undefined") return;
     const { origin, pathname, search } = globalThis.location;
-    if (pathname.endsWith(".html")) return;
-    const endereco = `${origin}${pathname}${search}`;
+    const enderecos = enderecosParaApagarDoCache(origin, pathname, search);
+    if (enderecos.length === 0) return;
     for (const nome of await caches.keys()) {
       try {
         const cache = await caches.open(nome);
-        await cache.delete(endereco);
+        for (const endereco of enderecos) {
+          try {
+            await cache.delete(endereco, { ignoreVary: true });
+          } catch {
+            // Uma URL que falha não impede apagar as outras.
+          }
+        }
       } catch {
         // Um cache que falha não impede os outros.
       }
