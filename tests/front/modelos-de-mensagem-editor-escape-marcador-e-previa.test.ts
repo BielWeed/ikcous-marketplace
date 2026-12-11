@@ -159,6 +159,14 @@ describe("modelos prontos (PRESETS) — todos entram no editor e voltam iguais",
       expect(htmlParaTexto(textoParaHtml(p.text)), p.name).toBe(p.text);
     }
   });
+
+  it("nenhum texto de modelo promete clube inexistente no app", () => {
+    for (const p of PRESETS) {
+      expect(p.text, p.name).not.toMatch(/\bclube\b/i);
+    }
+    const modelo = PRESETS.find((p) => p.name === "Clube de Vantagens");
+    expect(modelo?.text).toBe("Olha só: [nome] por [preco]: [link]");
+  });
 });
 
 describe("textoDaPrevia — produto de exemplo", () => {

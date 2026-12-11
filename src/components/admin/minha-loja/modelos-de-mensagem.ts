@@ -159,7 +159,7 @@ export const PRESETS: readonly ModeloDeMensagem[] = [
   },
   {
     name: "Clube de Vantagens",
-    text: "Entrou em oferta no nosso clube! [nome] por apenas [preco]: [link]",
+    text: "Olha só: [nome] por [preco]: [link]",
     description: "Sensação de comunidade de vantagens.",
   },
   {

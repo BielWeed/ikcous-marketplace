@@ -369,4 +369,52 @@ describe("ProductView — 'Dúvidas no WhatsApp': variação, preço e endereço
     // e o texto decodificado continua o original
     expect(textoDaMensagem(url)).toContain("P&B #1 Acao");
   });
+
+  it("produto esgotado sem variações: envia a mensagem sem o preço", async () => {
+    await renderizar(criarProduto({ stock: 0 }));
+
+    await tocarWhatsapp();
+
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(textoDaMensagem(abrir.mock.calls[0][0])).toBe(
+      "Olá! Tenho interesse no produto: Camisa P&B Acao",
+    );
+  });
+
+  it("produto pausado com variação escolhida: envia a variação sem o preço", async () => {
+    await renderizar(
+      criarProduto({
+        isActive: false,
+        variants: [
+          {
+            id: "v-cor",
+            productId: "prod-pb",
+            name: "Cor",
+            value: "Azul",
+            stockIncrement: 5,
+            active: true,
+            priceOverride: 90,
+          },
+        ],
+      }),
+    );
+
+    await tocarWhatsapp();
+
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(textoDaMensagem(abrir.mock.calls[0][0])).toBe(
+      "Olá! Tenho interesse no produto: Camisa P&B Acao (Cor: Azul)",
+    );
+  });
+
+  it("nome com substituto UTF-16 órfão não derruba encodeURIComponent ao abrir o WhatsApp", async () => {
+    await renderizar(criarProduto({ name: "Camisa \uD83D Nova" }));
+
+    await tocarWhatsapp();
+
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(textoDaMensagem(abrir.mock.calls[0][0])).toBe(
+      "Olá! Tenho interesse no produto: Camisa  Nova - R$ 80,00",
+    );
+  });
 });

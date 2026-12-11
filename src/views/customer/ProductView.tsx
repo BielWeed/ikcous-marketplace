@@ -36,7 +36,6 @@ import {
   CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
   CLASSE_SELO_DESCONTO,
 } from "@/lib/cor-do-preco-promocional";
-import { cortarTexto } from "@/lib/cortar-texto";
 import {
   chaveDaVariacao,
   ordenarPelaGrade,
@@ -52,15 +51,15 @@ import { imagemRedimensionada } from "@/lib/imageUrl";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { medirRodapeCliente } from "@/lib/medir-rodape-cliente";
 import { montarMensagemDeCompartilhar } from "@/lib/mensagem-de-compartilhar";
-import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { montarMensagemWhatsappDoProduto } from "@/lib/mensagem-whatsapp-do-produto";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { resumoParaPrevia } from "@/lib/resumo-para-previa";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { textoEstoqueBaixo, textoSoRestam } from "@/lib/texto-estoque-baixo";
-import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { cn, reaisComEspacoComum as reais } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
+import { removerSurrogatesOrfaos } from "@/lib/whatsapp-do-cliente";
 import type { Product, ProductVariant, View } from "@/types";
 import { dividirEmAtributos } from "@/utils/atributos-da-variacao";
 import { triggerFlyingCartAnimation } from "@/utils/cartAnimation";
@@ -1240,27 +1239,18 @@ export const ProductView = React.memo(function ProductView({
   };
 
   const handleWhatsApp = () => {
-    const variantInfo = selectedVariantObjects
-      .flatMap((v) => {
-        const nome = textoSemControlesDeDirecao(v.name).trim();
-        const valor = textoSemControlesDeDirecao(v.value).trim();
-        if (!nomeTemConteudoVisivel(nome) || !nomeTemConteudoVisivel(valor)) {
-          return [];
-        }
-        return [`${nome}: ${valor}`];
-      })
-      .join(", ");
-    // Escolha incompleta: o preço da tela é "a partir de", que nenhuma
-    // combinação paga. Por escrito à lojista só vai o preço de uma escolha
-    // completa; antes disso a conversa é uma dúvida, sem preço.
-    const precoNaMensagem = faltaAlgo ? "" : ` - ${reais(currentPrice)}`;
-    const nomeNaMensagem = cortarTexto(product.name, 120);
-    const message = `Olá! Tenho interesse no produto: ${nomeNaMensagem}${variantInfo ? ` (${variantInfo})` : ""}${precoNaMensagem}`;
+    const message = montarMensagemWhatsappDoProduto({
+      nomeDoProduto: product.name,
+      variacoes: selectedVariantObjects,
+      preco: currentPrice,
+      faltaAlgo,
+      esgotado: isOutOfStock,
+    });
     let phone = limparTelefoneBrasileiro(config.whatsappNumber);
     if (phone.length === 11 || phone.length === 10) {
       phone = `55${phone}`;
     }
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(removerSurrogatesOrfaos(message))}`;
     abrirWhatsapp(url);
   };
 
