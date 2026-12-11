@@ -907,8 +907,9 @@ describe("Dashboard CRM", () => {
   });
 
   it("conferência final (achado 1): CLICAVEL_DO_CRM e os botões do CRM que usam border* têm border-solid — o reset global (`button { border: none }`) zera o border-style, e o utilitário `border` só define largura", async () => {
-    const { CLICAVEL_DO_CRM } =
-      await import("@/components/admin/crm/PecasDoCrm");
+    const { CLICAVEL_DO_CRM } = await import(
+      "@/components/admin/crm/PecasDoCrm"
+    );
     expect(CLICAVEL_DO_CRM).toContain("border-solid");
 
     await montar();
