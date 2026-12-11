@@ -40,6 +40,7 @@ import {
   cupomPodeCobrirACompraInteira,
 } from "@/lib/cupom-que-cobre-a-compra";
 import { porcentagem } from "@/lib/cupons-do-checkout";
+import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import { AVISO_CODIGO_DO_CUPOM_REPETIDO } from "@/lib/erro-do-cupom";
 import { parseValorBR } from "@/lib/financeiro";
 import { lerLimiteDeUsosDoCupom } from "@/lib/limite-de-usos-do-cupom";
@@ -987,10 +988,14 @@ function FormularioDoCupom({
               );
               void refreshCoupons(true, false);
             } else {
+              // 42501 mantém o aviso de permissão de admin; sessão vencida
+              // (401/PGRST301/PGRST303/JWT expired) manda entrar de novo.
               toast.error("O cupom foi salvo, mas a lista de clientes não.", {
                 description: semPermissaoDeAdmin(erro)
                   ? "Ninguém consegue usar este cupom até a lista ser salva. Sua conta não tem mais permissão de administrador: entre de novo e abra o cupom para salvar a lista."
-                  : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
+                  : mensagemDeErroDeSessaoDoPainel(erro)
+                    ? "Ninguém consegue usar este cupom até a lista ser salva. Sua sessão expirou. Entre de novo e salve a lista de clientes do cupom."
+                    : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
                 duration: 10000,
               });
             }

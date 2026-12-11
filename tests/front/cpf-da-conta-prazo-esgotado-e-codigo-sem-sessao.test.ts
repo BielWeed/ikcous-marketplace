@@ -91,6 +91,21 @@ describe("lerCpfDaConta — prazo e resposta sem dado", () => {
 
     expect(await lerCpfDaConta()).toEqual({ ok: false, motivo: "sem_sessao" });
   });
+
+  it.each(["PGRST301", "PGRST303"])(
+    "%s (sessão vencida no PostgREST) vira sem_sessao",
+    async (code) => {
+      rpc.mockResolvedValueOnce({
+        data: null,
+        error: { code, message: "JWT expired" },
+      });
+
+      expect(await lerCpfDaConta()).toEqual({
+        ok: false,
+        motivo: "sem_sessao",
+      });
+    },
+  );
 });
 
 describe("gravarCpfDaConta — prazo e resposta tardia", () => {
@@ -167,6 +182,18 @@ describe("gravarCpfDaConta — prazo e resposta tardia", () => {
       motivo: "sem_sessao",
     });
   });
+
+  it.each(["PGRST301", "PGRST303"])(
+    "%s (sessão vencida no PostgREST) vira sem_sessao",
+    async (code) => {
+      rpc.mockResolvedValueOnce({ data: null, error: { code } });
+
+      expect(await gravarCpfDaConta("52998224725", "conta-a")).toEqual({
+        ok: false,
+        motivo: "sem_sessao",
+      });
+    },
+  );
 });
 
 describe("gravarPerfilDaConta — resposta tardia", () => {

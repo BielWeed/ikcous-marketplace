@@ -451,7 +451,10 @@ export function htmlDoPedido(dados: {
               retirada.endereco
                 ? `${retirada.endereco}. ${AVISO_DA_RETIRADA}`
                 : AVISO_DA_RETIRADA,
-            ) + bloco("Endereço do cliente", endereco)
+            ) +
+            (ehApenasCep(endereco)
+              ? ""
+              : bloco("Endereço do cliente", endereco))
           : bloco(
               "Entrega em",
               endereco,
@@ -464,6 +467,13 @@ export function htmlDoPedido(dados: {
       </p>
     </div>
   `;
+}
+
+// Na retirada sem endereço cadastrado, `montarEndereco` devolve só o CEP
+// (ex.: "38500000" ou "38500-000") vindo de `destination_cep`/`cep`. CEP
+// sozinho não é endereço de casa para exibir em "Endereço do cliente".
+function ehApenasCep(endereco: string): boolean {
+  return /^\d{2}\.?\d{3}-?\d{3}$/.test(String(endereco ?? "").trim());
 }
 
 /**

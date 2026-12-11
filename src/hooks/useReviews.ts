@@ -222,6 +222,29 @@ const ehAvaliacaoRepetida = (error: unknown): boolean => {
 };
 
 /**
+ * Sinal de sessão inválida ou expirada ao avaliar (PGRST301, PGRST303, HTTP 401
+ * ou texto de JWT). Não inclui 42501: a policy de reviews usa 42501 para regras
+ * de negócio (pedido não entregue ou avaliações desligadas).
+ */
+const ehErroDeSessaoNaAvaliacao = (error: unknown): boolean => {
+  const detalhes = (error ?? {}) as {
+    code?: unknown;
+    message?: unknown;
+    status?: unknown;
+  };
+  const codigo = typeof detalhes.code === "string" ? detalhes.code : "";
+  const textoOriginal =
+    typeof detalhes.message === "string" ? detalhes.message : "";
+  const pista = `${codigo} ${textoOriginal}`.toLowerCase();
+  return (
+    codigo === "PGRST301" ||
+    codigo === "PGRST303" ||
+    detalhes.status === 401 ||
+    pista.includes("jwt")
+  );
+};
+
+/**
  * Traduz a recusa crua do Postgres/PostgREST numa mensagem que o comprador
  * entende. Toda saída é string ESTÁTICA: nenhum trecho de error.message pode
  * chegar à tela, porque nome de tabela, política ou restrição descreve a
@@ -267,8 +290,8 @@ const mensagemAmigavelErroAvaliacao = (error: unknown): string => {
 
   // Sessão inválida ou expirada: só aqui é seguro instruir novo login, porque
   // só aqui reautenticar tem chance real de resolver. PGRST301 = token
-  // inválido; PGRST303 = token vencido (PostgREST 13+).
-  if (codigo === "PGRST301" || codigo === "PGRST303" || pista.includes("jwt")) {
+  // inválido; PGRST303 = token vencido (PostgREST 13+); 401 = sem sessão.
+  if (ehErroDeSessaoNaAvaliacao(error)) {
     return "Não foi possível registrar sua avaliação. Faça login novamente e tente de novo.";
   }
 
@@ -693,6 +716,7 @@ export function useReviews() {
         // avisa e deixa tentar de novo. O banco também recusa a repetida
         // (20261641000000), mas a conferência evita o envio inútil.
         let conferiu = false;
+        let erroDaPreConsulta: unknown = null;
         try {
           const { data: existentes, error: erroDaConsulta } =
             await aguardarComPrazo(
@@ -713,15 +737,22 @@ export function useReviews() {
             return { jaAvaliado: true };
           }
           if (erroDaConsulta) {
+            erroDaPreConsulta = erroDaConsulta;
             console.error("Error checking existing review:", erroDaConsulta);
           } else {
             conferiu = true;
           }
         } catch (erroDaConferencia) {
+          erroDaPreConsulta = erroDaConferencia;
           console.error("Error checking existing review:", erroDaConferencia);
         }
         if (!conferiu) {
-          toast.error(mensagemDaConferenciaQueFalhou);
+          // Sessão vencida na pré-consulta: orienta novo login em vez de culpar a internet.
+          toast.error(
+            ehErroDeSessaoNaAvaliacao(erroDaPreConsulta)
+              ? mensagemAmigavelErroAvaliacao(erroDaPreConsulta)
+              : mensagemDaConferenciaQueFalhou,
+          );
           return null;
         }
 

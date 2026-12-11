@@ -1,4 +1,14 @@
 {
+  "1.5.303": {
+    "titulo": "Avisos e e-mails mais certos",
+    "novidades": [],
+    "correcoes": [
+      "O aviso pronto \"Cupom de boas-vindas\" agora abre a vitrine da loja, e não mais a tela de perfil.",
+      "O e-mail de quem retira o pedido na loja deixa de mostrar o CEP solto como se fosse o endereço da cliente.",
+      "Quando a sessão vence no meio de uma ação (conferir pedido, avaliar, salvar CPF ou a lista de um cupom), o app avisa para entrar de novo, em vez de culpar a internet."
+    ],
+    "melhorias": []
+  },
   "1.5.302": {
     "titulo": "Links de WhatsApp mais certos",
     "novidades": [],

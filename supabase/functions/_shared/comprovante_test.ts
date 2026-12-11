@@ -567,6 +567,48 @@ Deno.test("id de retirada SEM o retrato do endereço (pedido forjado/antigo) -> 
   assertStringIncludes(html, "Endereço do cliente");
 });
 
+Deno.test("retirada na loja com só destination_cep (sem endereço de casa) -> omite 'Endereço do cliente'", async () => {
+  const html = await htmlDoPedidoEnviado({
+    shipping_option_id: "store-pickup",
+    pickup_address: "Rua Ficticia da Loja, 100 - Centro",
+    address: null,
+    destination_cep: "38500000",
+  });
+  assertStringIncludes(html, "Retirada na loja");
+  assertStringIncludes(html, "Rua Ficticia da Loja, 100 - Centro");
+  assertEquals(html.includes("Endereço do cliente"), false);
+  assertEquals(html.includes("38500000"), false);
+
+  // Mesmo com CEP mascarado, continua sendo só CEP e não endereço de casa.
+  const htmlMascarado = await htmlDoPedidoEnviado({
+    shipping_option_id: "store-pickup",
+    pickup_address: "Rua Ficticia da Loja, 100 - Centro",
+    address: null,
+    destination_cep: "38500-000",
+  });
+  assertEquals(htmlMascarado.includes("Endereço do cliente"), false);
+  assertEquals(htmlMascarado.includes("38500-000"), false);
+});
+
+Deno.test("retirada na loja com endereço completo em customer_data.address -> mantém 'Endereço do cliente'", async () => {
+  const html = await htmlDoPedidoEnviado({
+    shipping_option_id: "store-pickup",
+    pickup_address: "Rua Ficticia da Loja, 100 - Centro",
+    destination_cep: "38500000",
+    address: {
+      street: "Rua da Cliente",
+      number: "7",
+      neighborhood: "Centro",
+      city: "Cidade Teste",
+      state: "MG",
+      cep: "38500-000",
+    },
+  });
+  assertStringIncludes(html, "Retirada na loja");
+  assertStringIncludes(html, "Endereço do cliente");
+  assertStringIncludes(html, "Rua da Cliente, 7");
+});
+
 // --- canal presencial: o canal sai do BANCO e chega ao e-mail ----------------
 //
 // Os testes de htmlDoPedido passam o canal na mão; este prova a única linha

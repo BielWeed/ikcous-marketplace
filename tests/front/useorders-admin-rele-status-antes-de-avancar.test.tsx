@@ -461,6 +461,46 @@ describe("updateOrderStatus (admin) relê o status no servidor antes de gravar �
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { status: 401, message: "Unauthorized" },
+    { code: "PGRST301", message: "JWT expired" },
+    { code: "PGRST303", message: "JWT expired" },
+    { message: "JWT expired" },
+  ])(
+    "critério 3b — releitura falha por sessão vencida (%j): orienta entrar de novo em vez de culpar a conexão e não grava",
+    async (erroDeSessao) => {
+      const { ErroReleituraDeStatusFalhou } = await import("@/hooks/useOrders");
+      const { MENSAGEM_SESSAO_OU_PERMISSAO } = await import(
+        "@/lib/erro-de-sessao-do-painel"
+      );
+      respostaDaReleitura = { data: null, error: erroDeSessao };
+
+      const { pegarOrders, updateOrderStatus } = await montarSondaAdmin(
+        pedidoFake("processing"),
+      );
+
+      let erroCapturado: unknown;
+      await act(async () => {
+        try {
+          await updateOrderStatus("pedido-1", "shipping");
+        } catch (e) {
+          erroCapturado = e;
+        }
+      });
+
+      expect(erroCapturado).toBeInstanceOf(ErroReleituraDeStatusFalhou);
+      expect(chamadasUpdateOrderStatus).toHaveLength(0);
+      expect(pegarOrders().find((o) => o.id === "pedido-1")?.status).toBe(
+        "processing",
+      );
+      expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+        "Sessão expirada ou sem permissão.",
+        { description: MENSAGEM_SESSAO_OU_PERMISSAO },
+      );
+      expect(toast.error).not.toHaveBeenCalled();
+    },
+  );
+
   // Caça 9, item 5: o aviso do realtime ("Pedido #N atualizado para…") não
   // deve repetir o clique da própria lojista. A marca nasce ANTES da gravação
   // (o evento do realtime pode chegar antes da resposta), só em ação com

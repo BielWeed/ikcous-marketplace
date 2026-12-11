@@ -66,7 +66,9 @@ export const MODELOS_DE_CAMPANHA = {
     mensagem: {
       title: "Presente para você: um cupom! 🎁",
       body: `Use o cupom ${MARCADOR_DO_CUPOM} e garanta um desconto na sua próxima compra na loja.`,
-      url: "/profile",
+      // Abre a vitrine (como "Convite para voltar"), não /profile (que não tem
+      // produto nem cupom e manda visitante deslogada para o login).
+      url: "/",
     },
   },
 } as const satisfies Record<string, ModeloDeCampanha>;

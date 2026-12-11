@@ -224,6 +224,17 @@ describe("addReview — cada sinal de erro escolhe a frase certa sozinho", () =>
     expect(await mensagemNaTela()).toBe(ENTRE_DE_NOVO);
   });
 
+  it("HTTP 401 SEM código nem texto de token: manda entrar de novo", async () => {
+    h.singleOk = {
+      data: null,
+      error: { status: 401, message: "Unauthorized" },
+    };
+
+    expect(await chamarAddReview()).toBeNull();
+
+    expect(await mensagemNaTela()).toBe(ENTRE_DE_NOVO);
+  });
+
   // A política de INSERT (20261682000000) recusa pedido que não está entregue
   // e loja com avaliações desligadas: tentar de novo em instantes não resolve.
   it.each([
