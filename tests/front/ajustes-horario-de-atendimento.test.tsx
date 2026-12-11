@@ -184,6 +184,18 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     ).toMatch(/horário/i);
   });
 
+  it("o aviso ensina a escrever um prazo (em 48h) quando o texto é recusado", async () => {
+    await abrirTela();
+    const campo = pegarCampo("store-business-hours");
+    await act(async () =>
+      digitar(campo, "Seg a Sex, 9h às 18h · Retirada até 48h"),
+    );
+    expect(
+      document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ).toMatch(/em 48h.*em até 48h/i);
+  });
+
   it("o aviso ensina a escrever meia-noite", async () => {
     await abrirTela();
     const campo = pegarCampo("store-business-hours");

@@ -1,4 +1,16 @@
 {
+  "1.5.304": {
+    "titulo": "Pagamento pausado e avisos da loja mais claros",
+    "novidades": [],
+    "correcoes": [
+      "Quando a lojista pausa o pagamento pelo app, a tela de erro agora tem o botão para falar com a loja pelo WhatsApp.",
+      "Ao retomar um pedido com o pagamento pausado, o app avisa em vez de oferecer o PIX que só levaria ao mesmo erro.",
+      "Com a loja em manutenção, abrir o link de um produto que saiu do ar não solta mais um aviso por cima da tela de manutenção.",
+      "O campo de horário de atendimento ensina a escrever um prazo (por exemplo, em 48h).",
+      "A dica do prazo da entrega própria explica que 0 (no mesmo dia) vale para pedidos feitos dentro do horário de atendimento."
+    ],
+    "melhorias": []
+  },
   "1.5.303": {
     "titulo": "Avisos e e-mails mais certos",
     "novidades": [],

@@ -150,7 +150,8 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
       {horarioInvalido && (
         <p id="store-business-hours-error" role="alert">
           Confira o horário: a hora vai de 0 a 23 e os minutos, de 00 a 59.
-          Meia-noite se escreve 24h ou 00h.
+          Meia-noite se escreve 24h ou 00h. Para um prazo, escreva "em 48h" ou
+          "em até 48h".
         </p>
       )}
       {error && (
