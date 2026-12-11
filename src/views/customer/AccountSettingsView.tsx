@@ -1961,7 +1961,7 @@ export function AccountSettingsView() {
                         </div>
 
                         <p className="text-center text-[10px] font-semibold leading-relaxed text-zinc-600 dark:text-muted-foreground">
-                          Esta foto é exibida publicamente no marketplace.
+                          Esta foto é exibida publicamente na loja.
                           <br />
                           Você pode trocá-la ou removê-la a qualquer momento.
                         </p>

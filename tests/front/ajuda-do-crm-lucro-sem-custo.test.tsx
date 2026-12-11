@@ -51,7 +51,7 @@ describe("AjudaDoCrm — ranking de lucro e produto sem custo", () => {
     );
     expect(texto).toContain("a tela avisa quantos produtos ficaram de fora");
     expect(texto).toContain(
-      'toque no botão ao lado da busca ("Mostrar em lista com detalhes") e procure o selo "Sem Custo Cadastrado"',
+      'toque em "Cadastrar custo" no cartão "Produtos que mais dão lucro", ou abra Produtos e toque no aviso "produtos sem custo · lucro parcial" no topo',
     );
     expect(texto).not.toContain("cartão detalhado");
     // A tela só mostra a QUANTIDADE, não a lista de quais são.

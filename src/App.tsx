@@ -4177,7 +4177,7 @@ const AppContent = () => {
         <div className="flex min-h-[60vh] flex-col items-center justify-center space-y-4">
           <div className="size-12 animate-spin rounded-full border-4 border-zinc-900 border-t-transparent" />
           <p className="animate-pulse font-medium text-muted-foreground">
-            Carregando marketplace...
+            Carregando...
           </p>
         </div>
       );

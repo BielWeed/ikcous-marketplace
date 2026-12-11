@@ -529,7 +529,7 @@ export const HomeView = React.memo(function HomeView({
   // Mesma preferência do Header: o nome que o lojista gravou no banco vem
   // antes da identidade compilada.
   const nomeDaLoja = config.storeName?.trim() || branding.appName;
-  const homeSocialTitle = `${nomeDaLoja} - Seu Shopping Local`;
+  const homeSocialTitle = nomeDaLoja;
   const homeLogo = new URL(
     buildIdentity.localUrls.og,
     globalThis.location.origin,
@@ -542,8 +542,8 @@ export const HomeView = React.memo(function HomeView({
       // de troca (issues #46 e #108, ambas abertas) nem entrega ultrarrápida
       // — é a mesma mentira que o PR #225 já tinha tirado do carrinho.
       description: cidadeLoja
-        ? `O marketplace online de ${cidadeLoja} - ${nomeDaLoja}`
-        : `O marketplace online - ${nomeDaLoja}`,
+        ? `Produtos e novidades de ${nomeDaLoja} em ${cidadeLoja}`
+        : `Produtos e novidades de ${nomeDaLoja}`,
       "twitter:card": "summary_large_image",
       "twitter:title": homeSocialTitle,
       "twitter:description": homeDescription,

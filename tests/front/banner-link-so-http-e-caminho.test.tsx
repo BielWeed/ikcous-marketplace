@@ -599,7 +599,7 @@ describe("AdminBannersView: o painel recusa o link perigoso ao salvar", () => {
     expect(
       rotulo?.nextElementSibling?.textContent?.replace(/\s+/g, " ").trim(),
     ).toBe(
-      "Escolha um item em “Abrir Produto” ou uma categoria em “Página da Loja”. O painel preenche o link automaticamente. Para um site externo, cole o endereço em “Link / URL”.",
+      "No “Modelo pronto”, o link entra sozinho ao escolher o produto. Com imagem própria, abra “Mais opções” › “Ao tocar no banner” e escolha “Abrir Produto” (e o item), “Página da Loja · Home, Ofertas” (categoria ou tela da loja) ou toque em “Link / URL” e cole o endereço de outro site no campo “Link”.",
     );
   });
 

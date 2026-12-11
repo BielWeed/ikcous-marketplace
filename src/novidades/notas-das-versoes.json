@@ -1,4 +1,15 @@
 {
+  "1.5.301": {
+    "titulo": "Ajuda do painel de acordo com a tela",
+    "novidades": [],
+    "correcoes": [
+      "A ajuda de Pagamentos cita os nomes certos da tela (Formas de pagamento e Configurar Mercado Pago).",
+      "A ajuda de Produtos explica a Venda prevista e como calcular o lucro informando as despesas.",
+      "A ajuda de Relatórios e a de Banners dizem onde tocar de verdade.",
+      "A loja deixa de se chamar de marketplace nos avisos da tela e na descrição da página inicial, e o título passa a ser só o nome da loja."
+    ],
+    "melhorias": []
+  },
   "1.5.300": {
     "titulo": "Textos mais claros no painel",
     "novidades": [],
