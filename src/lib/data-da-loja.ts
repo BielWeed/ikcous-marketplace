@@ -4,6 +4,16 @@
 // intactas (sem opções, o mesmo "dd/mm/aaaa" de `toLocaleDateString("pt-BR")`).
 export const FUSO_DA_LOJA = "America/Sao_Paulo";
 
+const FORMATADOR_ANO_DA_LOJA = new Intl.DateTimeFormat("en-US", {
+  timeZone: FUSO_DA_LOJA,
+  year: "numeric",
+});
+
+/** Ano de 4 dígitos ("2026") no calendário da loja (Brasília). */
+export function anoNoFusoDaLoja(quando: Date = new Date()): string {
+  return FORMATADOR_ANO_DA_LOJA.format(quando);
+}
+
 export function dataNoFusoDaLoja(
   quando: Date,
   opcoes?: Intl.DateTimeFormatOptions,

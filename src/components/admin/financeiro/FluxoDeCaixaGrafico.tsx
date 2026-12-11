@@ -21,6 +21,7 @@ import {
   formatarBRLCompacto,
   formatarDataCurta,
   formatarDiaPorExtenso,
+  hojeEmSaoPaulo,
   paraCentavos,
 } from "@/lib/financeiro";
 import type { DataIso } from "@/types/financeiro";
@@ -58,9 +59,11 @@ function formatarSaldoComSinal(valor: number, ocultos: boolean): string {
 function ConteudoDoTooltip({
   active,
   payload,
+  mostrarAno,
 }: {
   readonly active?: boolean;
   readonly payload?: readonly { readonly payload?: PontoDoGrafico }[];
+  readonly mostrarAno?: (dia: DataIso) => boolean;
 }) {
   const ocultos = useValoresEstaoOcultos();
   const ponto = payload?.at(0)?.payload;
@@ -72,7 +75,7 @@ function ConteudoDoTooltip({
       className="pointer-events-none flex min-w-[168px] flex-col gap-2 rounded-2xl border border-admin-border bg-admin-raised p-3 text-xs shadow-[0_10px_40px_rgba(0,0,0,0.6)]"
     >
       <p className="font-black text-white">
-        {formatarDiaPorExtenso(ponto.dia)}
+        {formatarDiaPorExtenso(ponto.dia, mostrarAno?.(ponto.dia) ?? false)}
       </p>
       <p className="flex justify-between gap-4 text-zinc-400">
         <span className="flex items-center gap-1.5">
@@ -252,6 +255,13 @@ export function FluxoDeCaixaGrafico({
     );
   }
 
+  const anoAtual = hojeEmSaoPaulo().slice(0, 4);
+  const cruzaAnos =
+    pontos.length > 1 &&
+    pontos.some((p) => p.dia.slice(0, 4) !== pontos[0].dia.slice(0, 4));
+  const mostrarAno = (dia: DataIso) =>
+    cruzaAnos || dia.slice(0, 4) !== anoAtual;
+
   const mostraSaldo = modo === "saldo";
   const eixoX = (
     <XAxis
@@ -261,7 +271,7 @@ export function FluxoDeCaixaGrafico({
       fontSize={11}
       minTickGap={16}
       tick={{ fill: COR_EIXO, fontWeight: 700 }}
-      tickFormatter={(dia: string) => formatarDataCurta(dia)}
+      tickFormatter={(dia: string) => formatarDataCurta(dia, mostrarAno(dia))}
       dy={6}
     />
   );
@@ -319,7 +329,7 @@ export function FluxoDeCaixaGrafico({
                 <>
                   <p className="text-sm leading-relaxed text-zinc-400">
                     {marco
-                      ? `O saldo aparece aqui a partir de ${formatarDataCurta(marco)}, data do saldo inicial das contas.`
+                      ? `O saldo aparece aqui a partir de ${formatarDataCurta(marco, mostrarAno(marco))}, data do saldo inicial das contas.`
                       : "Ainda não há saldo suficiente nesta janela para desenhar a linha."}
                   </p>
                   {pontosComSaldo.length === 1 ? (
@@ -332,8 +342,11 @@ export function FluxoDeCaixaGrafico({
               ) : (
                 <p className="text-lg font-bold text-white">
                   Saldo sem mudança desde{" "}
-                  {formatarDataCurta(pontosComSaldo[0].dia)}:{" "}
-                  {formatarSaldoComSinal(saldoConstante!, ocultos)}
+                  {formatarDataCurta(
+                    pontosComSaldo[0].dia,
+                    mostrarAno(pontosComSaldo[0].dia),
+                  )}
+                  : {formatarSaldoComSinal(saldoConstante!, ocultos)}
                 </p>
               )}
             </div>
@@ -375,7 +388,7 @@ export function FluxoDeCaixaGrafico({
                       ponto sem valor — o balão nem abriria, e o "—" honesto
                       de "antes do saldo inicial" sumiria. */}
                   <Tooltip
-                    content={<ConteudoDoTooltip />}
+                    content={<ConteudoDoTooltip mostrarAno={mostrarAno} />}
                     filterNull={false}
                     cursor={{
                       stroke: "rgba(255,255,255,0.15)",
@@ -430,7 +443,7 @@ export function FluxoDeCaixaGrafico({
                   {eixoY}
                   <ReferenceLine y={0} stroke="rgba(255,255,255,0.2)" />
                   <Tooltip
-                    content={<ConteudoDoTooltip />}
+                    content={<ConteudoDoTooltip mostrarAno={mostrarAno} />}
                     cursor={{ fill: "rgba(255,255,255,0.04)" }}
                   />
                   <Bar
@@ -472,9 +485,10 @@ export function FluxoDeCaixaGrafico({
             "Ajuste o saldo inicial em Contas e categorias para ver o saldo de dias anteriores."
           ) : (
             <>
-              O saldo só aparece a partir de {formatarDataCurta(marco)}, data do
-              saldo inicial das contas. Para ver antes disso, ajuste o saldo
-              inicial em Contas e categorias.
+              O saldo só aparece a partir de{" "}
+              {formatarDataCurta(marco, mostrarAno(marco))}, data do saldo
+              inicial das contas. Para ver antes disso, ajuste o saldo inicial
+              em Contas e categorias.
             </>
           )}
         </p>
@@ -512,7 +526,7 @@ export function FluxoDeCaixaGrafico({
               {[...diasComMovimento].reverse().map((p) => (
                 <tr key={p.dia}>
                   <td className="p-2 text-zinc-300">
-                    {formatarDataCurta(p.dia)}
+                    {formatarDataCurta(p.dia, mostrarAno(p.dia))}
                   </td>
                   <td className="p-2 text-right text-emerald-300">
                     <Dinheiro valor={p.entradas} sentido={1} />

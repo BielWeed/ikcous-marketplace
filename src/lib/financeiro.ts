@@ -250,11 +250,28 @@ const FORMATADOR_DATA_HORA_SP = new Intl.DateTimeFormat("pt-BR", {
   minute: "2-digit",
 });
 
+const FORMATADOR_DATA_HORA_SP_COM_ANO = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: FUSO_DA_LOJA,
+  day: "2-digit",
+  month: "2-digit",
+  year: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 const FORMATADOR_DIA_POR_EXTENSO = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "UTC",
   weekday: "long",
   day: "numeric",
   month: "long",
+});
+
+const FORMATADOR_DIA_POR_EXTENSO_COM_ANO = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "UTC",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
 });
 
 const FORMATADOR_MES_ANO = new Intl.DateTimeFormat("pt-BR", {
@@ -432,16 +449,23 @@ export function formatarData(iso: DataIso | null | undefined): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 }
 
-/** "26/09" */
-export function formatarDataCurta(iso: DataIso): string {
+/** "26/09" (ou "26/09/26" quando `mostrarAno` está ligado). */
+export function formatarDataCurta(iso: DataIso, mostrarAno = false): string {
   if (!ehDataIso(iso)) return iso;
-  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  const base = `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  return mostrarAno ? `${base}/${iso.slice(2, 4)}` : base;
 }
 
-/** "Sexta-feira, 26 de setembro" */
-export function formatarDiaPorExtenso(iso: DataIso): string {
+/** "Sexta-feira, 26 de setembro" (com ano quando `mostrarAno` está ligado). */
+export function formatarDiaPorExtenso(
+  iso: DataIso,
+  mostrarAno = false,
+): string {
   if (!ehDataIso(iso)) return iso;
-  return capitalizar(FORMATADOR_DIA_POR_EXTENSO.format(paraDataUtc(iso)));
+  const formatador = mostrarAno
+    ? FORMATADOR_DIA_POR_EXTENSO_COM_ANO
+    : FORMATADOR_DIA_POR_EXTENSO;
+  return capitalizar(formatador.format(paraDataUtc(iso)));
 }
 
 /** "set" — rótulo curto de mês para colunas. */
@@ -459,13 +483,22 @@ export function formatarHora(instante: string | null | undefined): string {
   return FORMATADOR_HORA_SP.format(data);
 }
 
-/** "26/09, 09:12" de um instante ISO (data sem hora vira só a data). */
-export function formatarDataHora(instante: string | null | undefined): string {
+/**
+ * "26/09, 09:12" (ou "26/09/26, 09:12" quando `mostrarAno` está ligado) de um
+ * instante ISO (data sem hora vira só a data).
+ */
+export function formatarDataHora(
+  instante: string | null | undefined,
+  mostrarAno = false,
+): string {
   if (!instante) return "—";
   if (ehDataIso(instante)) return formatarData(instante);
   const data = new Date(instante);
   if (Number.isNaN(data.getTime())) return "—";
-  return FORMATADOR_DATA_HORA_SP.format(data);
+  const formatador = mostrarAno
+    ? FORMATADOR_DATA_HORA_SP_COM_ANO
+    : FORMATADOR_DATA_HORA_SP;
+  return formatador.format(data);
 }
 
 /** Rótulo do período para o cabeçalho ("Setembro de 2026", "01/09 a 26/09/2026"). */

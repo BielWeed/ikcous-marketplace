@@ -1,4 +1,15 @@
 {
+  "1.5.298": {
+    "titulo": "Datas e loja em manutenção",
+    "novidades": [],
+    "correcoes": [
+      "Na virada do ano, datas de outro ano mostram o ano, e \"hoje\" segue o horário de Brasília.",
+      "Com a loja em manutenção, você entra no painel pelo botão \"Acessar painel\", inclusive depois de trocar a senha.",
+      "Quando a loja é reaberta, o celular da cliente mostra a loja, não a tela de manutenção antiga.",
+      "Quem está no meio da compra consegue falar com a loja quando o pedido pede para aguardar."
+    ],
+    "melhorias": []
+  },
   "1.5.297": {
     "titulo": "Pagamento, avisos e perguntas",
     "novidades": [],

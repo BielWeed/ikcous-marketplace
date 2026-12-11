@@ -21,12 +21,27 @@ afterEach(() => {
 const CRIADO_EM = "2026-11-12T02:30:00.000Z";
 
 it.each([
-  { agora: "2026-11-12T02:35:00Z", tempo: "há 5 min", repetido: false },
-  { agora: "2026-11-20T12:00:00Z", tempo: "11/11", repetido: true },
-  { agora: "2027-01-02T12:00:00Z", tempo: "11/11/26", repetido: false },
+  {
+    agora: "2026-11-12T02:35:00Z",
+    tempo: "há 5 min",
+    repetido: false,
+    criadoEm: "11/11, 23:30",
+  },
+  {
+    agora: "2026-11-20T12:00:00Z",
+    tempo: "11/11",
+    repetido: true,
+    criadoEm: "11/11, 23:30",
+  },
+  {
+    agora: "2027-01-02T12:00:00Z",
+    tempo: "11/11/26",
+    repetido: true,
+    criadoEm: "11/11/26, 23:30",
+  },
 ])(
   "só sinaliza para ocultar o tempo no desktop se a data já estiver no cartão ($tempo)",
-  ({ agora, tempo, repetido }) => {
+  ({ agora, tempo, repetido, criadoEm }) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(agora));
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -55,7 +70,7 @@ it.each([
     expect(horario?.textContent).toBe(tempo);
     expect(horario?.hasAttribute("data-data-repetida")).toBe(repetido);
     expect(host.querySelector(".pedido-linha-data")?.textContent).toContain(
-      "11/11, 23:30",
+      criadoEm,
     );
 
     act(() =>

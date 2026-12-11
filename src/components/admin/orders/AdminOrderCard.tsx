@@ -41,6 +41,7 @@ import {
   anulacaoDoBalcaoPassouDoDia,
   podeAnularVendaDoBalcao,
 } from "@/lib/anulacao-do-balcao";
+import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import {
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
@@ -202,20 +203,28 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const nome = order.customer?.name || "Cliente";
   const numero = numeroDoPedido(order.id);
   const agora = useAgoraDoPainel();
-  const tempo = horarioRelativo(order.createdAt, new Date(agora));
+  const agoraData = new Date(agora);
+  const anoAtual = anoNoFusoDaLoja(agoraData);
+  const tempo = horarioRelativo(order.createdAt, agoraData);
   const tempoDeEstoque = tempoSegurandoEstoque(order, agora);
   const prazoDaVisitante = prazoParaAceitarVisitante(order);
-  const data = new Date(order.createdAt);
-  const criadoEm = Number.isNaN(data.getTime())
-    ? null
-    : data.toLocaleDateString("pt-BR", {
-        // Mesmo calendário de Brasília da ficha e do filtro da lista.
-        timeZone: "America/Sao_Paulo",
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+  const formatarNoCartao = (iso: string): string | null => {
+    const data = new Date(iso);
+    if (Number.isNaN(data.getTime())) return null;
+    const outroAno = anoNoFusoDaLoja(data) !== anoAtual;
+    return dataNoFusoDaLoja(data, {
+      // Mesmo calendário de Brasília da ficha e do filtro da lista.
+      day: "2-digit",
+      month: "2-digit",
+      ...(outroAno ? { year: "2-digit" } : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+  const criadoEm = formatarNoCartao(order.createdAt);
+  const recebidoEm = order.pagamentoRecebidoEm
+    ? formatarNoCartao(order.pagamentoRecebidoEm)
+    : null;
   const total = (order.total || 0).toLocaleString("pt-BR", {
     minimumFractionDigits: 2,
   });
@@ -671,16 +680,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       )}
       {registra && order.pagamentoRecebidoEm && (
         <div className="pedido-linha-recebimento mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
-          <span>
-            Recebido em{" "}
-            {new Date(order.pagamentoRecebidoEm).toLocaleDateString("pt-BR", {
-              timeZone: "America/Sao_Paulo",
-              day: "2-digit",
-              month: "2-digit",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </span>
+          <span>{recebidoEm ? `Recebido em ${recebidoEm}` : "Recebido"}</span>
           <DesfazerRecebimento
             key={order.id}
             order={order}
