@@ -18,6 +18,7 @@ export function AjudaDoCrm({
 }: Readonly<{ isOpen: boolean; onClose: () => void }>) {
   return (
     <AdminHelpModal
+      fecharAoVoltar
       isOpen={isOpen}
       onClose={onClose}
       title="Como ler os relatórios"

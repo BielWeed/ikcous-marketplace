@@ -585,6 +585,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         </div>
       </div>
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={mostrarAjuda}
         onClose={() => setMostrarAjuda(false)}
         title="Como ler o Início"

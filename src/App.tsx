@@ -103,7 +103,10 @@ import { usePredictiveNavigation } from "@/hooks/usePredictiveNavigation";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { useViewTransition } from "@/hooks/useViewTransition";
-import { consumirVoltarDaFolhaAntesDaGuarda } from "@/hooks/useVoltarFechaAFolha";
+import {
+  consumirVoltarDaFolhaAntesDaGuarda,
+  haFolhaDeVoltarAberta,
+} from "@/hooks/useVoltarFechaAFolha";
 import { useWebVitals } from "@/hooks/useWebVitals";
 
 function DeferredTabContent({
@@ -1502,18 +1505,59 @@ const AppContent = () => {
       // abaixo continua valendo.
       if (!isDifferentView && targetView === "admin-devolucoes") {
         cancelarPreloadPendente({ view: targetView, id });
+        selectedProductIdRef.current = id || null;
         setSelectedProductId(id || null);
         const path = id ? `/${targetView}?id=${id}` : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          const nextState = { view: targetView, id, from: currView };
-          globalThis.history.pushState(nextState, "", path);
-          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
-            nextState,
-            targetView,
-            id,
-          );
+          const estadoAtual = globalThis.history.state;
+          const naMesmaRota = globalThis.location.pathname === `/${targetView}`;
+          if (!id && naMesmaRota) {
+            if (estadoAtual?.from === targetView) {
+              // Ficha aberta a partir da lista: devolve a entrada `?id=` em
+              // vez de empilhar `/admin-devolucoes` por cima (senão o Voltar
+              // seguinte reabria a ficha que acabou de ser fechada).
+              backOverrideRef.current = null;
+              setBackOverride(null);
+              if (bypassDirtyCheck) {
+                setIsAdminDirty(false);
+                bloquearSaidaDoFormularioRef.current = false;
+              }
+              globalThis.history.back();
+            } else {
+              // Ficha aberta por link direto ou outra tela: substitui `?id=`
+              // pela lista preservando o `from` original.
+              const nextState = { view: targetView, from: estadoAtual?.from };
+              globalThis.history.replaceState(nextState, "", path);
+              estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+                nextState,
+                targetView,
+                null,
+              );
+            }
+          } else if (id && naMesmaRota && estadoAtual?.id) {
+            // Trocar de ficha já aberta substitui `?id=` preservando o `from`.
+            const nextState = {
+              view: targetView,
+              id,
+              from: estadoAtual?.from ?? currView,
+            };
+            globalThis.history.replaceState(nextState, "", path);
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              nextState,
+              targetView,
+              id,
+            );
+          } else {
+            const nextState = { view: targetView, id, from: currView };
+            globalThis.history.pushState(nextState, "", path);
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              nextState,
+              targetView,
+              id,
+            );
+          }
         }
         return;
       }
@@ -1767,6 +1811,14 @@ const AppContent = () => {
             // toma a entrada dela, para o Voltar não deixar um cart duplicado.
             // Vale pelo endereço, não por `state.view`: o carrinho aberto direto
             // (atalho do ícone, aviso de carrinho esquecido) entra sem `view`.
+            globalThis.history.replaceState(state, "", path);
+          } else if (
+            fromView === "checkout" &&
+            targetView !== "checkout" &&
+            globalThis.history.state?.modal === "checkout-enviando"
+          ) {
+            // A guarda do envio ficou no topo após concluir o pedido: o destino
+            // ocupa o lugar dela para não deixar entradas extras de /checkout.
             globalThis.history.replaceState(state, "", path);
           } else if (opts?.substituirEntrada) {
             // A seta Voltar sem tela de origem (link direto, aviso do
@@ -2129,6 +2181,12 @@ const AppContent = () => {
     // `history.back()` quando o TOPO do histórico foi de fato empurrado por
     // um override (`state.modal` presente); qualquer outro override (como o
     // de sucesso/pagamento) cai no caminho de sempre, mais abaixo.
+    if (globalThis.history.state?.folhaDePolitica === true) {
+      swipeBackActiveRef.current = false;
+      globalThis.history.back();
+      return;
+    }
+
     if (backOverrideRef.current && globalThis.history.state?.modal) {
       globalThis.history.back();
       globalThis.scrollTo(0, 0);
@@ -2797,6 +2855,8 @@ const AppContent = () => {
         // (recarga com pedido guardado) e o toque em "Finalizar compra" não
         // passam por aqui, e quem já está no checkout (tela de pagamento ou de
         // sucesso, com o carrinho já esvaziado) nunca é expulsa dele.
+        let veioDeCheckoutVazio = false;
+        let checkoutVazioTinhaEntradaAntes = false;
         if (
           targetView === "checkout" &&
           origem === "popstate" &&
@@ -2804,8 +2864,24 @@ const AppContent = () => {
           carrinhoAtualRef.current.length === 0 &&
           checkoutRetomadaIdRef.current === null
         ) {
+          const estadoOriginalDoCheckout = globalThis.history.state;
+          veioDeCheckoutVazio = true;
+          checkoutVazioTinhaEntradaAntes = Boolean(
+            estadoOriginalDoCheckout?.from ||
+              estadoOriginalDoCheckout?.modal === "checkout-enviando",
+          );
           targetView = "cart";
-          globalThis.history.replaceState({ view: "cart" }, "", "/cart");
+          globalThis.history.replaceState(
+            {
+              view: "cart",
+              checkoutVazioTrocado: true,
+              ...(checkoutVazioTinhaEntradaAntes
+                ? { from: "cart", checkoutVazioComOrigem: true }
+                : {}),
+            },
+            "",
+            "/cart",
+          );
         }
 
         const urlParams = new URLSearchParams(globalThis.location.search);
@@ -2879,21 +2955,52 @@ const AppContent = () => {
         ) {
           const estadoAnterior = estadoAtualDoHistoricoRef.current;
           const estadoNovo = globalThis.history.state;
-          const mesmaTelaDoLogin =
+          const mesmaTelaSemCamada =
             origem === "popstate" &&
             !viaBackOverride &&
+            !haFolhaDeVoltarAberta() &&
             estadoAnterior?.view === targetView &&
             (estadoAnterior?.id ?? null) === (finalSelectedProductId ?? null) &&
             estadoNovo?.folhaDePolitica !== true &&
             !estadoNovo?.modal;
 
-          // Voltar físico/gesto do celular sobre a cópia deixada pelo login:
-          // - Com entrada anterior da loja (`loginTrocado`): pula a cópia com
-          //   mais um `history.back()`, espelhando o `history.go(-2)` da seta.
-          // - Sem entrada anterior (link direto, `loginTrocadoSemOrigem`):
-          //   troca a cópia pela vitrine em vez de recuar para fora da loja.
+          // Voltar físico/gesto do celular sobre entradas repetidas do
+          // checkout vazio / carrinho depois de concluir um pedido: pula as
+          // entradas duplicadas até a tela anterior (ou troca pela Home se não
+          // houver tela anterior da loja), evitando toques mortos.
           if (
-            mesmaTelaDoLogin &&
+            mesmaTelaSemCamada &&
+            targetView === "cart" &&
+            (veioDeCheckoutVazio ||
+              estadoAnterior?.checkoutVazioTrocado === true)
+          ) {
+            const temEntradaAnteriorNaLoja = veioDeCheckoutVazio
+              ? checkoutVazioTinhaEntradaAntes
+              : estadoNovo?.checkoutVazioComOrigem === true ||
+                Boolean(estadoNovo?.from);
+            if (temEntradaAnteriorNaLoja) {
+              estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+                estadoNovo,
+                targetView,
+                finalSelectedProductId,
+              );
+              cancelarPreloadPendente({
+                view: targetView,
+                id: finalSelectedProductId ?? undefined,
+              });
+              globalThis.history.back();
+              return;
+            }
+            targetView = "home";
+            nextSelectedProductId = null;
+            finalSelectedProductId = null;
+            globalThis.history.replaceState(
+              { view: "home" },
+              "",
+              caminhoDaHomeRef.current(),
+            );
+          } else if (
+            mesmaTelaSemCamada &&
             estadoAnterior?.loginTrocado === true &&
             estadoNovo?.loginTrocado !== true
           ) {
@@ -2908,10 +3015,8 @@ const AppContent = () => {
             });
             globalThis.history.back();
             return;
-          }
-
-          if (
-            mesmaTelaDoLogin &&
+          } else if (
+            mesmaTelaSemCamada &&
             estadoAnterior?.loginTrocadoSemOrigem === true &&
             estadoNovo?.loginTrocadoSemOrigem !== true &&
             targetView !== "home"

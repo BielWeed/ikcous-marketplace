@@ -509,6 +509,7 @@ export function AdminAppColorView({
         </div>
       )}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={ajuda}
         onClose={() => setAjuda(false)}
         title="Como escolher a cor do app"

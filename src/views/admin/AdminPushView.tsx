@@ -2941,6 +2941,7 @@ export const AdminPushView = memo(function AdminPushView({
 
       {/* Modal de Ajuda Limpo */}
       <AdminHelpModal
+        fecharAoVoltar
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title="Ajuda - Notificações para Clientes"
