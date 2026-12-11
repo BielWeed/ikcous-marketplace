@@ -562,9 +562,7 @@ teste("duas rodadas ao mesmo tempo deixam um banner só", async () => {
   // Se as duas se cruzam no cofre, a segunda é recusada pela trava sem gravar
   // nada: é recusa certa. Qualquer outro "NÃO" continua reprovando.
   assert(
-    r.every(
-      (x) => x.veredito !== "NÃO" || x.mensagem.includes("CofreTravado"),
-    ),
+    r.every((x) => x.veredito !== "NÃO" || x.mensagem.includes("CofreTravado")),
     JSON.stringify(r),
   );
 });
