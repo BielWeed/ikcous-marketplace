@@ -145,10 +145,26 @@ export function validarAtributos(pares: ParDeAtributo[]): string | null {
   }
 
   const vistos = new Set<string>();
-  for (const par of preenchidos) {
-    const chave = par.name.trim().toLocaleLowerCase();
+  for (const [indice, par] of preenchidos.entries()) {
+    const nome = par.name.trim();
+    const valor = par.value.trim();
+    if (
+      nome.includes(SEPARADOR_DE_ATRIBUTOS) ||
+      (indice < preenchidos.length - 1 &&
+        nome.endsWith(SEPARADOR_DE_ATRIBUTOS.trimEnd()))
+    ) {
+      return `O atributo "${nome}" se confunde com o separador " / " entre atributos. Retire os espaços junto da barra.`;
+    }
+    if (
+      valor.includes(SEPARADOR_DE_ATRIBUTOS) ||
+      (indice < preenchidos.length - 1 &&
+        valor.endsWith(SEPARADOR_DE_ATRIBUTOS.trimEnd()))
+    ) {
+      return `O valor "${valor}" (em ${nome}) se confunde com o separador " / " entre atributos. Retire os espaços junto da barra.`;
+    }
+    const chave = nome.toLocaleLowerCase();
     if (vistos.has(chave)) {
-      return `O atributo "${par.name.trim()}" está repetido — nesta variante use atributos diferentes (ex: Cor e Tamanho).`;
+      return `O atributo "${nome}" está repetido — nesta variante use atributos diferentes (ex: Cor e Tamanho).`;
     }
     vistos.add(chave);
   }

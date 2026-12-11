@@ -62,6 +62,7 @@ import {
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import {
   PRAZO_DA_TRAVA_DA_FILA_MS,
   comTravaEntreAbas,
@@ -1893,6 +1894,8 @@ export function useProducts({
       const versaoNaPartida = versaoDaLista;
       const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
+      const busca = textoSemControlesDeDirecao(filters?.search || "").trim();
+
       try {
         if (!filters?.silent) {
           setLoading(true);
@@ -1909,7 +1912,7 @@ export function useProducts({
           const { data: rpcData, error: rpcError } = await aguardarComPrazo(
             callRpcWithRetry<any>(async () => {
               const query = (supabase.rpc as any)("get_admin_products_paged", {
-                p_search: filters?.search || "",
+                p_search: busca,
                 p_category: filters?.category || "all",
                 p_status: filters?.status || "all",
                 p_stock: filters?.stock || "all",
@@ -1938,8 +1941,8 @@ export function useProducts({
             .select("*", { count: "exact" });
 
           // Apply Search
-          if (filters?.search) {
-            query = query.ilike("nome", `%${filters.search}%`);
+          if (busca) {
+            query = query.ilike("nome", `%${busca}%`);
           }
 
           // Apply Status
@@ -2031,7 +2034,7 @@ export function useProducts({
             isAdmin &&
             !filters?.stock &&
             !filters?.status &&
-            !filters?.search &&
+            !busca &&
             (!filters?.category || filters.category === "all")
           ) {
             cachedAdminProducts = mappedProducts;
@@ -2069,7 +2072,7 @@ export function useProducts({
           const pediuFiltro =
             filtrou(filters?.stock) ||
             filtrou(filters?.status) ||
-            !!filters?.search ||
+            !!busca ||
             filtrou(filters?.category);
           if (
             isAdmin &&
@@ -2120,6 +2123,7 @@ export function useProducts({
       const TAMANHO_DA_PAGINA = 200;
       const LIMITE_DE_PAGINAS = 50;
       const VARREDURAS_MAXIMAS = 3;
+      const busca = textoSemControlesDeDirecao(filters?.search || "").trim();
       try {
         if (!isAdmin) throw new Error("lista de custo é só do painel");
         if (!filters?.silent) setLoading(true);
@@ -2144,7 +2148,7 @@ export function useProducts({
             const { data, error } = await aguardarComPrazo(
               callRpcWithRetry<any>(async () =>
                 (supabase.rpc as any)("get_admin_products_paged", {
-                  p_search: filters?.search || "",
+                  p_search: busca,
                   p_category: filters?.category || "all",
                   p_status: "active",
                   p_stock: "all",

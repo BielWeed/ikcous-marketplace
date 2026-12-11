@@ -2592,7 +2592,7 @@ export function decidirRealtimeInsertAdmin(
     endDate,
   );
 
-  const busca = (searchQuery || "").trim().toLowerCase();
+  const busca = normalizarTextoDeBuscaDoPainel(searchQuery || "").toLowerCase();
   const casaBusca =
     !busca ||
     [
@@ -2652,7 +2652,7 @@ export function atualizacaoPodeMudarOResultadoDaBusca(
   linhaAntiga: CamposDaBuscaQueMudam | null | undefined,
   pedidoEmMemoria: Pick<Order, "trackingCode" | "couponCode"> | undefined,
 ): boolean {
-  const termo = normalizeText(busca);
+  const termo = normalizeText(normalizarTextoDeBuscaDoPainel(busca ?? ""));
   if (!termo) return false;
   const casa = (valor: string) => normalizeText(valor).includes(termo);
   const campos: [

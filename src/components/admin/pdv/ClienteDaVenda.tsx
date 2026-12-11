@@ -13,6 +13,7 @@ import type {
   AcaoDaVenda,
   ClienteDaVenda as ClienteDaVendaEstado,
 } from "@/hooks/useVendaPresencial";
+import { normalizarTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 import { linkWhatsappDoClienteDoBalcao } from "@/lib/whatsapp-do-cliente";
 import {
   AlertTriangle,
@@ -144,7 +145,7 @@ export function ClienteDaVenda({
   }, [modo, executarBusca]);
 
   async function aoDigitarBusca(valor: string): Promise<void> {
-    const termoLimpo = valor.trim();
+    const termoLimpo = normalizarTextoDeBuscaDoPainel(valor);
     // O campo entrega o texto de novo quando PERDE O FOCO — e tocar num cliente
     // da lista tira o foco antes do clique. Refazer a busca do termo que já
     // está na tela (inclusive a lista completa, "") limpava a lista no meio do
@@ -289,7 +290,11 @@ export function ClienteDaVenda({
                   type="button"
                   variant="outline"
                   className="pdv-secondary"
-                  onClick={() => void executarBusca(termoDeBusca.trim())}
+                  onClick={() =>
+                    void executarBusca(
+                      normalizarTextoDeBuscaDoPainel(termoDeBusca),
+                    )
+                  }
                 >
                   Tentar de novo
                 </Button>

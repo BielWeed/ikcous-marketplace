@@ -64,6 +64,7 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { precoCobradoNaLista } from "@/lib/preco-cobrado-na-lista";
 import { nomeDoGrupoPrincipal } from "@/lib/preco-de-vitrine";
+import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { classeDoTexto, tomDoValor } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
@@ -244,7 +245,7 @@ export const AdminProductsView = memo(function AdminProductsView({
     "admin_products_search_term",
     "",
   );
-  const termoDeBusca = searchTerm.trim();
+  const termoDeBusca = textoSemControlesDeDirecao(searchTerm).trim();
   const [isTyping, setIsTyping] = useState(false);
   const [filterCategory, setFilterCategory] = useLocalStorage<string>(
     "admin_products_filter_category",
