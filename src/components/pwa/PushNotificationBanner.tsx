@@ -7,6 +7,7 @@ import {
 } from "@/lib/avisos-do-aparelho";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { cn } from "@/lib/utils";
+import { useAvisoWhatsappGoogleVisivel } from "@/views/shared/AvisoWhatsappGoogle";
 import { AnimatePresence, motion } from "framer-motion";
 import { BellRing, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,8 +31,15 @@ export function PushNotificationBanner({
   isKeyboardOpen = false,
   onVisibleChange,
 }: PushNotificationBannerProps) {
-  const { isSupported, permission, subscription, semConta, subscribe } =
-    usePushNotifications();
+  const {
+    isSupported,
+    pushConfigurado = true,
+    sondado = true,
+    permission,
+    subscription,
+    semConta,
+    subscribe,
+  } = usePushNotifications();
   // Nome da loja em runtime: banco (config.storeName) com fallback no branding do build
   const { config } = useStore();
   // Mesma regra das outras quatro telas (revisao 20260825-1015, achado 2):
@@ -46,12 +54,13 @@ export function PushNotificationBanner({
   // opções e o "Aplicar filtros" da busca. O sinal é global (o modal trava a
   // rolagem do <body>), então vale para toda folha, sem lista de telas.
   const haCamadaAberta = useHaCamadaAberta();
+  const avisoWhatsappVisivel = useAvisoWhatsappGoogleVisivel();
 
   useEffect(() => {
-    // 1. Suporte do navegador obrigatorio. O hook comeca dizendo "tem suporte"
-    // e pode DESMARCAR depois (service worker que nao liga no prazo): o convite
-    // que ja subiu tem de sair, senao o toque cai num subscribe() mudo.
-    if (!isSupported) {
+    // 1. Suporte do navegador, push configurado na loja, sonda concluida e sem
+    // pedido de WhatsApp (Google) disputando o rodape. Enquanto a sonda ainda
+    // nao terminou ou o pedido de WhatsApp esta na tela, o convite espera.
+    if (!isSupported || !pushConfigurado || !sondado || avisoWhatsappVisivel) {
       setIsVisible(false);
       return;
     }
@@ -134,7 +143,15 @@ export function PushNotificationBanner({
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [isSupported, permission, subscription, currentView]);
+  }, [
+    isSupported,
+    pushConfigurado,
+    sondado,
+    avisoWhatsappVisivel,
+    permission,
+    subscription,
+    currentView,
+  ]);
 
   const handleDismiss = useCallback(() => {
     setIsVisible(false);
@@ -163,7 +180,14 @@ export function PushNotificationBanner({
     }
   }, [subscribe]);
 
-  const naTela = isVisible && !isKeyboardOpen && !semConta && !haCamadaAberta;
+  const naTela =
+    isVisible &&
+    !isKeyboardOpen &&
+    !semConta &&
+    !haCamadaAberta &&
+    !avisoWhatsappVisivel &&
+    pushConfigurado &&
+    sondado;
   useEffect(() => {
     onVisibleChange?.(naTela);
     return () => onVisibleChange?.(false);

@@ -922,6 +922,35 @@ const ehErroDeFreteDesatualizado = (error: unknown): boolean => {
 };
 
 /**
+ * Só esquece a chave de idempotência quando a recusa é provadamente definitiva
+ * (regra do banco, `P0001` com mensagem) E esta chave nasceu NESTA tentativa
+ * (nunca reutilizada de tentativa anterior incerta nem reenvio congelado).
+ * Nunca esquece em rede/timeout, `conferir_antes`, `reenviar_mesma_compra`,
+ * `TOTAL_DO_PEDIDO_INDISPONIVEL` ou resultado incerto/criado.
+ */
+export const podeEsquecerChaveNaRecusa = (
+  error: unknown,
+  saida: RecusaDoPedido,
+  opcoes: { reenvio: boolean; chaveReutilizada: boolean },
+): boolean => {
+  if (opcoes.reenvio || opcoes.chaveReutilizada) return false;
+  if (
+    saida.acao === "reenviar_mesma_compra" ||
+    saida.resultado === "incerto" ||
+    saida.resultado === "criado"
+  ) {
+    return false;
+  }
+  const detalhes = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (detalhes.code !== "P0001") return false;
+  if (typeof detalhes.message !== "string" || detalhes.message.trim() === "") {
+    return false;
+  }
+  if (ehErroDeFreteDesatualizado(error)) return true;
+  return saida.acao !== "conferir_antes";
+};
+
+/**
  * FORMAS DE PAGAMENTO POR LOJA (25/09/2026, migration 20261174000000): mesma
  * corrida rara do frete acima, do lado do pagamento — a lojista desliga uma
  * forma ENTRE a checagem local e o clique chegar à RPC. Por TEXTO, não por
@@ -2207,7 +2236,7 @@ export function CheckoutViewDaConta({
   // do servidor (a loja desligou com o checkout aberto — ver
   // `pagamento-pelo-app-na-sessao.ts`). Toda decisão desta tela sobre o
   // "No app" lê daqui, nunca direto da ficha.
-  const onlineLigado = usePagamentoPeloAppNaSessao();
+  const onlineLigado = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   const estadoDoCartao = useConfigDoCartao(onlineLigado);
   const configDoCartao =
     estadoDoCartao.estado === "pronto" ? estadoDoCartao.config : null;
@@ -6708,6 +6737,17 @@ export function CheckoutViewDaConta({
         // O ID veio da RPC bem-sucedida, não de uma tentativa sem resposta.
         // Não ligar aguardandoPagamento: falta o total autoritativo.
         limparCompraCriada(error.pedidoId);
+      }
+      const chaveEnviada =
+        typeof orderData.idempotencyKey === "string" &&
+        orderData.idempotencyKey !== ""
+          ? orderData.idempotencyKey
+          : undefined;
+      if (
+        chaveEnviada &&
+        podeEsquecerChaveNaRecusa(error, saida, { reenvio, chaveReutilizada })
+      ) {
+        gerenteDaChaveDe(pedido.contaEsperada).esquecer(chaveEnviada);
       }
       // EMENDA R3-4 (CONTRATO-1.5.7.md §9): a config pode ter mudado numa
       // corrida rara ENTRE a checagem acima e o clique chegar ao banco — a

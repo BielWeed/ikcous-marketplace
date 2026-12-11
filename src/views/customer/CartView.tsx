@@ -314,7 +314,7 @@ function ConteudoDoCarrinho({
   onAddToCart?: (product: Product, quantity?: number) => void;
 }) {
   const { config, isLoaded: configDaLojaCarregada } = useStore();
-  const onlineLigado = usePagamentoPeloAppNaSessao();
+  const onlineLigado = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   // 20261655000000: a loja nova que ainda não confirmou o pagamento na entrega
   // não o oferece (a lista vem vazia, como a da loja que só vende pelo app).
   const [primeiraFormaNaEntrega] = formasNaEntregaOferecidas(config);

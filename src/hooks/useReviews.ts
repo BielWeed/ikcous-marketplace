@@ -1387,6 +1387,13 @@ export function useReviews() {
         reviewsDoProdutoRef.current = filtrada;
         updateReviewsCacheSeMesmaGeracao(productId, filtrada, geracao);
         invalidarResumoDoBanco(productId);
+      } else if (
+        resumoDoProdutoRef.current?.productId === productId &&
+        resumoDoProdutoRef.current.temMais
+      ) {
+        // Lista parcial (ex.: 20 mais recentes): exclusão fora da leva pode
+        // ser deste produto e muda nota média e barras do resumo.
+        invalidarResumoDoBanco(productId);
       }
       setReviews((atuais) => {
         if (
@@ -1605,23 +1612,39 @@ export function useReviews() {
             if (productId) {
               // Com replica identity default, o DELETE traz só a PK. O filtro
               // por produto acima não identifica a linha: confira o id na lista
-              // local.
+              // local; quando há mais avaliações além da leva carregada
+              // (`temMais`), uma exclusão fora dela ainda pode ser deste
+              // produto e precisa invalidar e reler o resumo.
               novoCanal.on(
                 "postgres_changes",
                 { event: "DELETE", schema: "public", table: "reviews" },
-                (payload: { eventType?: string; old?: { id?: unknown } }) => {
+                (payload: {
+                  eventType?: string;
+                  old?: { id?: unknown; product_id?: unknown };
+                }) => {
                   if (encerrado) return;
                   if (payload.eventType && payload.eventType !== "DELETE")
                     return;
                   const avaliacaoExcluidaId =
                     extrairIdExcluidoDoPayload(payload);
                   if (!avaliacaoExcluidaId) return;
+                  const alvo = extrairProductIdDoPayload(payload);
+                  if (alvo && alvo !== productId) {
+                    invalidarResumoDoBanco(alvo);
+                    bc?.postMessage({
+                      type: "reviews_change",
+                      avaliacaoExcluidaId,
+                    });
+                    return;
+                  }
                   const removeu = removerAvaliacaoDaListaDoProduto(
                     productId,
                     avaliacaoExcluidaId,
                   );
+                  if (!removeu) {
+                    invalidarResumoDoBanco(alvo);
+                  }
                   if (
-                    removeu &&
                     resumoDoProdutoRef.current?.productId === productId &&
                     resumoDoProdutoRef.current.temMais
                   ) {
@@ -1699,8 +1722,10 @@ export function useReviews() {
                 productId,
                 event.data.avaliacaoExcluidaId,
               );
+              if (!removeu) {
+                invalidarResumoDoBanco();
+              }
               if (
-                removeu &&
                 resumoDoProdutoRef.current?.productId === productId &&
                 resumoDoProdutoRef.current.temMais
               ) {

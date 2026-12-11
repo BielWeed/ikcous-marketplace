@@ -320,12 +320,13 @@ export function AuthView({
     setViewMode,
   ]);
 
+  const navegadorInterno = navegadorInternoDaMeta();
   const [googleLigado, setGoogleLigado] = useState(false);
   const [entrandoGoogle, setEntrandoGoogle] = useState(false);
   const [erroGoogle, setErroGoogle] = useState<string | null>(null);
   const googleEmCurso = useRef(false);
+  const mostrarBotaoGoogle = googleLigado && !navegadorInterno;
   useEffect(() => {
-    if (navegadorInternoDaMeta()) return;
     let ativa = true;
     void googleLigadoNestaLoja().then((ligado) => {
       if (ativa) setGoogleLigado(ligado);
@@ -1242,7 +1243,7 @@ export function AuthView({
                     {erroGoogle || mensagemRetornoGoogle}
                   </p>
                 )}
-                {navegadorInternoDaMeta() && (
+                {navegadorInterno && googleLigado && (
                   <p className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                     Criou sua conta com o Google? Este navegador não permite
                     entrar com o Google. Toque nos três pontinhos e escolha
@@ -1279,7 +1280,7 @@ export function AuthView({
                         </p>
                       )}
                     </div>
-                    {!googleLigado && (
+                    {!mostrarBotaoGoogle && (
                       <div className="my-4 flex items-center gap-3 text-sm text-zinc-500">
                         <span className="h-px flex-1 bg-zinc-200" />
                         ou
@@ -1288,7 +1289,7 @@ export function AuthView({
                     )}
                   </>
                 )}
-                {googleLigado && (
+                {mostrarBotaoGoogle && (
                   <>
                     <Button
                       type="button"

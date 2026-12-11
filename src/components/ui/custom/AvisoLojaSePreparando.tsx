@@ -48,7 +48,7 @@ export function AvisoLojaSePreparando({
   className?: string;
 }) {
   const { config } = useStore();
-  const pagamentoPeloApp = usePagamentoPeloAppNaSessao();
+  const pagamentoPeloApp = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   if (
     !lojaAindaNaoRecebePedido(fatosDoPedidoPossivel(config, pagamentoPeloApp))
   )

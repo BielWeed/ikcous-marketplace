@@ -1265,9 +1265,12 @@ export function usePushNotifications({
     }
   }, [subscription, userId]);
 
+  const pushConfigurado = chavePublicaVapid() !== null;
+
   return {
     subscription,
     isSupported,
+    pushConfigurado,
     permission,
     sondado,
     religarFalhou,

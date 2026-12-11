@@ -1,4 +1,5 @@
 import { aplicarCorDaLoja } from "@/config/branding";
+import { atualizarPagamentoDaLojaPeloBanco } from "@/config/configuracaoDaLoja";
 import {
   ContextoDoFreteDaLoja,
   contextoDaLojaParaFrete,
@@ -744,6 +745,39 @@ export function mesclarTocadosNoVoo(
   return resultado;
 }
 
+/**
+ * Lê `pagamento_online` e `mp_public_key` apenas das colunas cruas do banco
+ * (snake_case). Falha fechada: tipo errado ou ausência não entra no objeto,
+ * deixando a ficha do HTML (ou falha fechada) decidir.
+ */
+function pagamentoPublicoDaLinha(
+  data: Record<string, unknown>,
+): Pick<StoreConfig, "pagamentoOnline" | "mpPublicKey"> {
+  const resultado: Pick<StoreConfig, "pagamentoOnline" | "mpPublicKey"> = {};
+  if (typeof data.pagamento_online === "boolean") {
+    resultado.pagamentoOnline = data.pagamento_online;
+  }
+  if (data.mp_public_key === null) {
+    resultado.mpPublicKey = null;
+  } else if (typeof data.mp_public_key === "string") {
+    const chave = data.mp_public_key.trim();
+    resultado.mpPublicKey = chave ? chave : null;
+  }
+  return resultado;
+}
+
+/** Nunca grava `pagamentoOnline`/`mpPublicKey` no cofre offline: cache velho não liga pagamento sem confirmação do banco. */
+function semPagamentoPublico(
+  configParaCofre: StoreConfig,
+): Omit<StoreConfig, "pagamentoOnline" | "mpPublicKey"> {
+  const {
+    pagamentoOnline: _pagamentoOnline,
+    mpPublicKey: _mpPublicKey,
+    ...resto
+  } = configParaCofre;
+  return resto;
+}
+
 export function StoreProvider({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
@@ -915,7 +949,12 @@ export function StoreProvider({
           // Já há configuração na tela: a rede ruim não deixa a loja "pelada".
           configResolvidaRef.current = true;
           setConfigIndisponivel(false);
-          const { id: _id, ...configData } = cachedConfig;
+          const {
+            id: _id,
+            pagamentoOnline: _pagamentoOnline,
+            mpPublicKey: _mpPublicKey,
+            ...configData
+          } = cachedConfig;
           const merged = { ...defaultStoreConfig, ...configData };
           // shareText com nome efetivo — mesmo contrato do mapConfig (o
           // cache pode ter texto cru gravado pelo realtimeSyncEngine).
@@ -1271,6 +1310,7 @@ export function StoreProvider({
       // entrega). Vitrine: os booleanos da leitura publica; painel: as datas.
       // Ausente (banco atrasado) nem entra, e ausencia le como liberado.
       ...liberacoesDaLinha(data),
+      ...pagamentoPublicoDaLinha(data),
     };
   }, []);
 
@@ -1380,11 +1420,17 @@ export function StoreProvider({
           configResolvidaRef.current = true;
           if (!insertError && newData) {
             const mapped = mapConfig(newData);
+            if (montadoRef.current) {
+              atualizarPagamentoDaLojaPeloBanco(mapped);
+            }
             setConfig((prev) => {
               if (geracao !== geracaoDaConfigRef.current) return prev;
               if (configIgual(mapped, prev)) return prev;
               vaultRef.current
-                ?.put("store_config", { id: "singleton", ...mapped })
+                ?.put("store_config", {
+                  id: "singleton",
+                  ...semPagamentoPublico(mapped),
+                })
                 .catch(() => {});
               return mapped;
             });
@@ -1394,6 +1440,9 @@ export function StoreProvider({
       } else if (data && ordem >= leituraAplicadaDaConfigRef.current) {
         leituraAplicadaDaConfigRef.current = ordem;
         const mapped = mapConfig(data);
+        if (montadoRef.current) {
+          atualizarPagamentoDaLojaPeloBanco(mapped);
+        }
         setConfig((prev) => {
           if (geracao !== geracaoDaConfigRef.current) return prev;
           if (configIgual(mapped, prev)) return prev;
@@ -1405,7 +1454,10 @@ export function StoreProvider({
           DataVault.init()
             .then((vault) => {
               if (geracao !== geracaoDaConfigRef.current) return;
-              return vault.put("store_config", { id: "singleton", ...mapped });
+              return vault.put("store_config", {
+                id: "singleton",
+                ...semPagamentoPublico(mapped),
+              });
             })
             .catch((err) =>
               console.warn(
@@ -2092,6 +2144,8 @@ export function StoreProvider({
 
         if (!current()) return false;
         const liberacoes = liberacoesDaLinha(gravado);
+        const pagamentoPublico = pagamentoPublicoDaLinha(gravado);
+        atualizarPagamentoDaLojaPeloBanco(pagamentoPublico);
         geracaoDaConfigRef.current += 1;
         setConfig((prev) => {
           if (!current()) return prev;
@@ -2104,6 +2158,8 @@ export function StoreProvider({
             secondaryColor: _secondaryColor,
             accentColor: _accentColor,
             brandingAssets: _brandingAssets,
+            pagamentoOnline: _pagamentoOnline,
+            mpPublicKey: _mpPublicKey,
             ...otherUpdates
           } = updates;
           const newConfig = {
@@ -2111,6 +2167,7 @@ export function StoreProvider({
             ...otherUpdates,
             ...identityUpdates,
             ...liberacoes,
+            ...pagamentoPublico,
           };
           // Persist to DataVault
           // Pelo singleton e com erro logado (revisão 20260825-1050).
@@ -2120,7 +2177,7 @@ export function StoreProvider({
               if (current())
                 return vault.put("store_config", {
                   id: "singleton",
-                  ...newConfig,
+                  ...semPagamentoPublico(newConfig),
                 });
             })
             .catch((err) => {
@@ -2260,6 +2317,9 @@ export function StoreProvider({
           // em voo: sobe a geração (antes de aplicar) para a resposta velha
           // ser descartada e relida, em vez de restaurar o valor antigo.
           geracaoDaConfigRef.current += 1;
+          if (montadoRef.current) {
+            atualizarPagamentoDaLojaPeloBanco(mapped);
+          }
           setConfig((prev) => (configIgual(mapped, prev) ? prev : mapped));
           applyBranding(corPrimariaEfetiva(mapped));
           // Configuração de verdade chegou pelo tempo real (evento ao vivo ou
