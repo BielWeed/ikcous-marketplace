@@ -83,9 +83,12 @@ describe("Nova categoria — Concluído do teclado", () => {
       )?.set?.call(campo(), nome);
       campo().dispatchEvent(new Event("input", { bubbles: true }));
     });
-    // Sem blur e sem avançar o relógio: o nome ainda está no buffer real.
+    // Sem blur e sem avançar o relógio: o nome ainda está no buffer real, mas
+    // o botão já reflete o texto ao vivo.
     expect(document.activeElement).toBe(campo());
-    expect(botao().getAttribute("aria-disabled")).toBe("true");
+    expect(botao().getAttribute("aria-disabled")).toBe(
+      nome.trim() === "" ? "true" : "false",
+    );
   }
   function enter(isComposing = false) {
     campo().dispatchEvent(

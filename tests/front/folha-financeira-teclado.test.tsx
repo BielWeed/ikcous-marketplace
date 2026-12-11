@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // No celular a folha do Financeiro sobe junto com o teclado: o campo e o
 // botão principal ficam acima dele, em vez de cobertos.
+import { readFileSync } from "node:fs";
+import postcss from "postcss";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,5 +118,82 @@ describe("FolhaFinanceira com teclado", () => {
     mockVisivel = 480;
     montar();
     expect(rolar).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("com teclado aberto no celular, cabeçalho e rodapé rolam junto com o corpo e a dica some", () => {
+    mockTeclado = 320;
+    mockVisivel = 300;
+    montar();
+    const fluxo = folha().querySelector<HTMLElement>(
+      "[data-folha-financeira-fluxo]",
+    );
+    const corpo = folha().querySelector<HTMLElement>(
+      "[data-folha-financeira-corpo]",
+    );
+    const dica = folha().querySelector<HTMLElement>(
+      "[data-folha-financeira-dica]",
+    );
+    expect(folha().className.split(/\s+/)).toContain("overflow-hidden");
+    expect(fluxo?.className.split(/\s+/)).toContain("overflow-y-auto");
+    expect(corpo?.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["flex-none", "overflow-visible"]),
+    );
+    expect(dica?.className.split(/\s+/)).toContain("hidden");
+  });
+
+  it("sem teclado no celular ou no computador, só o corpo rola (visual preservado)", () => {
+    montar();
+    const fluxo = folha().querySelector<HTMLElement>(
+      "[data-folha-financeira-fluxo]",
+    );
+    const corpo = folha().querySelector<HTMLElement>(
+      "[data-folha-financeira-corpo]",
+    );
+    expect(fluxo?.className.split(/\s+/)).not.toContain("overflow-y-auto");
+    expect(corpo?.className.split(/\s+/)).toContain("overflow-y-auto");
+
+    mockLarga = true;
+    mockTeclado = 320;
+    mockVisivel = 300;
+    montar();
+    expect(
+      folha()
+        .querySelector<HTMLElement>("[data-folha-financeira-fluxo]")
+        ?.className.split(/\s+/),
+    ).not.toContain("overflow-y-auto");
+  });
+
+  it("em tela baixa abaixo de lg (celular deitado sem teclado), CSS deixa cabeçalho e rodapé rolarem juntos", () => {
+    const css = postcss.parse(readFileSync("src/index.css", "utf8"));
+    let achouFluxo = false;
+    let achouCorpo = false;
+    css.walkAtRules("media", (media) => {
+      if (media.params !== "(width < 1024px) and (height <= 500px)") return;
+      media.walkRules((regra) => {
+        if (
+          regra.selector ===
+          "[data-folha-financeira] [data-folha-financeira-fluxo]"
+        ) {
+          regra.walkDecls("overflow-y", (d) => {
+            if (d.value === "auto") achouFluxo = true;
+          });
+        }
+        if (
+          regra.selector ===
+          "[data-folha-financeira] [data-folha-financeira-corpo]"
+        ) {
+          let flexNone = false;
+          let overflowVisible = false;
+          regra.walkDecls((d) => {
+            if (d.prop === "flex" && d.value === "none") flexNone = true;
+            if (d.prop === "overflow-y" && d.value === "visible")
+              overflowVisible = true;
+          });
+          if (flexNone && overflowVisible) achouCorpo = true;
+        }
+      });
+    });
+    expect(achouFluxo).toBe(true);
+    expect(achouCorpo).toBe(true);
   });
 });

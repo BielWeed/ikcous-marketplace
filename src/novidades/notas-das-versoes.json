@@ -1,4 +1,15 @@
 {
+  "1.5.296": {
+    "titulo": "Teclado, notificações e primeiros passos",
+    "novidades": [],
+    "correcoes": [
+      "Com o teclado aberto ou o celular deitado, os botões de salvar e finalizar continuam alcançáveis.",
+      "Tocar num link ou notificação abre a tela certa, também depois de entrar na conta.",
+      "Em Minha loja e ao criar categoria, vale o que está digitado, mesmo salvando na mesma hora.",
+      "Confirmar entrega e pagamento libera a loja na hora, e a tela de Frete mostra o mesmo que o Início."
+    ],
+    "melhorias": []
+  },
   "1.5.295": {
     "titulo": "Botão voltar e financeiro",
     "novidades": [],

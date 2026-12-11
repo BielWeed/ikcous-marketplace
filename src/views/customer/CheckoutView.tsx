@@ -10324,6 +10324,7 @@ export function CheckoutViewDaConta({
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: "100%", opacity: 0 }}
                     transition={{ duration: 0.25, ease: "easeOut" }}
+                    data-checkout-barra-inferior=""
                     className={cn(
                       "w-full rounded-t-2xl border-t border-zinc-100 bg-white/95 p-3 px-4 shadow-[0_-10px_30px_rgba(0,0,0,0.08)] backdrop-blur-xl md:rounded-b-none md:rounded-t-2xl md:border-x md:border-b-0 md:border-t md:border-zinc-200/60",
                       "lg:rounded-none lg:border-0 lg:bg-transparent lg:p-6 lg:shadow-none lg:backdrop-blur-none",

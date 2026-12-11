@@ -20,6 +20,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { cn } from "@/lib/utils";
 import type { ProductVariant } from "@/types";
@@ -47,6 +49,7 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import { Layers } from "lucide-react";
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type Ref,
   useEffect,
@@ -315,6 +318,9 @@ function ConteudoDaGrade({
   // pode entregar o mesmo lote de novo.
   const jaEfetivouRef = useRef(false);
   const dialogoRef = useRef<HTMLDivElement>(null);
+  const telaDeComputador = useTelaDeComputador();
+  const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
+  const comTeclado = !telaDeComputador && teclado > 0;
   // A pergunta "Descartar a grade?" do Esc (só quando há o que perder).
   const [confirmandoDescarte, setConfirmandoDescarte] = useState(false);
   // "Sujo" = fechar jogaria fora trabalho da lojista: há linhas geradas (o
@@ -380,6 +386,36 @@ function ConteudoDaGrade({
     // O reset da abertura troca os grupos e pode remover o elemento focado.
     dialogo.focus();
   }, [aberto, grupos]);
+
+  useEffect(() => {
+    if (!aberto || telaDeComputador) return;
+    let timer: number | undefined;
+    const aoFocar = (evento: FocusEvent) => {
+      const alvo = evento.target;
+      if (!(alvo instanceof HTMLElement)) return;
+      if (alvo.tagName !== "INPUT" && alvo.tagName !== "TEXTAREA") return;
+      if (!dialogoRef.current?.contains(alvo)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => alvo.scrollIntoView?.({ block: "nearest" }),
+        150,
+      );
+    };
+    document.addEventListener("focusin", aoFocar);
+    return () => {
+      document.removeEventListener("focusin", aoFocar);
+      window.clearTimeout(timer);
+    };
+  }, [aberto, telaDeComputador]);
+
+  useEffect(() => {
+    if (!aberto || !comTeclado) return;
+    const ativo = document.activeElement;
+    if (!(ativo instanceof HTMLElement)) return;
+    if (ativo.tagName !== "INPUT" && ativo.tagName !== "TEXTAREA") return;
+    if (!dialogoRef.current?.contains(ativo)) return;
+    ativo.scrollIntoView?.({ block: "nearest" });
+  }, [aberto, comTeclado, teclado]);
 
   const aoTeclarNoDialogo = (evento: KeyboardEvent<HTMLDivElement>) => {
     if (!aberto) return;
@@ -896,7 +932,11 @@ function ConteudoDaGrade({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm sm:p-5"
+          style={comTeclado ? { bottom: teclado } : undefined}
+          className={cn(
+            "fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm",
+            !comTeclado && "sm:p-5",
+          )}
         >
           <motion.div
             initial={{ scale: 0.9, y: 20 }}
@@ -906,8 +946,18 @@ function ConteudoDaGrade({
             onKeyDown={aoTeclarNoDialogo}
             role="dialog"
             data-produto-grade=""
+            data-modal-fluxo=""
+            data-teclado-aberto={comTeclado ? "true" : undefined}
             aria-modal="true"
             aria-labelledby="titulo-da-grade"
+            style={
+              comTeclado
+                ? ({
+                    maxHeight: `calc(${alturaVisivel}px - 1rem)`,
+                    height: "auto",
+                  } as CSSProperties)
+                : undefined
+            }
             className="produto-modal gpu-accelerated flex h-dvh max-h-dvh w-full max-w-lg flex-col overflow-hidden rounded-none border border-admin-border shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl"
           >
             <div className="relative z-10 flex shrink-0 items-center gap-4 border-b border-admin-border bg-admin-bg p-5 pt-[calc(1.25rem+var(--safe-area-top,0px))]">
@@ -926,7 +976,10 @@ function ConteudoDaGrade({
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div
+              data-modal-corpo=""
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
+            >
               {passo === 1 && !grupoUnicoEmUso && (
                 <p className="text-sm leading-relaxed text-zinc-400">
                   {

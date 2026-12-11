@@ -62,6 +62,7 @@ import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
+import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useAoMudarCategoria } from "@/hooks/useAoMudarCategoria";
 import { useCamadaDeTelaCheia } from "@/hooks/useCamadaDeTelaCheia";
 import { useCategories } from "@/hooks/useCategories";
@@ -69,6 +70,7 @@ import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useConteudoAteASaida } from "@/hooks/useConteudoAteASaida";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useProducts } from "@/hooks/useProducts";
+import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 // Só o TIPO da resposta da RPC do PDV — import "type" some da build, então
 // não puxa `useVendaPresencial.ts` (nem o cliente Supabase) para este chunk.
 import type { RespostaDoCodigo } from "@/hooks/useVendaPresencial";
@@ -1588,6 +1590,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     aberturaDaVariacaoRef.current += 1;
   }, [showVariantForm]);
   const dialogoDaVariacaoRef = useRef<HTMLDivElement>(null);
+  const telaDeComputador = useTelaDeComputador();
+  const { altura: tecladoDaVariacao, alturaVisivel: alturaVisivelDaVariacao } =
+    useAlturaDoTeclado();
+  const variacaoComTeclado = !telaDeComputador && tecladoDaVariacao > 0;
   useEffect(() => {
     if (!showVariantForm) return;
     const origem = document.activeElement;
@@ -1597,6 +1603,34 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       if (origem instanceof HTMLElement && origem.isConnected) origem.focus();
     };
   }, [showVariantForm]);
+  useEffect(() => {
+    if (!showVariantForm || telaDeComputador) return;
+    let timer: number | undefined;
+    const aoFocar = (evento: FocusEvent) => {
+      const alvo = evento.target;
+      if (!(alvo instanceof HTMLElement)) return;
+      if (alvo.tagName !== "INPUT" && alvo.tagName !== "TEXTAREA") return;
+      if (!dialogoDaVariacaoRef.current?.contains(alvo)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => alvo.scrollIntoView?.({ block: "nearest" }),
+        150,
+      );
+    };
+    document.addEventListener("focusin", aoFocar);
+    return () => {
+      document.removeEventListener("focusin", aoFocar);
+      window.clearTimeout(timer);
+    };
+  }, [showVariantForm, telaDeComputador]);
+  useEffect(() => {
+    if (!showVariantForm || !variacaoComTeclado) return;
+    const ativo = document.activeElement;
+    if (!(ativo instanceof HTMLElement)) return;
+    if (ativo.tagName !== "INPUT" && ativo.tagName !== "TEXTAREA") return;
+    if (!dialogoDaVariacaoRef.current?.contains(ativo)) return;
+    ativo.scrollIntoView?.({ block: "nearest" });
+  }, [showVariantForm, variacaoComTeclado, tecladoDaVariacao]);
   const entradaDaCamadaRef = useRef(false);
   // Fechar pelo botão da camada devolve a entrada com `history.back()`, e o
   // `popstate` dele chega DEPOIS. Se o desvio do Voltar já tivesse sido zerado,
@@ -5664,7 +5698,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm sm:p-5"
+                style={
+                  variacaoComTeclado ? { bottom: tecladoDaVariacao } : undefined
+                }
+                className={cn(
+                  "fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm",
+                  !variacaoComTeclado && "sm:p-5",
+                )}
               >
                 <motion.div
                   initial={{ scale: 0.9, y: 20 }}
@@ -5672,6 +5712,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby="titulo-da-variacao"
+                  data-teclado-aberto={variacaoComTeclado ? "true" : undefined}
                   ref={dialogoDaVariacaoRef}
                   tabIndex={-1}
                   onKeyDown={(evento) => {
@@ -5684,6 +5725,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                       pedirFechamentoDaVariacao();
                     } else conterTabNoDialogo(evento, evento.currentTarget);
                   }}
+                  style={
+                    variacaoComTeclado
+                      ? {
+                          maxHeight: `calc(${alturaVisivelDaVariacao}px - 1rem)`,
+                          height: "auto",
+                        }
+                      : undefined
+                  }
                   className="produto-modal gpu-accelerated relative flex h-dvh max-h-dvh w-full max-w-lg flex-col overflow-hidden rounded-none border border-admin-border shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl"
                 >
                   <RascunhosBufferizados.Provider
@@ -5691,6 +5740,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   >
                     <div
                       inert={perguntandoDescarteDaVariacao}
+                      data-modal-fluxo=""
                       className="flex min-h-0 flex-1 flex-col"
                     >
                       <div className="relative z-10 flex shrink-0 items-center gap-4 border-b border-admin-border bg-admin-bg p-5 pt-[calc(1.25rem+var(--safe-area-top,0px))]">
@@ -5712,7 +5762,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         </div>
                       </div>
 
-                      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                      <div
+                        data-modal-corpo=""
+                        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
+                      >
                         {/* O que muda nesta variação. Cada par é uma dimensão
                         (Tamanho, Cor…) que o lojista ESCOLHE tocando; "+
                         Atributo" empilha outra e as duas viram UMA combinação

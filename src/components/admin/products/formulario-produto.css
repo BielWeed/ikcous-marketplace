@@ -1025,3 +1025,41 @@ body:has(.produto-formulario) [role="dialog"] h2 {
     grid-column: span 1;
   }
 }
+
+/* Teclado aberto ou celular deitado (< 1024 px, altura <= 500 px): nos modais
+   de variação única e grade, cabeçalho e rodapé fixos espremiam o corpo ou
+   empurravam o Salvar para fora da área visível. Aqui tudo rola junto. */
+.produto-modal[role="dialog"][data-teclado-aberto="true"][data-modal-fluxo] {
+  overflow-y: auto;
+}
+
+.produto-modal[role="dialog"][data-teclado-aberto="true"] [data-modal-fluxo] {
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.produto-modal[role="dialog"][data-teclado-aberto="true"] [data-modal-corpo] {
+  flex: none;
+  overflow-y: visible;
+}
+
+@media (width < 1024px) and (height <= 500px) {
+  .produto-modal[role="dialog"] {
+    height: auto;
+    max-height: calc(100dvh - 0.5rem);
+  }
+
+  .produto-modal[role="dialog"][data-modal-fluxo] {
+    overflow-y: auto;
+  }
+
+  .produto-modal[role="dialog"] [data-modal-fluxo] {
+    flex: 1 1 auto;
+    overflow-y: auto;
+  }
+
+  .produto-modal[role="dialog"] [data-modal-corpo] {
+    flex: none;
+    overflow-y: visible;
+  }
+}

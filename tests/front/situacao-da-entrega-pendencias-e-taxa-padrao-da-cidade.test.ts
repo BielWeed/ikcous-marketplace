@@ -16,7 +16,7 @@ type Config = NonNullable<Parameters<typeof situacaoDaEntrega>[0]>;
 function config(parcial: Partial<Config> = {}): Config {
   return {
     originCep: "01310-100",
-    localCepRange: "",
+    localCepRange: "01310",
     freeShippingMin: 0,
     localDeliveryFee: 10,
     shippingCoverage: "national",

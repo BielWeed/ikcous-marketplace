@@ -165,7 +165,7 @@ describe("atalho do ícone com o app já aberto (launchQueue)", () => {
       fonte.indexOf("instalarConsumidorDoAtalhoDoIcone({"),
     );
     expect(trecho).toMatch(
-      /navegar: \(view\) => \{\s*void handleNavigate\(view\);/,
+      /navegar: \(view, id, opcoes\) => \{\s*void handleNavigate\(view, id, false, opcoes\);/,
     );
     const lib = fs.readFileSync(
       path.resolve(import.meta.dirname, "../../src/lib/atalho-do-icone.ts"),

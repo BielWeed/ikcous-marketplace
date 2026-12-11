@@ -47,6 +47,11 @@ const VIEWS_REDIRECIONAVEIS = new Set<string>([
   "admin-settings",
   "admin-product-form",
   "admin-financeiro",
+  "admin-devolucoes",
+  "admin-notifications",
+  "admin-qa",
+  "admin-reviews",
+  "admin-user-detail",
   // Quem pediu login pelas "Perguntas ao vendedor" volta ao produto. Como o
   // "user-profile", só vale COM o id do produto no state (ver abaixo).
   "product-detail",
@@ -133,6 +138,27 @@ export function idDeProdutoDoPainel(valor: unknown): string | undefined {
 }
 
 /**
+ * O id da devolução (`/admin-devolucoes?id=<uuid>`) que atravessa o login.
+ * `devolucoes.id` é `uuid`: só esse formato passa; o resto vira `undefined` e
+ * a lojista cai na lista de devoluções.
+ */
+export function idDeDevolucaoDoPainel(valor: unknown): string | undefined {
+  return typeof valor === "string" && UUID_DE_REGISTRO.test(valor)
+    ? valor
+    : undefined;
+}
+
+/**
+ * O id do cliente na ficha do painel (`/admin-user-detail?id=<uuid>`).
+ * `profiles.id` é `uuid`: só esse formato atravessa o login.
+ */
+export function idDeUsuarioDoPainel(valor: unknown): string | undefined {
+  return typeof valor === "string" && UUID_DE_REGISTRO.test(valor)
+    ? valor
+    : undefined;
+}
+
+/**
  * Endereços da conta têm UUID. A lista da conta compara o id como texto,
  * então links com maiúsculas também precisam voltar no formato do banco.
  */
@@ -171,6 +197,16 @@ export function idDoDestinoPosLogin(
   }
   if (destino === "admin-product-form") {
     return idDeProdutoDoPainel(registro?.id);
+  }
+  if (destino === "admin-devolucoes") {
+    return registro?.requested === "admin-devolucoes"
+      ? idDeDevolucaoDoPainel(registro.id)
+      : undefined;
+  }
+  if (destino === "admin-user-detail") {
+    return registro?.requested === "admin-user-detail"
+      ? idDeUsuarioDoPainel(registro.id)
+      : undefined;
   }
   if (!DESTINOS_QUE_RECEBEM_ID.has(destino) || !idUtilizavel(registro)) {
     return undefined;
@@ -244,11 +280,18 @@ export function destinoPosLogin(state: unknown): View | null {
     ) {
       return "profile";
     }
-    // `user-profile` sem id utilizável é tela morta: a view só desenha com
-    // `userId`, e honrar o pedido sem id trocaria o login por um skeleton
-    // eterno (o "product-detail" idem: produto sem id). Sem id, ignora o `requested` e segue para as regras
-    // seguintes — o pior caso volta a ser o comportamento de antes.
-    if (
+    // `admin-user-detail` só existe para um cliente específico (UUID válido):
+    // abrir sem id dispararia a RPC com `""`. Sem UUID válido, cai nas regras
+    // seguintes (from/perfil).
+    if (requested === "admin-user-detail") {
+      if (idDeUsuarioDoPainel(registro?.id) !== undefined) {
+        return "admin-user-detail";
+      }
+    } else if (
+      // `user-profile` sem id utilizável é tela morta: a view só desenha com
+      // `userId`, e honrar o pedido sem id trocaria o login por um skeleton
+      // eterno (o "product-detail" idem: produto sem id). Sem id, ignora o `requested` e segue para as regras
+      // seguintes — o pior caso volta a ser o comportamento de antes.
       (requested !== "user-profile" && requested !== "product-detail") ||
       idUtilizavel(registro)
     ) {

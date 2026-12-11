@@ -2091,6 +2091,7 @@ export function StoreProvider({
         }
 
         if (!current()) return false;
+        const liberacoes = liberacoesDaLinha(gravado);
         geracaoDaConfigRef.current += 1;
         setConfig((prev) => {
           if (!current()) return prev;
@@ -2105,7 +2106,12 @@ export function StoreProvider({
             brandingAssets: _brandingAssets,
             ...otherUpdates
           } = updates;
-          const newConfig = { ...prev, ...otherUpdates, ...identityUpdates };
+          const newConfig = {
+            ...prev,
+            ...otherUpdates,
+            ...identityUpdates,
+            ...liberacoes,
+          };
           // Persist to DataVault
           // Pelo singleton e com erro logado (revisão 20260825-1050).
           if (!current()) return prev;

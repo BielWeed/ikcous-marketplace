@@ -20,15 +20,21 @@ const ACEITAS = [
   "admin-settings",
   "admin-product-form",
   "admin-financeiro",
+  "admin-devolucoes",
+  "admin-notifications",
+  "admin-qa",
+  "admin-reviews",
 ] as const;
+
+const USUARIO = "9a1c4e7b-2d3f-4a56-8b90-1c2d3e4f5a6b";
 
 // Telas `admin*` do roteador (`App.tsx`, mapa de views) fora das aceitas.
 const FORA_DA_LISTA = [
   "admin-dashboard",
   "admin-products",
+  "admin-fornecedores",
   "admin-pdv",
   "admin-crm",
-  "admin-devolucoes",
   "admin-coupons",
   "admin-coupon-form",
   "admin-banners",
@@ -37,12 +43,8 @@ const FORA_DA_LISTA = [
   "admin-free-shipping-card",
   "admin-shipping",
   "admin-shipping-national",
-  "admin-reviews",
-  "admin-qa",
   "admin-customers",
-  "admin-user-detail",
   "admin-push",
-  "admin-notifications",
   "admin-whatsapp-config",
   "admin-about-store",
   "admin-login",
@@ -62,8 +64,29 @@ describe("destinoPosLogin — financeiro e as telas do painel fora da lista", ()
     ).toBe("admin-financeiro");
   });
 
-  it.each(ACEITAS)("as cinco aceitas (%s) viram destino", (tela) => {
+  it.each(ACEITAS)("as telas aceitas (%s) viram destino", (tela) => {
     expect(destinoPosLogin({ view: "auth", requested: tela })).toBe(tela);
+  });
+
+  it("admin-user-detail só vira destino com UUID válido (sem id cai no perfil ou from)", () => {
+    expect(
+      destinoPosLogin({
+        view: "auth",
+        requested: "admin-user-detail",
+        id: USUARIO,
+      }),
+    ).toBe("admin-user-detail");
+    expect(
+      destinoPosLogin({ view: "auth", requested: "admin-user-detail" }),
+    ).toBe("profile");
+    expect(
+      destinoPosLogin({
+        view: "auth",
+        from: "orders",
+        requested: "admin-user-detail",
+        id: "invalido",
+      }),
+    ).toBe("orders");
   });
 
   it.each(FORA_DA_LISTA)(

@@ -1,4 +1,7 @@
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -53,13 +56,15 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
   const [texto, setTexto] = useState(baseTexto);
   const [carga, setCarga] = useState({ texto: baseTexto, id: 0 });
   const [salvando, setSalvando] = useState(false);
-  const camposPendentesRef = useRef(new Set<string>());
-  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposPendentesRef.current;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    setTemRascunhoPendente(campos.size > 0);
+  const {
+    registro: informarRascunho,
+    temRascunhoPendente,
+    descarregarRascunhos,
+  } = useRascunhosBufferizados({ propagarAoPai: true });
+  const whatsappRef = useRef(baseWhatsapp);
+  const atualizarWhatsapp = useCallback((valor: string) => {
+    whatsappRef.current = valor;
+    setWhatsapp(valor);
   }, []);
   const fraseParaGravar = normalizarFraseDeCompartilhar(texto);
 
@@ -74,6 +79,7 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
     }
     baseAnterior.current = { whatsapp: baseWhatsapp, texto: baseTexto };
     if (numeroComPais(whatsapp) === numeroComPais(anterior.whatsapp)) {
+      whatsappRef.current = baseWhatsapp;
       setWhatsapp(baseWhatsapp);
     }
     if (
@@ -104,7 +110,10 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useLayoutEffect(() => {
-    onRegistrarSalvamento?.({ alterado, salvar });
+    onRegistrarSalvamento?.({
+      alterado: alterado || temRascunhoPendente,
+      salvar,
+    });
   });
 
   async function salvar(): Promise<boolean> {
@@ -115,17 +124,22 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
       return false;
     }
     if (salvando) return false;
+    descarregarRascunhos();
+    const whatsappAtual = whatsappRef.current;
 
     // O número só vai (e só é validado) se a lojista o mexeu: reenviar o da
     // tela, que pode estar velho (ela o trocou em outro aparelho), desfaria a
     // troca e a loja voltaria a receber pedidos no número antigo. Sem nada
     // mudado, segue como antes (manda o número).
-    const numeroMudou = numeroComPais(whatsapp) !== numeroComPais(baseWhatsapp);
+    const numeroMudou =
+      numeroComPais(whatsappAtual) !== numeroComPais(baseWhatsapp);
     const mandarNumero = numeroMudou || texto === baseTexto;
 
     // Vazio grava NULL (decisão do Gabriel, 30/08: WhatsApp é configuração DA
     // lojista); preenchido, 10-11 dígitos (DDD + número) ganham o 55.
-    const paraGravar = mandarNumero ? whatsappParaGravar(whatsapp, true) : null;
+    const paraGravar = mandarNumero
+      ? whatsappParaGravar(whatsappAtual, true)
+      : null;
     if (paraGravar && !paraGravar.valido) {
       toast.error("WhatsApp inválido");
       return false;
@@ -165,7 +179,7 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
       <div className="space-y-6">
         <WhatsAppDaLoja
           valor={whatsapp}
-          onMudar={setWhatsapp}
+          onMudar={atualizarWhatsapp}
           desabilitado={offline}
         />
 
@@ -187,7 +201,12 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
             <button
               type="button"
               onClick={() => void salvar()}
-              disabled={!isLoaded || offline || salvando || !alterado}
+              disabled={
+                !isLoaded ||
+                offline ||
+                salvando ||
+                !(alterado || temRascunhoPendente)
+              }
               title="Salva o WhatsApp e a mensagem de compartilhamento"
               className="admin-barra-principal flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-5 text-xs font-black uppercase tracking-[0.12em] text-background transition-all hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 disabled:grayscale"
             >
