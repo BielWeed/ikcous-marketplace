@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ConfigDoCartao } from "@/lib/config-do-cartao";
+import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { esquecerRecusaDoPagamentoPeloApp } from "@/lib/pagamento-pelo-app-na-sessao";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -389,6 +390,10 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     const url = openSpy.mock.calls[0][0] as string;
     expect(url).toContain("https://wa.me/5534999998888?text=");
     expect(openSpy).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+    // O pedido JÁ existe: a mensagem fala de pagamento pausado, não nega o pedido.
+    const texto = decodeURIComponent(url.split("?text=")[1] ?? "");
+    expect(texto).toContain("o pagamento pelo app está pausado");
+    expect(texto).not.toContain("não está aceitando pedidos");
 
     await act(async () => {
       meusPedidos!.click();
@@ -459,6 +464,11 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     const url = openSpy.mock.calls[0][0] as string;
     expect(url).toContain("https://wa.me/5534999998888?text=");
     expect(openSpy).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+    // O pedido JÁ existe: a mensagem cita o número e não nega o pedido.
+    const texto = decodeURIComponent(url.split("?text=")[1] ?? "");
+    expect(texto).toContain("o pagamento pelo app está pausado");
+    expect(texto).toContain(`#${numeroDoPedido("ped-retomada")}`);
+    expect(texto).not.toContain("não está aceitando pedidos");
   });
 
   it("(b) retomada com pagamento online desligado e sem WhatsApp mostra o aviso sem 'Falar com a loja' nem 'Pagar com PIX'", async () => {

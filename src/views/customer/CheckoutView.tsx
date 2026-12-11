@@ -7164,6 +7164,23 @@ export function CheckoutViewDaConta({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+  // Pagamento pausado com o PEDIDO JÁ CRIADO (tela de erro e retomada): a
+  // lojista precisa ver o número, senão a mensagem de cima ("a loja não está
+  // aceitando pedidos") nega um pedido que existe. Sem pedido em mãos, cai na
+  // mensagem de sempre.
+  const falarComALojaSobrePausaDoPedido = () => {
+    const idDoPedido = retomarPedidoId ?? orderId;
+    if (!idDoPedido) {
+      falarComALojaSobrePausa();
+      return;
+    }
+    if (!lojaTemWhatsappNoCheckout) return;
+    let phone = numeroLimpoDoCheckout;
+    if (phone.length === 11 || phone.length === 10) phone = `55${phone}`;
+    const mensagem = `Olá! Tentei pagar o pedido #${numeroDoPedido(idDoPedido)} pelo app, mas o pagamento pelo app está pausado. Podem me ajudar a combinar o pagamento?`;
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
+    globalThis.open(url, "_blank", "noopener,noreferrer");
+  };
   // C4 (M1): o pedido vem por parâmetro — na retomada do cartão em dúvida o
   // `orderId` ainda não foi ligado (nada monta), e o pedido é o retomado.
   // Caça r0912 (achado 4): o texto segue o método do pedido — "ja_pago" é o
@@ -7429,7 +7446,7 @@ export function CheckoutViewDaConta({
             </p>
             {lojaTemWhatsappNoCheckout && (
               <BotaoWhatsapp
-                onClick={falarComALojaSobrePausa}
+                onClick={falarComALojaSobrePausaDoPedido}
                 className="rounded-xl"
               >
                 Falar com a loja
@@ -7831,7 +7848,7 @@ export function CheckoutViewDaConta({
               <>
                 {lojaTemWhatsappNoCheckout && (
                   <BotaoWhatsapp
-                    onClick={falarComALojaSobrePausa}
+                    onClick={falarComALojaSobrePausaDoPedido}
                     className="rounded-xl"
                   >
                     Falar com a loja
