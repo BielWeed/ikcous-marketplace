@@ -522,6 +522,10 @@ export const AdminShippingView = memo(function AdminShippingView({
     (lista: readonly ProvedorFrete[]) => setEscolhidos(lista),
     [],
   );
+  const abrirRegiao = useCallback(() => {
+    setPainelAberto((prev) => ({ ...prev, local: true }));
+    agendarScrollParaElemento("painel-frete-local");
+  }, [agendarScrollParaElemento]);
   const abrirTransportadoras = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, nacional: true }));
     agendarScrollParaElemento("painel-frete-nacional");
@@ -975,6 +979,7 @@ export const AdminShippingView = memo(function AdminShippingView({
     faltaTransportadora,
     faltaEndereco,
     faltaAlcance,
+    alcanceCurto,
     confirmarTransportadoras,
     pendencias,
   } = situacaoDaEntrega(
@@ -1732,9 +1737,15 @@ export const AdminShippingView = memo(function AdminShippingView({
                     titulo="Confira até onde você entrega"
                     detalhe="A faixa escrita não tem números: nenhum CEP recebe a entrega local."
                     botao="Ver Na sua região"
-                    onClick={() =>
-                      setPainelAberto((prev) => ({ ...prev, local: true }))
-                    }
+                    onClick={abrirRegiao}
+                  />
+                )}
+                {alcanceCurto && (
+                  <AvisoDaEntrega
+                    titulo="Confirme até onde você entrega"
+                    detalhe={`Hoje a entrega local vale só para ${resumoDoAlcance(configDaPrevia?.originCep, configDaPrevia?.localCepRange)}. Abra "Na sua região" para confirmar "Perto da loja" ou escolher outros CEPs.`}
+                    botao="Ver Na sua região"
+                    onClick={abrirRegiao}
                   />
                 )}
                 {faltaCep && (

@@ -9,6 +9,7 @@ import { modoDaEntregaNaCidade } from "@/lib/guarda-de-frete";
 import {
   alcanceSemNumeros,
   cepCompleto,
+  entregaComAlcanceCurto,
   resumoDoAlcance,
 } from "@/lib/loja-pronta";
 import { presetDoConfig } from "@/lib/presets-de-frete-gratis";
@@ -232,19 +233,22 @@ export function situacaoDaEntrega(
   const faltaAlcance =
     config?.localDeliveryEnabled !== false &&
     alcanceSemNumeros(config?.localCepRange);
+  const alcanceCurto = config !== null && entregaComAlcanceCurto(config);
   const pendencias =
     Number(faltaCep) +
     Number(entregaPorConfirmar) +
     Number(faltaTransportadora) +
     Number(semPagamento) +
     Number(faltaEndereco) +
-    Number(faltaAlcance);
+    Number(faltaAlcance) +
+    Number(alcanceCurto);
   return {
     faltaCep,
     entregaPorConfirmar,
     faltaTransportadora,
     faltaEndereco,
     faltaAlcance,
+    alcanceCurto,
     confirmarTransportadoras,
     pendencias,
   };

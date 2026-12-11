@@ -164,7 +164,7 @@ export function FolhaDeNovaCategoria({
     "data-folha-de-nova-categoria",
   );
 
-  const criar = async (nomeDigitado = nome) => {
+  const criar = async (nomeDigitado = nomeAoVivoRef.current) => {
     const nomeLimpo = nomeDigitado.trim();
     if (criandoRef.current || !nomeLimpo) return;
     // A mesma régua do "renomear": só emoji ou símbolo (sem letra nem número)
@@ -354,12 +354,12 @@ export function FolhaDeNovaCategoria({
             </button>
             <button
               type="button"
-              onClick={() => void criar()}
+              onClick={() => void criar(nomeAoVivoRef.current)}
               disabled={criando}
-              // Nome vazio: só `aria-disabled`, sem `disabled`. O nome digitado
-              // chega à folha quando o campo perde o foco, e o toque neste botão
-              // é quem tira o foco: um `disabled` aqui engoliria esse primeiro toque.
-              aria-disabled={!nomeLimpo}
+              // Nome vazio: só `aria-disabled`, sem `disabled`, usando o texto
+              // ao vivo (no iPhone tocar no botão não tira o foco do campo nem
+              // descarrega o buffer antes do clique).
+              aria-disabled={!nomeAoVivoPreenchido}
               className={`${BOTAO} flex-[2] border-foreground bg-foreground text-background hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-40`}
             >
               {criando ? (

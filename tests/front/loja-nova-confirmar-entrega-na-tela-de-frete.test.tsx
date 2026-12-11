@@ -133,11 +133,23 @@ function configLojaNova(parcial: Partial<StoreConfig> = {}): StoreConfig {
 
 describe("status-da-entrega e loja-pronta: entrega desligada em loja nova", () => {
   it("situacaoDaEntrega conta entregaPorConfirmar e nunca retorna 0 pendências enquanto entregaConfirmada === false", () => {
-    for (const originCep of ["30130-010", "38500-000"]) {
-      const r = situacaoDaEntrega(configLojaNova({ originCep }), [], false);
-      expect(r.entregaPorConfirmar).toBe(true);
-      expect(r.pendencias).toBe(1);
-    }
+    const cepGeral = situacaoDaEntrega(
+      configLojaNova({ originCep: "38500-000" }),
+      [],
+      false,
+    );
+    expect(cepGeral.entregaPorConfirmar).toBe(true);
+    expect(cepGeral.alcanceCurto).toBe(false);
+    expect(cepGeral.pendencias).toBe(1);
+
+    const cepDeRua = situacaoDaEntrega(
+      configLojaNova({ originCep: "30130-010" }),
+      [],
+      false,
+    );
+    expect(cepDeRua.entregaPorConfirmar).toBe(true);
+    expect(cepDeRua.alcanceCurto).toBe(true);
+    expect(cepDeRua.pendencias).toBe(2);
   });
 
   it("situacaoDaEntrega: em Só retirada ou sem CEP não duplica entregaPorConfirmar", () => {
@@ -310,7 +322,7 @@ describe("AdminShippingView: confirmar entrega na própria tela em loja nova", (
 
     const cabecalho = hospedeiro.querySelector("header")?.textContent ?? "";
     expect(cabecalho).not.toContain("Pronta para vender");
-    expect(cabecalho).toContain("Falta 1 coisa para vender");
+    expect(cabecalho).toContain("Faltam 2 coisas");
 
     const previa =
       hospedeiro.querySelector('[aria-label="Como fica para o cliente"]')
@@ -330,6 +342,7 @@ describe("AdminShippingView: confirmar entrega na própria tela em loja nova", (
   });
 
   it("concordando com o padrão, tocar 'Confirmar entrega' no topo grava entregaConfirmada: true", async () => {
+    estado.config = configLojaNova({ originCep: "38500-000" });
     await montar();
 
     const botaoTopo = botaoComTexto("Confirmar entrega")!;
