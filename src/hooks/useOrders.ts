@@ -5773,9 +5773,19 @@ export function useOrders(
             // "Não sei" nunca vira "pode avançar": sem confirmar o status
             // real, nem update otimista nem RPC.
             if (!silent) {
-              toast.warning("Não foi possível conferir o pedido agora.", {
-                description: `Confira sua conexão e tente ${acaoNaFrase} de novo em instantes.`,
-              });
+              // Sessão vencida ou sem permissão na releitura: não culpar a rede.
+              const avisoDeSessao =
+                mensagemDeErroDeSessaoDoPainel(erroReleitura);
+              toast.warning(
+                avisoDeSessao
+                  ? "Sessão expirada ou sem permissão."
+                  : "Não foi possível conferir o pedido agora.",
+                {
+                  description:
+                    avisoDeSessao ??
+                    `Confira sua conexão e tente ${acaoNaFrase} de novo em instantes.`,
+                },
+              );
             }
             throw new ErroReleituraDeStatusFalhou(erroReleitura);
           }

@@ -551,4 +551,48 @@ describe("formulário de cupom — Quem pode usar", () => {
       );
     });
   });
+
+  describe("sessão vencida ao gravar a lista do cupom exclusivo", () => {
+    it.each([
+      { status: 401, message: "Unauthorized" },
+      { code: "PGRST301", message: "JWT expired" },
+      { code: "PGRST303", message: "JWT expired" },
+      { message: "JWT expired" },
+    ])(
+      "orienta entrar de novo e salvar a lista sem mudar o fluxo (%j)",
+      async (erroDeSessao) => {
+        buscarClientesParaCupom.mockResolvedValue({
+          clientes: [{ id: "u-ana", full_name: "Ana Prova", email: null }],
+          total: 1,
+        });
+        addCoupon.mockResolvedValue({ id: "cupom-novo" });
+        definirClientesDoCupom.mockRejectedValue(erroDeSessao);
+
+        await montar();
+        await digitar("#coupon-code", "VIPANA");
+        await digitar("#coupon-value", "15");
+        await clicar(botao("Clientes escolhidos"));
+        await digitar("#coupon-clientes-busca", "an", 400);
+        await clicar(botao("Ana Prova"));
+        await clicar(botao("Salvar Cupom"));
+
+        expect(toastError).toHaveBeenCalledWith(
+          "O cupom foi salvo, mas a lista de clientes não.",
+          expect.objectContaining({
+            description: expect.stringContaining(
+              "Entre de novo e salve a lista de clientes do cupom",
+            ),
+          }),
+        );
+        const descricao = String(
+          (toastError.mock.calls[0]?.[1] as { description?: string })
+            ?.description ?? "",
+        );
+        expect(descricao).toContain("Ninguém consegue usar");
+        expect(descricao).not.toContain("não tem mais permissão");
+        expect(descricao).not.toContain("Abra o cupom e salve de novo");
+        expect(onNavigate).toHaveBeenCalledWith("admin-coupons");
+      },
+    );
+  });
 });

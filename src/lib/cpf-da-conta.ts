@@ -45,9 +45,18 @@ export type ResultadoGravacaoCpf =
 const ERRCODE_CPF_INVALIDO = "CPF01";
 const ERRCODE_SEM_SESSAO = "CPF02";
 const ERRCODE_SEM_PRIVILEGIO = "42501";
+// PGRST301 (token inválido) e PGRST303 (token vencido no PostgREST 13+):
+// o gateway recusa a chamada antes do Postgres quando a sessão expirou.
+const ERRCODE_JWT_INVALIDO = "PGRST301";
+const ERRCODE_JWT_VENCIDO = "PGRST303";
 
 function motivoPorCodigo(code: string | undefined): MotivoFalhaCpf {
-  if (code === ERRCODE_SEM_SESSAO || code === ERRCODE_SEM_PRIVILEGIO) {
+  if (
+    code === ERRCODE_SEM_SESSAO ||
+    code === ERRCODE_SEM_PRIVILEGIO ||
+    code === ERRCODE_JWT_INVALIDO ||
+    code === ERRCODE_JWT_VENCIDO
+  ) {
     return "sem_sessao";
   }
   if (code === ERRCODE_CPF_INVALIDO) return "cpf_invalido";

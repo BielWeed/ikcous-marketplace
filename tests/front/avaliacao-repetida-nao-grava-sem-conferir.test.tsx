@@ -134,6 +134,38 @@ it.each([
   expect(h.linhas).toHaveLength(1);
 });
 
+it.each([
+  [
+    "código PGRST301",
+    () => Promise.resolve({ data: null, error: { code: "PGRST301" } }),
+  ],
+  [
+    "código PGRST303",
+    () => Promise.resolve({ data: null, error: { code: "PGRST303" } }),
+  ],
+  [
+    "HTTP 401",
+    () =>
+      Promise.resolve({
+        data: null,
+        error: { status: 401, message: "Unauthorized" },
+      }),
+  ],
+  ["JWT expired rejeitado", () => Promise.reject({ message: "JWT expired" })],
+])(
+  "sessão vencida na conferência (%s): NÃO grava e pede novo login em vez de culpar a internet",
+  async (_caso, falha) => {
+    h.conferencia.mockImplementationOnce(falha);
+    expect(await enviar()).toBeNull();
+    expect(h.linhas).toHaveLength(0);
+    expect(toast.error).toHaveBeenCalledWith(
+      "Não foi possível registrar sua avaliação. Faça login novamente e tente de novo.",
+    );
+    expect(toast.error).not.toHaveBeenCalledWith(MENSAGEM_DA_CONFERENCIA);
+    expect(toast.success).not.toHaveBeenCalled();
+  },
+);
+
 it("a conferência que acha avaliação anterior não grava (como antes)", async () => {
   h.conferencia.mockResolvedValueOnce({
     data: [{ id: "antiga" }],
