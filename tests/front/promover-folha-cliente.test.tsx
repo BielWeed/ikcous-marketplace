@@ -476,7 +476,7 @@ describe("promover a administrador (folha do cartão)", () => {
       [
         "22023",
         "Cargo inválido: informe a pessoa e use admin ou customer.",
-        "Cargo inválido: informe a pessoa e use admin ou customer.",
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
       ],
       ["P0002", "Pessoa não encontrada.", "Pessoa não encontrada."],
       [

@@ -718,6 +718,7 @@ export function ClientesDoCrm({
   // só 1 nome).
   const contagemFiltradaPelaBusca =
     busca.trim() !== "" ? totalDaListaAtual : undefined;
+  const pediuNaoPagou = segmentos.find((s) => s.segmento === "pediu_nao_pagou");
 
   return (
     <div ref={raizRef} className="min-w-0 space-y-2">
@@ -760,20 +761,14 @@ export function ClientesDoCrm({
             "Os números não carregaram"
           ) : offline ? (
             "Sem internet · números da última busca"
-          ) : (segmentos.find((s) => s.segmento === "pediu_nao_pagou")
-              ?.clientes ?? 0) > 0 ? (
+          ) : (pediuNaoPagou?.clientes ?? 0) > 0 ? (
             <>
               <span>
-                {formatarInteiro(
-                  segmentos.find((s) => s.segmento === "pediu_nao_pagou")
-                    ?.clientes,
-                )}{" "}
-                pediu e não pagou ·{" "}
-                {formatarMoeda(
-                  segmentos.find((s) => s.segmento === "pediu_nao_pagou")
-                    ?.receita,
-                )}{" "}
-                em aberto
+                {formatarInteiro(pediuNaoPagou?.clientes)}{" "}
+                {pediuNaoPagou?.clientes === 1
+                  ? "cliente pediu e não pagou"
+                  : "clientes pediram e não pagaram"}{" "}
+                · {formatarMoeda(pediuNaoPagou?.receita)} em aberto
               </span>
               <button
                 type="button"

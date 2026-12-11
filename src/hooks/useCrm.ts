@@ -180,12 +180,12 @@ export function useCrmVisao(
         if (cancelada) return;
         if (error) {
           console.error("[useCrmVisao] crm_visao falhou:", error);
-          setErro(mensagemDeErroDoPainel(error, "carregar o CRM"));
+          setErro(mensagemDeErroDoPainel(error, "carregar os relatórios"));
           return;
         }
         if (!lida) {
           setErro(
-            "Os números do CRM chegaram num formato inesperado. Tente de novo em instantes.",
+            "Os números dos relatórios chegaram num formato inesperado. Tente de novo em instantes.",
           );
           return;
         }
@@ -196,7 +196,7 @@ export function useCrmVisao(
         if (tentarReagendarPorInvalidacao()) return;
         if (cancelada) return;
         console.error("[useCrmVisao] consulta falhou:", falha);
-        setErro(mensagemDeErroDoPainel(falha, "carregar o CRM"));
+        setErro(mensagemDeErroDoPainel(falha, "carregar os relatórios"));
       } finally {
         consultasEmVooRef.current -= 1;
         if (leiturasDaVisaoEmVoo.get(chave) === rodada)

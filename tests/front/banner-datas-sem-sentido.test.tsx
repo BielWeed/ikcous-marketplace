@@ -310,7 +310,7 @@ describe("AdminBannersView: datas sem sentido", () => {
     const chave = document.getElementById("banner-active");
     expect(chave).not.toBeNull();
     expect(textoDaTela()).toContain(
-      "Neste período: 1 banners ligados neste setor.",
+      "Neste período: 1 banner ligado neste setor.",
     );
 
     await act(async () => chave?.click());
@@ -318,7 +318,7 @@ describe("AdminBannersView: datas sem sentido", () => {
 
     await act(async () => chave?.click());
     expect(textoDaTela()).toContain(
-      "Neste período: 1 banners ligados neste setor.",
+      "Neste período: 1 banner ligado neste setor.",
     );
   });
 

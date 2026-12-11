@@ -46,6 +46,8 @@ const PRAZO_DO_CARGO_MS = 20_000;
 // só por esta expressão puxaria a tela de devolução inteira para o cartão.
 const RE_REDE =
   /failed to fetch|networkerror|network request failed|load failed/i;
+const RE_ERRO_TECNICO =
+  /jwt|pgrst|does not exist|permission denied|invalid input|violates|syntax|constraint|admin ou customer/i;
 
 // O cliente do Supabase ainda não conhece esta função nos tipos gerados
 // (src/types/database.types.ts é gerado e compartilhado): tipo mínimo local.
@@ -100,7 +102,14 @@ function falha(erro: unknown): ResultadoDoCargo {
   if (codigo === "42501" && /duas fontes/i.test(mensagem)) {
     return { ok: false, codigo, mensagem: MENSAGEM_DONO_INCOMPLETO };
   }
-  return { ok: false, codigo, mensagem: mensagem || MENSAGEM_GENERICA };
+  return {
+    ok: false,
+    codigo,
+    mensagem:
+      !mensagem || RE_ERRO_TECNICO.test(mensagem)
+        ? MENSAGEM_GENERICA
+        : mensagem,
+  };
 }
 
 /**
