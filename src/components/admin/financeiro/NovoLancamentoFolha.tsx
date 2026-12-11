@@ -9,6 +9,10 @@ import {
 } from "@/components/admin/LocalBufferedInput";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import type { OpcaoDaLista } from "@/components/admin/primitivos/lista-de-escolha/tipos";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { salvarLancamento } from "@/hooks/useFinanceiro";
 import {
   FORMAS_DO_LANCAMENTO,
@@ -47,6 +51,7 @@ import {
   Dinheiro,
   EstadoDeErro,
   Segmentado,
+  focarPrimeiroCampoComErro,
   useConfirmacaoFinanceira,
 } from "./partes";
 import {
@@ -156,6 +161,8 @@ export function NovoLancamentoFolha({
   const [enviando, setEnviando] = useState(false);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
   const enviandoRef = useRef(false);
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
 
   const validacao = useMemo(() => validarLancamento(form, hoje), [form, hoje]);
   const erros = tentouSalvar && !validacao.ok ? validacao.erros : {};
@@ -274,9 +281,22 @@ export function NovoLancamentoFolha({
   async function salvar(evento?: { preventDefault: () => void }) {
     evento?.preventDefault();
     if (enviandoRef.current) return;
+    descarregarRascunhos();
     setTentouSalvar(true);
     const resultado = validarLancamento(formRef.current, hoje);
-    if (!resultado.ok) return;
+    if (!resultado.ok) {
+      const { erros: faltando } = resultado;
+      // O id de cada campo sai do nome dele: dataX -> x, contaDestinoId ->
+      // conta-destino. A ordem de foco é a da tela, decidida pelo ajudante.
+      const ids = Object.entries(faltando)
+        .filter(([, mensagem]) => mensagem)
+        .map(([campo]) => {
+          const nome = campo.replace(/^data|Id$/g, "");
+          return `fin-lanc-${nome.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase()}`;
+        });
+      focarPrimeiroCampoComErro(ids);
+      return;
+    }
     enviandoRef.current = true;
     aoMudarEnviando?.(true);
     setEnviando(true);
@@ -391,383 +411,390 @@ export function NovoLancamentoFolha({
     : { feito: "Já pago", pendente: "A pagar" };
 
   return (
-    <FolhaFinanceira
-      titulo="Novo lançamento"
-      descricao="Receitas e despesas que não vêm de pedido: aluguel, fornecedor, taxa, conta de luz."
-      aoFechar={fechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <div className="flex flex-col gap-3">
-          {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
-          <button
-            type="submit"
-            form={ID_FORM}
-            disabled={enviando}
-            className={CLASSE_BOTAO_PRIMARIO}
-          >
-            {enviando ? "Salvando…" : "Salvar lançamento"}
-          </button>
-        </div>
-      }
-    >
-      <form
-        id={ID_FORM}
-        noValidate
-        onSubmit={(evento) => {
-          void salvar(evento);
-        }}
-        className="flex flex-col gap-4"
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo="Novo lançamento"
+        descricao="Receitas e despesas que não vêm de pedido: aluguel, fornecedor, taxa, conta de luz."
+        aoFechar={fechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <div className="flex flex-col gap-3">
+            {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
+            <button
+              type="submit"
+              form={ID_FORM}
+              disabled={enviando}
+              className={CLASSE_BOTAO_PRIMARIO}
+            >
+              {enviando ? "Salvando…" : "Salvar lançamento"}
+            </button>
+          </div>
+        }
       >
-        {aviso ? <EstadoDeErro mensagem={aviso} /> : null}
-        <Segmentado<TipoDeLancamento>
-          rotulo="Tipo do lançamento"
-          valor={form.tipo}
-          aoMudar={mudarTipo}
-          opcoes={[
-            { valor: "saida", rotulo: "Despesa", desabilitada: enviando },
-            { valor: "entrada", rotulo: "Receita", desabilitada: enviando },
-            {
-              valor: "transferencia",
-              rotulo: "Transferência",
-              desabilitada: enviando,
-            },
-          ]}
-        />
-
-        <Campo
-          id="fin-lanc-valor"
-          rotulo={parcelas > 1 ? "Valor total (R$)" : "Valor (R$)"}
-          erro={erros.valor}
+        <form
+          id={ID_FORM}
+          noValidate
+          onSubmit={(evento) => {
+            void salvar(evento);
+          }}
+          className="flex flex-col gap-4"
         >
-          <LocalBufferedInput
-            id="fin-lanc-valor"
-            disabled={enviando}
-            value={form.valor}
-            mask="currency"
-            // O valor aqui é sempre positivo (o tipo diz se entra ou sai), mas a
-            // máscara tem de CARREGAR o "-" digitado/colado: sem isto ela o
-            // descartava e "-10,00" virava +10 gravado. Com o sinal à vista,
-            // `validarLancamento` recusa ("Informe um valor maior que zero").
-            permiteNegativo
-            inputMode="numeric"
-            placeholder="0,00"
-            autoComplete="off"
-            aria-invalid={erros.valor ? true : undefined}
-            onFlush={(valor) => atualizar({ valor })}
-            className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
-          />
-        </Campo>
-
-        <Campo
-          id="fin-lanc-descricao"
-          rotulo="Descrição"
-          erro={erros.descricao}
-        >
-          <LocalBufferedInput
-            id="fin-lanc-descricao"
-            disabled={enviando}
-            value={form.descricao}
-            maxLength={TAMANHO_MAXIMO_DA_DESCRICAO}
-            placeholder={
-              transferencia
-                ? "Ex.: depósito do caixa no banco"
-                : receita
-                  ? "Ex.: aluguel da vitrine"
-                  : "Ex.: aluguel de setembro"
-            }
-            aria-invalid={erros.descricao ? true : undefined}
-            onFlush={(descricao) => atualizar({ descricao })}
-            className={CLASSE_CAMPO}
-          />
-        </Campo>
-
-        {transferencia ? null : (
-          <CampoDeEscolha
-            id="fin-lanc-categoria"
-            rotulo="Categoria"
-            placeholder={PLACEHOLDER_DA_ESCOLHA}
-            opcoes={opcoesDeCategoria}
-            valor={form.categoriaId}
-            aoMudar={(categoriaId) => atualizar({ categoriaId })}
-            desabilitado={enviando}
-            erro={erros.categoriaId}
-            ajuda="É a categoria que coloca o valor na linha certa do resultado."
-          />
-        )}
-
-        <div className={transferencia ? "grid grid-cols-1 gap-5" : ""}>
-          <CampoDeEscolha
-            id="fin-lanc-conta"
-            rotulo={transferencia ? "Sai de" : "Conta"}
-            placeholder={PLACEHOLDER_DA_ESCOLHA}
-            opcoes={opcoesDeConta}
-            valor={form.contaId}
-            aoMudar={(contaId) => atualizar({ contaId })}
-            desabilitado={enviando}
-            erro={erros.contaId}
-          />
-          {transferencia ? (
-            <CampoDeEscolha
-              id="fin-lanc-conta-destino"
-              rotulo="Entra em"
-              placeholder={PLACEHOLDER_DA_ESCOLHA}
-              opcoes={opcoesDeConta}
-              valor={form.contaDestinoId}
-              aoMudar={(contaDestinoId) => atualizar({ contaDestinoId })}
-              desabilitado={enviando}
-              erro={erros.contaDestinoId}
-            />
-          ) : null}
-        </div>
-
-        {transferencia ? null : (
-          <Segmentado<"realizado" | "previsto">
-            rotulo="Situação"
-            valor={form.situacao}
-            aoMudar={(situacao) =>
-              atualizar(
-                situacao === "realizado"
-                  ? { situacao, parcelas: "1" }
-                  : { situacao },
-              )
-            }
+          {aviso ? <EstadoDeErro mensagem={aviso} /> : null}
+          <Segmentado<TipoDeLancamento>
+            rotulo="Tipo do lançamento"
+            valor={form.tipo}
+            aoMudar={mudarTipo}
             opcoes={[
+              { valor: "saida", rotulo: "Despesa", desabilitada: enviando },
+              { valor: "entrada", rotulo: "Receita", desabilitada: enviando },
               {
-                valor: "realizado",
-                rotulo: rotuloSituacao.feito,
-                desabilitada: enviando,
-              },
-              {
-                valor: "previsto",
-                rotulo: rotuloSituacao.pendente,
+                valor: "transferencia",
+                rotulo: "Transferência",
                 desabilitada: enviando,
               },
             ]}
           />
-        )}
 
-        <div className="grid grid-cols-1 gap-5">
-          {previsto ? (
-            <Campo
-              id="fin-lanc-vencimento"
-              rotulo={parcelas > 1 ? "1º vencimento" : "Vencimento"}
-              erro={erros.dataVencimento}
-            >
-              <input
-                id="fin-lanc-vencimento"
-                disabled={enviando}
-                type="date"
-                value={form.dataVencimento}
-                onChange={(e) => atualizar({ dataVencimento: e.target.value })}
-                className={CLASSE_CAMPO}
-              />
-            </Campo>
-          ) : (
-            <Campo
-              id="fin-lanc-realizacao"
-              rotulo={
-                transferencia ? "Data" : receita ? "Recebido em" : "Pago em"
-              }
-              erro={erros.dataRealizacao}
-            >
-              <input
-                id="fin-lanc-realizacao"
-                disabled={enviando}
-                type="date"
-                value={form.dataRealizacao}
-                max={hoje}
-                onChange={(e) => atualizar({ dataRealizacao: e.target.value })}
-                className={CLASSE_CAMPO}
-              />
-            </Campo>
-          )}
           <Campo
-            id="fin-lanc-competencia"
-            rotulo="Mês de referência"
-            erro={erros.dataCompetencia}
+            id="fin-lanc-valor"
+            rotulo={parcelas > 1 ? "Valor total (R$)" : "Valor (R$)"}
+            erro={erros.valor}
           >
-            <input
-              id="fin-lanc-competencia"
+            <LocalBufferedInput
+              id="fin-lanc-valor"
               disabled={enviando}
-              type="date"
-              value={mesDeReferencia}
-              onChange={(e) => {
-                mesTocado.current = true;
-                atualizar({ dataCompetencia: e.target.value });
-              }}
+              value={form.valor}
+              mask="currency"
+              // O valor aqui é sempre positivo (o tipo diz se entra ou sai), mas a
+              // máscara tem de CARREGAR o "-" digitado/colado: sem isto ela o
+              // descartava e "-10,00" virava +10 gravado. Com o sinal à vista,
+              // `validarLancamento` recusa ("Informe um valor maior que zero").
+              permiteNegativo
+              inputMode="numeric"
+              placeholder="0,00"
+              autoComplete="off"
+              aria-invalid={erros.valor ? true : undefined}
+              onFlush={(valor) => atualizar({ valor })}
+              className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
+            />
+          </Campo>
+
+          <Campo
+            id="fin-lanc-descricao"
+            rotulo="Descrição"
+            erro={erros.descricao}
+          >
+            <LocalBufferedInput
+              id="fin-lanc-descricao"
+              disabled={enviando}
+              value={form.descricao}
+              maxLength={TAMANHO_MAXIMO_DA_DESCRICAO}
+              placeholder={
+                transferencia
+                  ? "Ex.: depósito do caixa no banco"
+                  : receita
+                    ? "Ex.: aluguel da vitrine"
+                    : "Ex.: aluguel de setembro"
+              }
+              aria-invalid={erros.descricao ? true : undefined}
+              onFlush={(descricao) => atualizar({ descricao })}
               className={CLASSE_CAMPO}
             />
           </Campo>
-        </div>
-        {transferencia ? (
-          <p className="-mt-2 text-xs leading-relaxed text-zinc-400">
-            Referência do registro. Transferências entre contas ficam fora do
-            resultado; não alteram o lucro.
-          </p>
-        ) : (
-          <p className="-mt-2 text-xs leading-relaxed text-zinc-400">
-            Mês de referência é o mês a que o valor pertence (o resultado conta
-            por ele); pode ser diferente do dia em que o dinheiro se mexe.
-            Qualquer dia do mês serve; nos filtros por dia, vale a data
-            escolhida.
-          </p>
-        )}
-        {avisoDaConferenciaDoCaixa ? (
-          <p
-            role="status"
-            className={cn(
-              "-mt-2 flex items-start gap-2 rounded-xl p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+
+          {transferencia ? null : (
+            <CampoDeEscolha
+              id="fin-lanc-categoria"
+              rotulo="Categoria"
+              placeholder={PLACEHOLDER_DA_ESCOLHA}
+              opcoes={opcoesDeCategoria}
+              valor={form.categoriaId}
+              aoMudar={(categoriaId) => atualizar({ categoriaId })}
+              desabilitado={enviando}
+              erro={erros.categoriaId}
+              ajuda="É a categoria que coloca o valor na linha certa do resultado."
             />
-            <span>{avisoDaConferenciaDoCaixa}</span>
-          </p>
-        ) : null}
-        {avisoDoSaldoInicial ? (
-          <p
-            role="status"
-            className={cn(
-              "-mt-2 flex items-start gap-2 rounded-xl p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+          )}
+
+          <div className={transferencia ? "grid grid-cols-1 gap-5" : ""}>
+            <CampoDeEscolha
+              id="fin-lanc-conta"
+              rotulo={transferencia ? "Sai de" : "Conta"}
+              placeholder={PLACEHOLDER_DA_ESCOLHA}
+              opcoes={opcoesDeConta}
+              valor={form.contaId}
+              aoMudar={(contaId) => atualizar({ contaId })}
+              desabilitado={enviando}
+              erro={erros.contaId}
             />
-            <span>{avisoDoSaldoInicial}</span>
-          </p>
-        ) : null}
-
-        {previsto ? (
-          <CampoDeEscolha
-            id="fin-lanc-parcelas"
-            rotulo="Parcelas"
-            opcoes={OPCOES_DE_PARCELAS}
-            valor={form.parcelas}
-            aoMudar={(parcelasEscolhidas) =>
-              atualizar({ parcelas: parcelasEscolhidas })
-            }
-            desabilitado={enviando}
-            erro={erros.parcelas}
-            ajuda={
-              parcela
-                ? `${parcelas}× de ${parcela.exata ? "" : "cerca de "}${formatarBRL(parcela.parcela)} — uma por mês a partir de ${formatarData(form.dataVencimento)}${parcela.exata ? "" : `; a soma fecha em ${formatarBRL(valorDigitado ?? 0)}`}.`
-                : "À vista: um vencimento só."
-            }
-          />
-        ) : null}
-
-        {transferencia ? null : (
-          <CampoDeEscolha
-            id="fin-lanc-forma"
-            rotulo="Forma de pagamento (opcional)"
-            opcoes={OPCOES_DE_FORMA}
-            valor={form.formaPagamento}
-            aoMudar={(formaPagamento) => atualizar({ formaPagamento })}
-            desabilitado={enviando}
-          />
-        )}
-
-        <Campo
-          id="fin-lanc-observacao"
-          rotulo="Observação (opcional)"
-          erro={erros.observacao}
-        >
-          <LocalBufferedTextarea
-            id="fin-lanc-observacao"
-            disabled={enviando}
-            value={form.observacao}
-            maxLength={500}
-            rows={2}
-            onFlush={(observacao) => atualizar({ observacao })}
-            className={`${CLASSE_CAMPO} min-h-[72px] py-2`}
-          />
-        </Campo>
-        <section
-          aria-label="Confira antes de salvar"
-          className="mt-3 rounded-3xl border border-admin-border bg-admin-raised p-4"
-        >
-          <h3 className="text-base font-bold text-white">
-            Confira antes de salvar
-          </h3>
-          <dl className="mt-4 flex flex-col gap-4 text-sm">
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-zinc-400">Valor total</dt>
-              <dd className="text-2xl font-bold">
-                {valorDigitado === null ? (
-                  "—"
-                ) : (
-                  <Dinheiro valor={valorDigitado} />
-                )}
-              </dd>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-zinc-400">
-                {previsto
-                  ? parcelas > 1
-                    ? "1º vencimento"
-                    : "Vencimento"
-                  : transferencia
-                    ? "Data"
-                    : receita
-                      ? "Recebido em"
-                      : "Pago em"}
-              </dt>
-              <dd className="font-bold">
-                {formatarData(
-                  previsto ? form.dataVencimento : form.dataRealizacao,
-                )}
-              </dd>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-zinc-400">Mês de referência</dt>
-              <dd className="font-bold">{formatarData(mesDeReferencia)}</dd>
-            </div>
             {transferencia ? (
-              <>
-                <div className="flex flex-wrap justify-between gap-2">
-                  <dt className="text-zinc-400">Sai de</dt>
-                  <dd className="break-words font-bold">
-                    {contas.find((c) => c.id === form.contaId)?.nome ?? "—"}
-                  </dd>
-                </div>
-                <div className="flex flex-wrap justify-between gap-2">
-                  <dt className="text-zinc-400">Entra em</dt>
-                  <dd className="break-words font-bold">
-                    {contas.find((c) => c.id === form.contaDestinoId)?.nome ??
-                      "—"}
-                  </dd>
-                </div>
-              </>
+              <CampoDeEscolha
+                id="fin-lanc-conta-destino"
+                rotulo="Entra em"
+                placeholder={PLACEHOLDER_DA_ESCOLHA}
+                opcoes={opcoesDeConta}
+                valor={form.contaDestinoId}
+                aoMudar={(contaDestinoId) => atualizar({ contaDestinoId })}
+                desabilitado={enviando}
+                erro={erros.contaDestinoId}
+              />
             ) : null}
+          </div>
+
+          {transferencia ? null : (
+            <Segmentado<"realizado" | "previsto">
+              rotulo="Situação"
+              valor={form.situacao}
+              aoMudar={(situacao) =>
+                atualizar(
+                  situacao === "realizado"
+                    ? { situacao, parcelas: "1" }
+                    : { situacao },
+                )
+              }
+              opcoes={[
+                {
+                  valor: "realizado",
+                  rotulo: rotuloSituacao.feito,
+                  desabilitada: enviando,
+                },
+                {
+                  valor: "previsto",
+                  rotulo: rotuloSituacao.pendente,
+                  desabilitada: enviando,
+                },
+              ]}
+            />
+          )}
+
+          <div className="grid grid-cols-1 gap-5">
             {previsto ? (
-              <div className="flex justify-between gap-2">
-                <dt className="text-zinc-400">Parcelas</dt>
-                <dd className="font-bold">{parcelas}×</dd>
-              </div>
-            ) : null}
-          </dl>
-        </section>
-        {transferencia ? (
-          <p className="rounded-2xl bg-violet-400/5 p-3 text-xs leading-relaxed text-zinc-400">
-            Sempre realizada, entre contas da loja. Não muda o total da loja e
-            fica fora do resultado. Sem categoria, forma ou parcelas.
-          </p>
-        ) : null}
-        {enviando ? (
-          <p
-            role="status"
-            className="rounded-2xl bg-sky-400/5 p-3 text-xs leading-relaxed text-zinc-300"
+              <Campo
+                id="fin-lanc-vencimento"
+                rotulo={parcelas > 1 ? "1º vencimento" : "Vencimento"}
+                erro={erros.dataVencimento}
+              >
+                <input
+                  id="fin-lanc-vencimento"
+                  disabled={enviando}
+                  type="date"
+                  value={form.dataVencimento}
+                  onChange={(e) =>
+                    atualizar({ dataVencimento: e.target.value })
+                  }
+                  className={CLASSE_CAMPO}
+                />
+              </Campo>
+            ) : (
+              <Campo
+                id="fin-lanc-realizacao"
+                rotulo={
+                  transferencia ? "Data" : receita ? "Recebido em" : "Pago em"
+                }
+                erro={erros.dataRealizacao}
+              >
+                <input
+                  id="fin-lanc-realizacao"
+                  disabled={enviando}
+                  type="date"
+                  value={form.dataRealizacao}
+                  max={hoje}
+                  onChange={(e) =>
+                    atualizar({ dataRealizacao: e.target.value })
+                  }
+                  className={CLASSE_CAMPO}
+                />
+              </Campo>
+            )}
+            <Campo
+              id="fin-lanc-competencia"
+              rotulo="Mês de referência"
+              erro={erros.dataCompetencia}
+            >
+              <input
+                id="fin-lanc-competencia"
+                disabled={enviando}
+                type="date"
+                value={mesDeReferencia}
+                onChange={(e) => {
+                  mesTocado.current = true;
+                  atualizar({ dataCompetencia: e.target.value });
+                }}
+                className={CLASSE_CAMPO}
+              />
+            </Campo>
+          </div>
+          {transferencia ? (
+            <p className="-mt-2 text-xs leading-relaxed text-zinc-400">
+              Referência do registro. Transferências entre contas ficam fora do
+              resultado; não alteram o lucro.
+            </p>
+          ) : (
+            <p className="-mt-2 text-xs leading-relaxed text-zinc-400">
+              Mês de referência é o mês a que o valor pertence (o resultado
+              conta por ele); pode ser diferente do dia em que o dinheiro se
+              mexe. Qualquer dia do mês serve; nos filtros por dia, vale a data
+              escolhida.
+            </p>
+          )}
+          {avisoDaConferenciaDoCaixa ? (
+            <p
+              role="status"
+              className={cn(
+                "-mt-2 flex items-start gap-2 rounded-xl p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>{avisoDaConferenciaDoCaixa}</span>
+            </p>
+          ) : null}
+          {avisoDoSaldoInicial ? (
+            <p
+              role="status"
+              className={cn(
+                "-mt-2 flex items-start gap-2 rounded-xl p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>{avisoDoSaldoInicial}</span>
+            </p>
+          ) : null}
+
+          {previsto ? (
+            <CampoDeEscolha
+              id="fin-lanc-parcelas"
+              rotulo="Parcelas"
+              opcoes={OPCOES_DE_PARCELAS}
+              valor={form.parcelas}
+              aoMudar={(parcelasEscolhidas) =>
+                atualizar({ parcelas: parcelasEscolhidas })
+              }
+              desabilitado={enviando}
+              erro={erros.parcelas}
+              ajuda={
+                parcela
+                  ? `${parcelas}× de ${parcela.exata ? "" : "cerca de "}${formatarBRL(parcela.parcela)} — uma por mês a partir de ${formatarData(form.dataVencimento)}${parcela.exata ? "" : `; a soma fecha em ${formatarBRL(valorDigitado ?? 0)}`}.`
+                  : "À vista: um vencimento só."
+              }
+            />
+          ) : null}
+
+          {transferencia ? null : (
+            <CampoDeEscolha
+              id="fin-lanc-forma"
+              rotulo="Forma de pagamento (opcional)"
+              opcoes={OPCOES_DE_FORMA}
+              valor={form.formaPagamento}
+              aoMudar={(formaPagamento) => atualizar({ formaPagamento })}
+              desabilitado={enviando}
+            />
+          )}
+
+          <Campo
+            id="fin-lanc-observacao"
+            rotulo="Observação (opcional)"
+            erro={erros.observacao}
           >
-            Salvando… Os campos e o fechamento estão bloqueados durante o envio.
-          </p>
-        ) : null}
-      </form>
-    </FolhaFinanceira>
+            <LocalBufferedTextarea
+              id="fin-lanc-observacao"
+              disabled={enviando}
+              value={form.observacao}
+              maxLength={500}
+              rows={2}
+              onFlush={(observacao) => atualizar({ observacao })}
+              className={`${CLASSE_CAMPO} min-h-[72px] py-2`}
+            />
+          </Campo>
+          <section
+            aria-label="Confira antes de salvar"
+            className="mt-3 rounded-3xl border border-admin-border bg-admin-raised p-4"
+          >
+            <h3 className="text-base font-bold text-white">
+              Confira antes de salvar
+            </h3>
+            <dl className="mt-4 flex flex-col gap-4 text-sm">
+              <div className="flex flex-wrap justify-between gap-2">
+                <dt className="text-zinc-400">Valor total</dt>
+                <dd className="text-2xl font-bold">
+                  {valorDigitado === null ? (
+                    "—"
+                  ) : (
+                    <Dinheiro valor={valorDigitado} />
+                  )}
+                </dd>
+              </div>
+              <div className="flex flex-wrap justify-between gap-2">
+                <dt className="text-zinc-400">
+                  {previsto
+                    ? parcelas > 1
+                      ? "1º vencimento"
+                      : "Vencimento"
+                    : transferencia
+                      ? "Data"
+                      : receita
+                        ? "Recebido em"
+                        : "Pago em"}
+                </dt>
+                <dd className="font-bold">
+                  {formatarData(
+                    previsto ? form.dataVencimento : form.dataRealizacao,
+                  )}
+                </dd>
+              </div>
+              <div className="flex flex-wrap justify-between gap-2">
+                <dt className="text-zinc-400">Mês de referência</dt>
+                <dd className="font-bold">{formatarData(mesDeReferencia)}</dd>
+              </div>
+              {transferencia ? (
+                <>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <dt className="text-zinc-400">Sai de</dt>
+                    <dd className="break-words font-bold">
+                      {contas.find((c) => c.id === form.contaId)?.nome ?? "—"}
+                    </dd>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <dt className="text-zinc-400">Entra em</dt>
+                    <dd className="break-words font-bold">
+                      {contas.find((c) => c.id === form.contaDestinoId)?.nome ??
+                        "—"}
+                    </dd>
+                  </div>
+                </>
+              ) : null}
+              {previsto ? (
+                <div className="flex justify-between gap-2">
+                  <dt className="text-zinc-400">Parcelas</dt>
+                  <dd className="font-bold">{parcelas}×</dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+          {transferencia ? (
+            <p className="rounded-2xl bg-violet-400/5 p-3 text-xs leading-relaxed text-zinc-400">
+              Sempre realizada, entre contas da loja. Não muda o total da loja e
+              fica fora do resultado. Sem categoria, forma ou parcelas.
+            </p>
+          ) : null}
+          {enviando ? (
+            <p
+              role="status"
+              className="rounded-2xl bg-sky-400/5 p-3 text-xs leading-relaxed text-zinc-300"
+            >
+              Salvando… Os campos e o fechamento estão bloqueados durante o
+              envio.
+            </p>
+          ) : null}
+        </form>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }

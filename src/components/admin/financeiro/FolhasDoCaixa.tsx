@@ -14,6 +14,10 @@ import {
 } from "@/components/admin/LocalBufferedInput";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
+import {
   abrirCaixa,
   conferirCaixaDepoisDoReplay,
   fecharCaixa,
@@ -47,6 +51,7 @@ import {
   Campo,
   Dinheiro,
   EstadoDeErro,
+  focarPrimeiroCampoComErro,
   useConfirmacaoFinanceira,
 } from "./partes";
 import { quandoPorExtenso } from "./partesDoCaixa";
@@ -157,6 +162,13 @@ export function AbrirCaixaFolha({
   const saldoDoSistema =
     saldoRelido !== undefined ? saldoRelido : (contaDoCaixa?.saldo ?? null);
   const [valor, setValor] = useState("");
+  const valorRef = useRef("");
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
+  const atualizarValor = (proximo: string) => {
+    valorRef.current = proximo;
+    setValor(proximo);
+  };
   const [tentou, setTentou] = useState(false);
   const montadoRef = useRef(true);
   useEffect(() => {
@@ -197,8 +209,13 @@ export function AbrirCaixaFolha({
       : null;
 
   function confirmar() {
+    descarregarRascunhos();
     setTentou(true);
-    if (numero === null || numero < 0 || numero > VALOR_MAXIMO) return;
+    const numeroAtual = parseValorBR(valorRef.current);
+    if (numeroAtual === null || numeroAtual < 0 || numeroAtual > VALOR_MAXIMO) {
+      focarPrimeiroCampoComErro(["fin-caixa-abertura"]);
+      return;
+    }
     void enviar(async () => {
       setAvisoDeMudanca(null);
       let saldoConferido = saldoDoSistema;
@@ -209,7 +226,7 @@ export function AbrirCaixaFolha({
           if (saldoAgora !== null) {
             const mudou =
               saldoDoSistema === null
-                ? paraCentavos(saldoAgora) !== paraCentavos(numero)
+                ? paraCentavos(saldoAgora) !== paraCentavos(numeroAtual)
                 : paraCentavos(saldoAgora) !== paraCentavos(saldoDoSistema);
             if (mudou) {
               setAvisoDeMudanca({
@@ -227,12 +244,12 @@ export function AbrirCaixaFolha({
         }
       }
       await abrirCaixa({
-        valorAbertura: numero,
+        valorAbertura: numeroAtual,
         contaId: CONTA_CAIXA_DA_LOJA,
       });
       const diferencaFinal =
         saldoConferido !== null
-          ? diferencaDoFechamento(saldoConferido, numero)
+          ? diferencaDoFechamento(saldoConferido, numeroAtual)
           : null;
       if (
         saldoConferido !== null &&
@@ -244,7 +261,7 @@ export function AbrirCaixaFolha({
         confirmarVisualmente({
           titulo: "Caixa aberto com diferença.",
           descricao: nomeDaConta,
-          valor: numero,
+          valor: numeroAtual,
           rotuloValor: "Troco inicial",
           linhas: [
             {
@@ -275,7 +292,7 @@ export function AbrirCaixaFolha({
       confirmarVisualmente({
         titulo: "Caixa aberto.",
         descricao: nomeDaConta,
-        valor: numero,
+        valor: numeroAtual,
         rotuloValor: "Troco inicial",
         linhas: [
           {
@@ -289,127 +306,129 @@ export function AbrirCaixaFolha({
   }
 
   return (
-    <FolhaFinanceira
-      titulo="Abrir caixa"
-      icone={Archive}
-      matiz="#2DD4BF"
-      descricao="Antes de vender, conte o dinheiro da gaveta."
-      aoFechar={aoFechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <RodapeDeAcao
-          erro={erro}
-          rotulo="Abrir caixa"
-          rotuloEnviando="Abrindo…"
-          enviando={enviando}
-          aoConfirmar={confirmar}
-        />
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <Campo
-          id="fin-caixa-abertura"
-          rotulo="Dinheiro na gaveta (R$)"
-          erro={erroValor}
-          ajuda="Troco inicial: notas e moedas contadas. Pode ser 0,00."
-        >
-          <LocalBufferedInput
-            id="fin-caixa-abertura"
-            value={valor}
-            mask="currency"
-            // O servidor recusa abertura negativa, mas a máscara tem de CARREGAR o "-"
-            // digitado/colado: sem isto ela o descartava e "-10,00" virava +10 gravado.
-            // Com o sinal à vista, a validação recusa (`numero < 0`).
-            permiteNegativo
-            inputMode="numeric"
-            placeholder="0,00"
-            autoComplete="off"
-            onFlush={setValor}
-            className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo="Abrir caixa"
+        icone={Archive}
+        matiz="#2DD4BF"
+        descricao="Antes de vender, conte o dinheiro da gaveta."
+        aoFechar={aoFechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <RodapeDeAcao
+            erro={erro}
+            rotulo="Abrir caixa"
+            rotuloEnviando="Abrindo…"
+            enviando={enviando}
+            aoConfirmar={confirmar}
           />
-        </Campo>
-        <p className="text-xs text-zinc-400">
-          Conta: <strong className="text-zinc-300">{nomeDaConta}</strong>
-        </p>
-        {avisoDeMudanca !== null ? (
-          <p
-            role="alert"
-            className={cn(
-              "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <Campo
+            id="fin-caixa-abertura"
+            rotulo="Dinheiro na gaveta (R$)"
+            erro={erroValor}
+            ajuda="Troco inicial: notas e moedas contadas. Pode ser 0,00."
           >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+            <LocalBufferedInput
+              id="fin-caixa-abertura"
+              value={valor}
+              mask="currency"
+              // O servidor recusa abertura negativa, mas a máscara tem de CARREGAR o "-"
+              // digitado/colado: sem isto ela o descartava e "-10,00" virava +10 gravado.
+              // Com o sinal à vista, a validação recusa (`numero < 0`).
+              permiteNegativo
+              inputMode="numeric"
+              placeholder="0,00"
+              autoComplete="off"
+              onFlush={atualizarValor}
+              className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
             />
-            <span>
-              {avisoDeMudanca.anterior !== null ? (
-                <>
-                  O valor que o sistema tem na gaveta mudou de{" "}
-                  <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
-                  <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela
-                  estava aberta. Confira o novo valor e toque em Abrir caixa de
-                  novo para confirmar.
-                </>
-              ) : (
-                <>
-                  O sistema tem <Dinheiro valor={avisoDeMudanca.novo} /> na
-                  gaveta agora — diferente do valor informado. Confira a
-                  diferença abaixo e toque em Abrir caixa de novo para
-                  confirmar.
-                </>
-              )}
-            </span>
+          </Campo>
+          <p className="text-xs text-zinc-400">
+            Conta: <strong className="text-zinc-300">{nomeDaConta}</strong>
           </p>
-        ) : null}
-        {saldoDoSistema !== null ? (
-          <dl className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-            <dt className="text-zinc-400">O sistema tem na gaveta</dt>
-            <dd className="text-xl font-bold">
-              <Dinheiro valor={saldoDoSistema} />
-            </dd>
-          </dl>
-        ) : null}
-        {diferencaNaAbertura && diferencaNaAbertura.situacao !== "bateu" ? (
-          <p
-            role="status"
-            className={cn(
-              "flex items-start gap-2 rounded-xl p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
-            />
-            <span>
-              {diferencaNaAbertura.situacao === "quebra" ? (
-                <>
-                  Faltam{" "}
-                  <Dinheiro valor={Math.abs(diferencaNaAbertura.diferenca)} />{" "}
-                  em relação ao sistema. Se o caixa já foi fechado antes, a
-                  diferença fica registrada como quebra de caixa e pesa no
-                  resultado. Se esse dinheiro foi para o banco ou outra conta,
-                  registre antes uma transferência do Caixa para essa conta (em
-                  Novo lançamento, escolha Transferência): isso evita a quebra.
-                  Se saiu dinheiro da gaveta antes de abrir (uma despesa ou um
-                  pagamento), registre a saída em Novo lançamento antes de abrir
-                  o caixa.
-                </>
-              ) : (
-                <>
-                  Sobram{" "}
-                  <Dinheiro valor={Math.abs(diferencaNaAbertura.diferenca)} />{" "}
-                  em relação ao sistema. A sobra fica registrada como entrada
-                  fora do lucro.
-                </>
+          {avisoDeMudanca !== null ? (
+            <p
+              role="alert"
+              className={cn(
+                "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
+                classeDoTexto("atencao"),
               )}
-            </span>
-          </p>
-        ) : null}
-      </div>
-    </FolhaFinanceira>
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {avisoDeMudanca.anterior !== null ? (
+                  <>
+                    O valor que o sistema tem na gaveta mudou de{" "}
+                    <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
+                    <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela
+                    estava aberta. Confira o novo valor e toque em Abrir caixa
+                    de novo para confirmar.
+                  </>
+                ) : (
+                  <>
+                    O sistema tem <Dinheiro valor={avisoDeMudanca.novo} /> na
+                    gaveta agora — diferente do valor informado. Confira a
+                    diferença abaixo e toque em Abrir caixa de novo para
+                    confirmar.
+                  </>
+                )}
+              </span>
+            </p>
+          ) : null}
+          {saldoDoSistema !== null ? (
+            <dl className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <dt className="text-zinc-400">O sistema tem na gaveta</dt>
+              <dd className="text-xl font-bold">
+                <Dinheiro valor={saldoDoSistema} />
+              </dd>
+            </dl>
+          ) : null}
+          {diferencaNaAbertura && diferencaNaAbertura.situacao !== "bateu" ? (
+            <p
+              role="status"
+              className={cn(
+                "flex items-start gap-2 rounded-xl p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {diferencaNaAbertura.situacao === "quebra" ? (
+                  <>
+                    Faltam{" "}
+                    <Dinheiro valor={Math.abs(diferencaNaAbertura.diferenca)} />{" "}
+                    em relação ao sistema. Se o caixa já foi fechado antes, a
+                    diferença fica registrada como quebra de caixa e pesa no
+                    resultado. Se esse dinheiro foi para o banco ou outra conta,
+                    registre antes uma transferência do Caixa para essa conta
+                    (em Novo lançamento, escolha Transferência): isso evita a
+                    quebra. Se saiu dinheiro da gaveta antes de abrir (uma
+                    despesa ou um pagamento), registre a saída em Novo
+                    lançamento antes de abrir o caixa.
+                  </>
+                ) : (
+                  <>
+                    Sobram{" "}
+                    <Dinheiro valor={Math.abs(diferencaNaAbertura.diferenca)} />{" "}
+                    em relação ao sistema. A sobra fica registrada como entrada
+                    fora do lucro.
+                  </>
+                )}
+              </span>
+            </p>
+          ) : null}
+        </div>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }
 
@@ -450,6 +469,18 @@ export function MovimentarCaixaFolha({
   const sangria = movimento === "sangria";
   const [valor, setValor] = useState("");
   const [descricao, setDescricao] = useState("");
+  const valorRef = useRef("");
+  const descricaoRef = useRef("");
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
+  const atualizarValor = (proximo: string) => {
+    valorRef.current = proximo;
+    setValor(proximo);
+  };
+  const atualizarDescricao = (proxima: string) => {
+    descricaoRef.current = proxima;
+    setDescricao(proxima);
+  };
   // null = a lojista ainda não mexeu: vale o padrão (Conta bancária).
   const [contaEscolhida, setContaEscolhida] = useState<string | null>(null);
   const chave = useRef<string | null>(null);
@@ -512,9 +543,22 @@ export function MovimentarCaixaFolha({
         : undefined;
 
   function confirmar() {
+    descarregarRascunhos();
     setTentou(true);
-    if (numero === null || numero <= 0 || numero > VALOR_MAXIMO) return;
-    if (!contrapartidaValida) return;
+    const numeroAtual = parseValorBR(valorRef.current);
+    if (
+      numeroAtual === null ||
+      numeroAtual <= 0 ||
+      numeroAtual > VALOR_MAXIMO
+    ) {
+      focarPrimeiroCampoComErro(["fin-caixa-mov-valor"]);
+      return;
+    }
+    if (!contrapartidaValida) {
+      focarPrimeiroCampoComErro(["fin-caixa-mov-conta"]);
+      return;
+    }
+    const descricaoAtual = descricaoRef.current.trim();
     void enviar(async () => {
       // Campos podem mudar, identidade não: o servidor devolve o original
       // ou recusa a divergência, sem gravar uma segunda transferência.
@@ -523,9 +567,9 @@ export function MovimentarCaixaFolha({
         sessaoId,
         chave: chave.current,
         tipo: movimento,
-        valor: numero,
+        valor: numeroAtual,
         descricao:
-          descricao.trim() ||
+          descricaoAtual ||
           (sangria ? "Sangria do caixa" : "Suprimento do caixa"),
         contaContrapartida: contrapartida,
       };
@@ -572,129 +616,131 @@ export function MovimentarCaixaFolha({
   }
 
   return (
-    <FolhaFinanceira
-      titulo={sangria ? "Sangria" : "Suprimento"}
-      icone={sangria ? ArrowUpFromLine : ArrowDownToLine}
-      matiz={sangria ? "#FF9F5A" : "#2DD4BF"}
-      descricao={
-        sangria
-          ? "Tirar dinheiro da gaveta: banco ou cofre."
-          : "Colocar troco na gaveta."
-      }
-      aoFechar={aoFechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <RodapeDeAcao
-          erro={erro}
-          rotulo={sangria ? "Registrar sangria" : "Registrar suprimento"}
-          rotuloEnviando="Registrando…"
-          enviando={enviando}
-          bloqueado={semOpcaoDeConta}
-          aoConfirmar={confirmar}
-        />
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <Campo id="fin-caixa-mov-valor" rotulo="Valor (R$)" erro={erroValor}>
-          <LocalBufferedInput
-            id="fin-caixa-mov-valor"
-            value={valor}
-            mask="currency"
-            // O servidor recusa valor <= 0, mas a máscara tem de CARREGAR o "-": sem isto
-            // "-10,00" virava +10 registrado (sangria ou suprimento de +10). Com o sinal
-            // à vista, a validação recusa (`numero <= 0`).
-            permiteNegativo
-            inputMode="numeric"
-            placeholder="0,00"
-            autoComplete="off"
-            onFlush={setValor}
-            className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo={sangria ? "Sangria" : "Suprimento"}
+        icone={sangria ? ArrowUpFromLine : ArrowDownToLine}
+        matiz={sangria ? "#FF9F5A" : "#2DD4BF"}
+        descricao={
+          sangria
+            ? "Tirar dinheiro da gaveta: banco ou cofre."
+            : "Colocar troco na gaveta."
+        }
+        aoFechar={aoFechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <RodapeDeAcao
+            erro={erro}
+            rotulo={sangria ? "Registrar sangria" : "Registrar suprimento"}
+            rotuloEnviando="Registrando…"
+            enviando={enviando}
+            bloqueado={semOpcaoDeConta}
+            aoConfirmar={confirmar}
           />
-        </Campo>
-        {sangria && esperado !== null ? (
-          <dl className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-            <dt className="text-zinc-400">Esperado na gaveta</dt>
-            <dd className="text-xl font-bold">
-              <Dinheiro valor={esperado} />
-            </dd>
-          </dl>
-        ) : null}
-        {esperadoIncerto ? (
-          <p
-            className={cn(
-              "flex items-start gap-2 rounded-xl p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <Campo id="fin-caixa-mov-valor" rotulo="Valor (R$)" erro={erroValor}>
+            <LocalBufferedInput
+              id="fin-caixa-mov-valor"
+              value={valor}
+              mask="currency"
+              // O servidor recusa valor <= 0, mas a máscara tem de CARREGAR o "-": sem isto
+              // "-10,00" virava +10 registrado (sangria ou suprimento de +10). Com o sinal
+              // à vista, a validação recusa (`numero <= 0`).
+              permiteNegativo
+              inputMode="numeric"
+              placeholder="0,00"
+              autoComplete="off"
+              onFlush={atualizarValor}
+              className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
             />
-            <span>
-              Não deu para atualizar o esperado na gaveta, então o valor pode
-              estar desatualizado. Se puder, feche esta tela e atualize o caixa
-              antes de registrar. Você ainda pode registrar a retirada; o
-              sistema confere o valor ao registrar.
-            </span>
-          </p>
-        ) : null}
-        {passaDoEsperado && esperado !== null ? (
-          <p
-            className={cn(
-              "flex items-start gap-2 rounded-xl p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+          </Campo>
+          {sangria && esperado !== null ? (
+            <dl className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <dt className="text-zinc-400">Esperado na gaveta</dt>
+              <dd className="text-xl font-bold">
+                <Dinheiro valor={esperado} />
+              </dd>
+            </dl>
+          ) : null}
+          {esperadoIncerto ? (
+            <p
+              className={cn(
+                "flex items-start gap-2 rounded-xl p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                Não deu para atualizar o esperado na gaveta, então o valor pode
+                estar desatualizado. Se puder, feche esta tela e atualize o
+                caixa antes de registrar. Você ainda pode registrar a retirada;
+                o sistema confere o valor ao registrar.
+              </span>
+            </p>
+          ) : null}
+          {passaDoEsperado && esperado !== null ? (
+            <p
+              className={cn(
+                "flex items-start gap-2 rounded-xl p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                É mais do que o esperado na gaveta (
+                <Dinheiro valor={esperado} />) quando esta tela abriu. Se outro
+                aparelho registrou venda em dinheiro depois, o sistema considera
+                o dinheiro de agora ao registrar e só recusa se não houver o
+                suficiente. Confira a contagem.
+              </span>
+            </p>
+          ) : null}
+          <Campo id="fin-caixa-mov-descricao" rotulo="Descrição">
+            <LocalBufferedInput
+              id="fin-caixa-mov-descricao"
+              value={descricao}
+              maxLength={140}
+              placeholder={
+                sangria ? "Ex.: depósito no banco" : "Ex.: troco para o dia"
+              }
+              onFlush={atualizarDescricao}
+              className={CLASSE_CAMPO}
             />
-            <span>
-              É mais do que o esperado na gaveta (<Dinheiro valor={esperado} />)
-              quando esta tela abriu. Se outro aparelho registrou venda em
-              dinheiro depois, o sistema considera o dinheiro de agora ao
-              registrar e só recusa se não houver o suficiente. Confira a
-              contagem.
-            </span>
-          </p>
-        ) : null}
-        <Campo id="fin-caixa-mov-descricao" rotulo="Descrição">
-          <LocalBufferedInput
-            id="fin-caixa-mov-descricao"
-            value={descricao}
-            maxLength={140}
-            placeholder={
-              sangria ? "Ex.: depósito no banco" : "Ex.: troco para o dia"
+          </Campo>
+          <CampoDeEscolha
+            id="fin-caixa-mov-conta"
+            rotulo={sangria ? "Para onde foi" : "De onde veio"}
+            erro={erroConta}
+            ajuda={
+              sangria
+                ? "Escolha a conta que recebeu o dinheiro. O valor muda de conta, sem virar despesa."
+                : "Escolha a conta de onde veio o dinheiro. O valor muda de conta, sem virar despesa."
             }
-            onFlush={setDescricao}
-            className={CLASSE_CAMPO}
+            valor={contrapartida}
+            aoMudar={setContaEscolhida}
+            // Contrapartida fora da lista (sem Conta bancária ativa) mostra o
+            // placeholder: o vazio não é opção, a conta é obrigatória. Sem
+            // nenhuma outra conta, não há o que abrir; com a lista ainda por
+            // chegar, não se afirma que falta conta.
+            desabilitado={semOpcaoDeConta}
+            placeholder={
+              semContaDeDestino
+                ? "Nenhuma outra conta ativa"
+                : "Escolha uma conta"
+            }
+            opcoes={outrasContas.map((c) => ({ valor: c.id, rotulo: c.nome }))}
           />
-        </Campo>
-        <CampoDeEscolha
-          id="fin-caixa-mov-conta"
-          rotulo={sangria ? "Para onde foi" : "De onde veio"}
-          erro={erroConta}
-          ajuda={
-            sangria
-              ? "Escolha a conta que recebeu o dinheiro. O valor muda de conta, sem virar despesa."
-              : "Escolha a conta de onde veio o dinheiro. O valor muda de conta, sem virar despesa."
-          }
-          valor={contrapartida}
-          aoMudar={setContaEscolhida}
-          // Contrapartida fora da lista (sem Conta bancária ativa) mostra o
-          // placeholder: o vazio não é opção, a conta é obrigatória. Sem
-          // nenhuma outra conta, não há o que abrir; com a lista ainda por
-          // chegar, não se afirma que falta conta.
-          desabilitado={semOpcaoDeConta}
-          placeholder={
-            semContaDeDestino
-              ? "Nenhuma outra conta ativa"
-              : "Escolha uma conta"
-          }
-          opcoes={outrasContas.map((c) => ({ valor: c.id, rotulo: c.nome }))}
-        />
-      </div>
-    </FolhaFinanceira>
+        </div>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }
 
@@ -769,6 +815,18 @@ export function FecharCaixaFolha({
 }) {
   const [valor, setValor] = useState("");
   const [observacao, setObservacao] = useState("");
+  const valorRef = useRef("");
+  const observacaoRef = useRef("");
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
+  const atualizarValor = (proximo: string) => {
+    valorRef.current = proximo;
+    setValor(proximo);
+  };
+  const atualizarObservacao = (proxima: string) => {
+    observacaoRef.current = proxima;
+    setObservacao(proxima);
+  };
   const [tentou, setTentou] = useState(false);
   const [esperadoAtual, setEsperadoAtual] = useState(caixa.esperado);
   const [avisoDeMudanca, setAvisoDeMudanca] = useState<{
@@ -816,8 +874,18 @@ export function FecharCaixaFolha({
       : null;
 
   function confirmar() {
+    descarregarRascunhos();
     setTentou(true);
-    if (contado === null || contado < 0 || contado > VALOR_MAXIMO) return;
+    const contadoAtual = parseValorBR(valorRef.current);
+    if (
+      contadoAtual === null ||
+      contadoAtual < 0 ||
+      contadoAtual > VALOR_MAXIMO
+    ) {
+      focarPrimeiroCampoComErro(["fin-caixa-contado"]);
+      return;
+    }
+    const observacaoAtual = observacaoRef.current.trim() || null;
     void enviar(async () => {
       setAvisoDeMudanca(null);
       if (lerCaixaAtual) {
@@ -843,13 +911,13 @@ export function FecharCaixaFolha({
       }
       const estaFolhaJaPediu =
         jaPediu.current ||
-        pediuEsteFechamentoHaPouco(autorId, caixa.id, contado);
+        pediuEsteFechamentoHaPouco(autorId, caixa.id, contadoAtual);
       jaPediu.current = true;
-      lembrarPedidoDeFechamento(autorId, caixa.id, contado);
+      lembrarPedidoDeFechamento(autorId, caixa.id, contadoAtual);
       const fechamento = await fecharCaixa({
         sessaoId: caixa.id,
-        valorContado: contado,
-        observacao: observacao.trim() || null,
+        valorContado: contadoAtual,
+        observacao: observacaoAtual,
       });
       let conferido: Awaited<
         ReturnType<typeof conferirCaixaDepoisDoReplay>
@@ -1001,98 +1069,100 @@ export function FecharCaixaFolha({
   }
 
   return (
-    <FolhaFinanceira
-      titulo="Fechar caixa"
-      icone={Archive}
-      matiz="#2DD4BF"
-      descricao={`${caixa.contaNome} — conte a gaveta e informe o total.`}
-      aoFechar={aoFechar}
-      fecharBloqueado={enviando}
-      rodape={
-        <RodapeDeAcao
-          erro={erro}
-          rotulo="Fechar caixa"
-          rotuloEnviando="Fechando…"
-          enviando={enviando}
-          aoConfirmar={confirmar}
-        />
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <Campo
-          id="fin-caixa-contado"
-          rotulo="Dinheiro contado (R$)"
-          erro={erroValor}
-        >
-          <LocalBufferedInput
-            id="fin-caixa-contado"
-            value={valor}
-            mask="currency"
-            // O servidor recusa contagem negativa, mas a máscara tem de CARREGAR o "-":
-            // sem isto "-10,00" virava +10 contado. Com o sinal à vista, a validação
-            // recusa (`contado < 0`).
-            permiteNegativo
-            inputMode="numeric"
-            placeholder="0,00"
-            autoComplete="off"
-            onFlush={setValor}
-            className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <FolhaFinanceira
+        titulo="Fechar caixa"
+        icone={Archive}
+        matiz="#2DD4BF"
+        descricao={`${caixa.contaNome} — conte a gaveta e informe o total.`}
+        aoFechar={aoFechar}
+        fecharBloqueado={enviando}
+        rodape={
+          <RodapeDeAcao
+            erro={erro}
+            rotulo="Fechar caixa"
+            rotuloEnviando="Fechando…"
+            enviando={enviando}
+            aoConfirmar={confirmar}
           />
-        </Campo>
-        <p className="text-xs leading-relaxed text-zinc-400">
-          O servidor confirma os valores ao fechar. A prévia pode mudar durante
-          a contagem.
-        </p>
-        {avisoDeMudanca !== null ? (
-          <p
-            role="alert"
-            className={cn(
-              "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
-              classeDoTexto("atencao"),
-            )}
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <Campo
+            id="fin-caixa-contado"
+            rotulo="Dinheiro contado (R$)"
+            erro={erroValor}
           >
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0"
+            <LocalBufferedInput
+              id="fin-caixa-contado"
+              value={valor}
+              mask="currency"
+              // O servidor recusa contagem negativa, mas a máscara tem de CARREGAR o "-":
+              // sem isto "-10,00" virava +10 contado. Com o sinal à vista, a validação
+              // recusa (`contado < 0`).
+              permiteNegativo
+              inputMode="numeric"
+              placeholder="0,00"
+              autoComplete="off"
+              onFlush={atualizarValor}
+              className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
             />
+          </Campo>
+          <p className="text-xs leading-relaxed text-zinc-400">
+            O servidor confirma os valores ao fechar. A prévia pode mudar
+            durante a contagem.
+          </p>
+          {avisoDeMudanca !== null ? (
+            <p
+              role="alert"
+              className={cn(
+                "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                O esperado na gaveta mudou de{" "}
+                <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
+                <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela
+                estava aberta. Confira o novo valor e a diferença abaixo e toque
+                em Fechar caixa de novo para confirmar.
+              </span>
+            </p>
+          ) : null}
+          <ComparativoDoFechamento
+            esperado={esperadoAtual}
+            contado={previa ? (contado ?? 0) : null}
+            diferenca={previa?.diferenca ?? null}
+            situacao={previa?.situacao ?? null}
+          />
+          <p className="flex items-start gap-2 rounded-xl border border-admin-border bg-admin-surface p-3 text-xs text-zinc-400">
+            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>
-              O esperado na gaveta mudou de{" "}
-              <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
-              <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela estava
-              aberta. Confira o novo valor e a diferença abaixo e toque em
-              Fechar caixa de novo para confirmar.
+              A diferença gera um lançamento automático:{" "}
+              <strong className="text-zinc-200">Quebra de caixa</strong> (faltou
+              dinheiro) ou{" "}
+              <strong className="text-zinc-200">Sobra de caixa</strong>{" "}
+              (sobrou). O saldo passa a ser o contado.
             </span>
           </p>
-        ) : null}
-        <ComparativoDoFechamento
-          esperado={esperadoAtual}
-          contado={previa ? (contado ?? 0) : null}
-          diferenca={previa?.diferenca ?? null}
-          situacao={previa?.situacao ?? null}
-        />
-        <p className="flex items-start gap-2 rounded-xl border border-admin-border bg-admin-surface p-3 text-xs text-zinc-400">
-          <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span>
-            A diferença gera um lançamento automático:{" "}
-            <strong className="text-zinc-200">Quebra de caixa</strong> (faltou
-            dinheiro) ou{" "}
-            <strong className="text-zinc-200">Sobra de caixa</strong> (sobrou).
-            O saldo passa a ser o contado.
-          </span>
-        </p>
-        <Campo id="fin-caixa-observacao" rotulo="Observação (opcional)">
-          <LocalBufferedTextarea
-            id="fin-caixa-observacao"
-            value={observacao}
-            maxLength={500}
-            rows={2}
-            placeholder="Ex.: troco dado a mais na venda das 15h"
-            onFlush={setObservacao}
-            className={CLASSE_CAMPO}
-          />
-        </Campo>
-      </div>
-    </FolhaFinanceira>
+          <Campo id="fin-caixa-observacao" rotulo="Observação (opcional)">
+            <LocalBufferedTextarea
+              id="fin-caixa-observacao"
+              value={observacao}
+              maxLength={500}
+              rows={2}
+              placeholder="Ex.: troco dado a mais na venda das 15h"
+              onFlush={atualizarObservacao}
+              className={CLASSE_CAMPO}
+            />
+          </Campo>
+        </div>
+      </FolhaFinanceira>
+    </RascunhosBufferizados.Provider>
   );
 }
 

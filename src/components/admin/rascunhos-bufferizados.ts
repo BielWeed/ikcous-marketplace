@@ -1,4 +1,10 @@
-import { createContext, useCallback, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
 type RegistroDeRascunho = ((campo: string, pendente: boolean) => void) & {
   /** Registra como descarregar o buffer de um campo montado; devolve true se havia entrega pendente. */
@@ -14,7 +20,12 @@ export const RascunhosBufferizados = createContext<RegistroDeRascunho | null>(
 );
 
 /** Estado e controle dos campos bufferizados de um formulário ou janela. */
-export function useRascunhosBufferizados() {
+export function useRascunhosBufferizados(opcoes?: {
+  /** Também repassa o estado de rascunho ao provedor acima (ex.: folha dentro de uma tela). */
+  readonly propagarAoPai?: boolean;
+}) {
+  const pai = useContext(RascunhosBufferizados);
+  const propagar = opcoes?.propagarAoPai === true ? pai : null;
   const [camposPendentes] = useState(() => new Set<string>());
   const [descarregadores] = useState(() => new Map<string, () => boolean>());
   const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
@@ -29,6 +40,7 @@ export function useRascunhosBufferizados() {
           else campos.delete(campo);
           const agora = campos.size > 0;
           if (havia !== agora) setTemRascunhoPendente(agora);
+          propagar?.(campo, pendente);
         },
         {
           registrarDescarregador: (
@@ -36,15 +48,20 @@ export function useRascunhosBufferizados() {
             descarregar: () => boolean,
           ) => {
             descarregadores.set(campo, descarregar);
+            const desregistrarNoPai = propagar?.registrarDescarregador?.(
+              campo,
+              descarregar,
+            );
             return () => {
               if (descarregadores.get(campo) === descarregar) {
                 descarregadores.delete(campo);
               }
+              desregistrarNoPai?.();
             };
           },
         },
       ),
-    [camposPendentes, descarregadores],
+    [camposPendentes, descarregadores, propagar],
   );
 
   const descarregarRascunhos = useCallback(() => {

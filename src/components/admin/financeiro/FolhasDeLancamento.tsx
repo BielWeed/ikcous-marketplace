@@ -18,6 +18,10 @@ import {
 import { LocalBufferedTextarea } from "@/components/admin/LocalBufferedInput";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
+import {
   AlertDialog,
   AlertDialogContent,
   AlertDialogDescription,
@@ -60,6 +64,7 @@ import {
   EstadoDeErro,
   Etiqueta,
   corDoValor,
+  focarPrimeiroCampoComErro,
   useConfirmacaoFinanceira,
 } from "./partes";
 
@@ -309,12 +314,14 @@ export function BaixarLancamentoFolha({
     // No recebimento, só o servidor pode decidir o dia e recusar data futura.
     if (data !== null && !ehDataIso(data)) {
       setErroData("Informe a data.");
+      focarPrimeiroCampoComErro(["fin-baixa-data"]);
       return;
     }
     if (!recebimento && data !== null && data > hoje) {
       setErroData(
         "A baixa é do que já aconteceu: a data não pode ser no futuro.",
       );
+      focarPrimeiroCampoComErro(["fin-baixa-data"]);
       return;
     }
     setErroData(null);
@@ -514,6 +521,13 @@ export function CancelarLancamentoDialogo({
   const confirmarVisualmente = useConfirmacaoFinanceira();
   const descarte = useContext(ContextoDoDescarte);
   const [motivo, setMotivo] = useState("");
+  const motivoRef = useRef("");
+  const { registro: registroDeRascunhos, descarregarRascunhos } =
+    useRascunhosBufferizados({ propagarAoPai: true });
+  const atualizarMotivo = (proximo: string) => {
+    motivoRef.current = proximo;
+    setMotivo(proximo);
+  };
   const [tentou, setTentou] = useState(false);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -530,19 +544,26 @@ export function CancelarLancamentoDialogo({
 
   async function confirmar() {
     if (enviandoRef.current) return;
+    descarregarRascunhos();
     setTentou(true);
-    if (!motivoValido) return;
+    const motivoAtual = motivoRef.current.trim();
+    const valido =
+      motivoAtual.length >= 3 && nomeTemConteudoVisivel(motivoAtual);
+    if (!valido) {
+      focarPrimeiroCampoComErro(["fin-cancelar-motivo"]);
+      return;
+    }
     enviandoRef.current = true;
     aoMudarEnviando?.(true);
     setEnviando(true);
     setErroDoServidor(null);
     try {
-      await cancelarLancamento({ id: alvo.id, motivo: motivoLimpo });
+      await cancelarLancamento({ id: alvo.id, motivo: motivoAtual });
       confirmarVisualmente({
         titulo: "Lançamento cancelado.",
         descricao: alvo.descricao,
         valor: alvo.valor,
-        linhas: [{ rotulo: "Motivo", texto: motivoLimpo }],
+        linhas: [{ rotulo: "Motivo", texto: motivoAtual }],
         nota: "O registro continua guardado e não conta no saldo nem no resultado.",
       });
       aoSalvar("Lançamento cancelado.");
@@ -558,71 +579,76 @@ export function CancelarLancamentoDialogo({
   }
 
   return (
-    <AlertDialog
-      open
-      onOpenChange={(aberto) => {
-        if (!aberto) aoPedirParaFechar();
-      }}
-    >
-      <AlertDialogContent
-        overlayClassName="z-[130]"
-        className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white"
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
+      <AlertDialog
+        open
+        onOpenChange={(aberto) => {
+          if (!aberto) aoPedirParaFechar();
+        }}
       >
-        <div inert={descarte.perguntando} className="grid gap-4">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-3 text-xl font-bold text-white">
-              <X aria-hidden="true" className="size-7 shrink-0 text-red-400" />
-              Cancelar lançamento?
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-zinc-400">
-              “{alvo.descricao}” (<Dinheiro valor={alvo.valor} />) deixa de
-              contar no saldo e no resultado. O registro fica guardado, marcado
-              como cancelado.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Campo id="fin-cancelar-motivo" rotulo="Motivo" erro={erroMotivo}>
-            <LocalBufferedTextarea
-              id="fin-cancelar-motivo"
-              disabled={enviando}
-              value={motivo}
-              maxLength={300}
-              rows={3}
-              delay={100}
-              placeholder="Ex.: lançado em duplicidade"
-              onInput={(evento) =>
-                aoMudarSujo(evento.currentTarget.value.trim() !== "")
-              }
-              onFlush={setMotivo}
-              className={`${CLASSE_CAMPO} py-2`}
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white"
+        >
+          <div inert={descarte.perguntando} className="grid gap-4">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-3 text-xl font-bold text-white">
+                <X
+                  aria-hidden="true"
+                  className="size-7 shrink-0 text-red-400"
+                />
+                Cancelar lançamento?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-zinc-400">
+                “{alvo.descricao}” (<Dinheiro valor={alvo.valor} />) deixa de
+                contar no saldo e no resultado. O registro fica guardado,
+                marcado como cancelado.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <Campo id="fin-cancelar-motivo" rotulo="Motivo" erro={erroMotivo}>
+              <LocalBufferedTextarea
+                id="fin-cancelar-motivo"
+                disabled={enviando}
+                value={motivo}
+                maxLength={300}
+                rows={3}
+                delay={100}
+                placeholder="Ex.: lançado em duplicidade"
+                onInput={(evento) =>
+                  aoMudarSujo(evento.currentTarget.value.trim() !== "")
+                }
+                onFlush={atualizarMotivo}
+                className={`${CLASSE_CAMPO} py-2`}
+              />
+            </Campo>
+            {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
+            <AlertDialogFooter className="gap-2">
+              <button
+                type="button"
+                disabled={enviando}
+                onClick={aoFechar}
+                className={CLASSE_BOTAO_SECUNDARIO}
+              >
+                Manter
+              </button>
+              <button
+                type="button"
+                disabled={enviando}
+                onClick={() => void confirmar()}
+                className={CLASSE_BOTAO_PERIGO}
+              >
+                {enviando ? "Cancelando…" : "Cancelar lançamento"}
+              </button>
+            </AlertDialogFooter>
+          </div>
+          {descarte.perguntando ? (
+            <PerguntaDeDescarte
+              aoContinuar={descarte.aoContinuar}
+              aoDescartar={descarte.aoDescartar}
             />
-          </Campo>
-          {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
-          <AlertDialogFooter className="gap-2">
-            <button
-              type="button"
-              disabled={enviando}
-              onClick={aoFechar}
-              className={CLASSE_BOTAO_SECUNDARIO}
-            >
-              Manter
-            </button>
-            <button
-              type="button"
-              disabled={enviando}
-              onClick={() => void confirmar()}
-              className={CLASSE_BOTAO_PERIGO}
-            >
-              {enviando ? "Cancelando…" : "Cancelar lançamento"}
-            </button>
-          </AlertDialogFooter>
-        </div>
-        {descarte.perguntando ? (
-          <PerguntaDeDescarte
-            aoContinuar={descarte.aoContinuar}
-            aoDescartar={descarte.aoDescartar}
-          />
-        ) : null}
-      </AlertDialogContent>
-    </AlertDialog>
+          ) : null}
+        </AlertDialogContent>
+      </AlertDialog>
+    </RascunhosBufferizados.Provider>
   );
 }
