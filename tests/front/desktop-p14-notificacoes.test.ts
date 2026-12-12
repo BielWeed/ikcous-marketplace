@@ -24,6 +24,18 @@ vi.mock("@/hooks/useAvisosDoLojista", () => ({
     recarregar: vi.fn(),
   }),
 }));
+vi.mock("@/hooks/usePushNotifications", () => ({
+  usePushNotifications: () => ({
+    isSupported: true,
+    pushConfigurado: true,
+    permission: "default",
+    subscription: null,
+    semConta: false,
+    sondado: true,
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+  }),
+}));
 vi.mock("@/lib/novidades/armazenamento-local", () => ({
   useNovidadesDoAparelho: () => ({
     novidades: [

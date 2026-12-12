@@ -198,7 +198,7 @@ function passosDoAparelho(passos: readonly string[]) {
 }
 
 /**
- * Cartão permanente de avisos de pedido NESTE celular.
+ * Cartão permanente de avisos de pedido NESTE aparelho.
  *
  * O cartão do Início tem "Agora não · ocultar por 7 dias" e some; aqui a
  * lojista sempre vê o estado atual (ligado, desligado ou bloqueado pelo
@@ -206,7 +206,7 @@ function passosDoAparelho(passos: readonly string[]) {
  * `usePushNotifications`. O ciclo de vida (religar/troca de inscrição) segue
  * na `GuardaDosAvisosDoAparelho` do `AdminLayout` (`cuidaDoCicloDeVida: false`).
  */
-function CartaoDeAvisosNoCelular() {
+function CartaoDeAvisosNoAparelho() {
   const {
     isSupported,
     pushConfigurado = true,
@@ -301,7 +301,7 @@ function CartaoDeAvisosNoCelular() {
       icone = <RefreshCw aria-hidden="true" className="size-4 animate-spin" />;
       corpo = (
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-          Conferindo se este celular está recebendo avisos de pedido novo.
+          Conferindo se este aparelho está recebendo avisos de pedido novo.
         </p>
       );
       break;
@@ -312,7 +312,7 @@ function CartaoDeAvisosNoCelular() {
       corpo = (
         <>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            Você recebe um aviso neste celular quando chegar pedido novo, mesmo
+            Você recebe um aviso neste aparelho quando chegar pedido novo, mesmo
             com o painel fechado.
           </p>
           {typeof unsubscribe === "function" && (
@@ -323,7 +323,7 @@ function CartaoDeAvisosNoCelular() {
               aria-busy={desligando}
               className={`${SECUNDARIO} mt-3 w-full disabled:opacity-60`}
             >
-              {desligando ? "Desligando..." : "Desligar avisos neste celular"}
+              {desligando ? "Desligando..." : "Desligar avisos neste aparelho"}
             </button>
           )}
           {erroDeDesligar && (
@@ -341,7 +341,7 @@ function CartaoDeAvisosNoCelular() {
       corpo = (
         <>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            Os avisos estão bloqueados neste celular, então o pedido novo só
+            Os avisos estão bloqueados neste aparelho, então o pedido novo só
             aparece quando você abrir o painel. Para liberar:
           </p>
           {passosDoAparelho(
@@ -395,7 +395,7 @@ function CartaoDeAvisosNoCelular() {
         <>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             Sem isso, você só vê o pedido novo quando abrir o painel. Toque
-            abaixo para ligar os avisos neste celular.
+            abaixo para ligar os avisos neste aparelho.
           </p>
           <button
             type="button"
@@ -404,7 +404,7 @@ function CartaoDeAvisosNoCelular() {
             aria-busy={ligando}
             className={`mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-foreground px-4 py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-60 ${FOCO}`}
           >
-            {ligando ? "Ligando..." : "Ligar avisos neste celular"}
+            {ligando ? "Ligando..." : "Ligar avisos neste aparelho"}
           </button>
           {erroDeLigar && (
             <p role="alert" className="mt-3 text-xs text-red-400">
@@ -418,8 +418,8 @@ function CartaoDeAvisosNoCelular() {
 
   return (
     <aside
-      data-avisos-celular=""
-      aria-label="Avisos de pedido neste celular"
+      data-avisos-aparelho=""
+      aria-label="Avisos de pedido neste aparelho"
       className="break-words rounded-[18px] border border-solid border-border bg-muted/30 p-4"
     >
       <div className="mb-2 flex items-center gap-2">
@@ -429,7 +429,7 @@ function CartaoDeAvisosNoCelular() {
         </span>
       </div>
       <h2 className="text-[18px] font-bold leading-snug tracking-tight text-foreground">
-        Avisos de pedido neste celular
+        Avisos de pedido neste aparelho
       </h2>
       {corpo}
     </aside>
@@ -966,8 +966,6 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
           </button>
         )}
 
-        <CartaoDeAvisosNoCelular />
-
         {fontesComFalha.length > 0 && (
           <div
             role="alert"
@@ -1077,6 +1075,8 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
             </p>
           </div>
         )}
+
+        <CartaoDeAvisosNoAparelho />
 
         <NovidadesDoApp
           novidades={novidades}

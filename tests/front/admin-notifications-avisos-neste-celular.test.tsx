@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Cartão permanente "Avisos de pedido neste celular" na tela de Avisos do
+// Cartão permanente "Avisos de pedido neste aparelho" na tela de Avisos do
 // painel (AdminNotificationsView):
 // - O aviso do Início pode ser ocultado por 7 dias ("Agora não · ocultar por 7
 //   dias"); aqui o cartão é permanente e ignora esse adiamento.
@@ -17,6 +17,7 @@ import {
   CHAVE_DO_ADIAMENTO_DO_CONVITE,
   PRAZO_DO_ADIAMENTO_DOS_AVISOS_MS,
 } from "@/lib/avisos-do-aparelho";
+import type { Aviso } from "@/utils/avisos-do-lojista";
 import { AdminNotificationsView } from "@/views/admin/AdminNotificationsView";
 
 interface EstadoPushFalso {
@@ -38,11 +39,14 @@ const {
   definirEstadoPush,
   obterOffline,
   definirOffline,
+  obterAvisos,
+  definirAvisos,
 } = vi.hoisted(() => {
   const subscribe = vi.fn<() => Promise<PushSubscription | null>>();
   const unsubscribe = vi.fn<() => Promise<boolean>>();
   const chamadas: unknown[] = [];
   let offline = false;
+  let avisosAtuais: Aviso[] = [];
   let estado: EstadoPushFalso = {
     isSupported: true,
     pushConfigurado: true,
@@ -65,13 +69,18 @@ const {
     definirOffline: (valor: boolean) => {
       offline = valor;
     },
+    obterAvisos: () => avisosAtuais,
+    definirAvisos: (lista: Aviso[]) => {
+      avisosAtuais = lista;
+    },
   };
 });
 
 vi.mock("@/hooks/useAvisosDoLojista", () => ({
   useAvisosDoLojista: () => ({
-    avisos: [],
-    quantidadeNoCracha: 0,
+    avisos: obterAvisos(),
+    quantidadeNoCracha: obterAvisos().filter((aviso) => aviso.contaNoCracha)
+      .length,
     carregando: false,
     fontesComFalha: [],
     listasCortadas: [],
@@ -93,7 +102,7 @@ vi.mock("@/hooks/useOnlineStatus", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("AdminNotificationsView — cartão permanente Avisos de pedido neste celular", () => {
+describe("AdminNotificationsView — cartão permanente Avisos de pedido neste aparelho", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
@@ -102,6 +111,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     chamadasDoHookPush.length = 0;
     localStorage.clear();
     definirOffline(false);
+    definirAvisos([]);
     subscribeFalso.mockResolvedValue({
       endpoint: "https://push.exemplo/1",
     } as PushSubscription);
@@ -136,7 +146,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
   }
 
   const cartao = () =>
-    hospedeiro.querySelector<HTMLElement>("[data-avisos-celular]");
+    hospedeiro.querySelector<HTMLElement>("[data-avisos-aparelho]");
 
   function botaoNoCartao(texto: string): HTMLButtonElement | undefined {
     return Array.from(cartao()?.querySelectorAll("button") ?? []).find(
@@ -152,9 +162,51 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     await montar();
 
     expect(cartao()).not.toBeNull();
-    expect(cartao()?.textContent).toContain("Avisos de pedido neste celular");
+    expect(cartao()?.textContent).toContain("Avisos de pedido neste aparelho");
     expect(cartao()?.textContent).toContain("Desligado");
     expect(chamadasDoHookPush).toContainEqual({ cuidaDoCicloDeVida: false });
+  });
+
+  it("fica abaixo dos blocos urgentes (Pedidos cancelados e Precisa de você)", async () => {
+    definirAvisos([
+      {
+        id: "cancelamento-1",
+        tipo: "cancelamento",
+        titulo: "Maria cancelou o pedido #ABC123",
+        detalhe: "R$ 100,00 — pago, o reembolso é automático",
+        quando: "2026-12-12T10:00:00.000Z",
+        destino: { view: "admin-orders", id: "ped-cancelado" },
+        contaNoCracha: false,
+      },
+      {
+        id: "pedido-1",
+        tipo: "pedido",
+        titulo: "Pedido de Ana esperando você",
+        detalhe: "R$ 80,00",
+        quando: "2026-12-12T11:00:00.000Z",
+        destino: { view: "admin-orders", id: "ped-1" },
+        contaNoCracha: true,
+      },
+    ]);
+
+    await montar();
+
+    const cancelados = hospedeiro.querySelector('[data-bloco="cancelados"]');
+    const precisa = hospedeiro.querySelector('[data-bloco="precisa-de-voce"]');
+    const avisoAparelho = cartao();
+    if (!cancelados || !precisa || !avisoAparelho) {
+      throw new Error(
+        "Esperava blocos urgentes e cartão de avisos do aparelho",
+      );
+    }
+    expect(
+      cancelados.compareDocumentPosition(avisoAparelho) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      precisa.compareDocumentPosition(avisoAparelho) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("estado desligado: chama a mesma função subscribe do hook e ignora toque duplo enquanto está ligando", async () => {
@@ -168,7 +220,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
 
     await montar();
 
-    const botao = botaoNoCartao("Ligar avisos neste celular");
+    const botao = botaoNoCartao("Ligar avisos neste aparelho");
     expect(botao).toBeDefined();
 
     await act(async () => {
@@ -195,7 +247,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     await montar();
 
     await act(async () => {
-      botaoNoCartao("Ligar avisos neste celular")?.click();
+      botaoNoCartao("Ligar avisos neste aparelho")?.click();
       await Promise.resolve();
     });
 
@@ -205,7 +257,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
 
     subscribeFalso.mockRejectedValueOnce(new Error("TypeError: fetch failed"));
     await act(async () => {
-      botaoNoCartao("Ligar avisos neste celular")?.click();
+      botaoNoCartao("Ligar avisos neste aparelho")?.click();
       await Promise.resolve();
     });
 
@@ -219,7 +271,7 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     await montar();
 
     await act(async () => {
-      botaoNoCartao("Ligar avisos neste celular")?.click();
+      botaoNoCartao("Ligar avisos neste aparelho")?.click();
     });
 
     expect(subscribeFalso).not.toHaveBeenCalled();
@@ -239,9 +291,9 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     await montar();
 
     expect(cartao()?.textContent).toContain("Ligado");
-    expect(botaoNoCartao("Ligar avisos neste celular")).toBeUndefined();
+    expect(botaoNoCartao("Ligar avisos neste aparelho")).toBeUndefined();
 
-    const botaoDesligar = botaoNoCartao("Desligar avisos neste celular");
+    const botaoDesligar = botaoNoCartao("Desligar avisos neste aparelho");
     expect(botaoDesligar).toBeDefined();
 
     await act(async () => {
@@ -260,9 +312,10 @@ describe("AdminNotificationsView — cartão permanente Avisos de pedido neste c
     await montar();
 
     expect(cartao()?.textContent).toContain("Bloqueado pelo navegador");
-    expect(botaoNoCartao("Ligar avisos neste celular")).toBeUndefined();
+    expect(botaoNoCartao("Ligar avisos neste aparelho")).toBeUndefined();
     const passos = cartao()?.querySelectorAll("ol li") ?? [];
     expect(passos.length).toBeGreaterThanOrEqual(2);
+    expect(cartao()?.textContent).toContain("Ligar avisos neste aparelho");
   });
 
   it("não aparece quando não há conta ou quando push não está configurado na loja", async () => {
