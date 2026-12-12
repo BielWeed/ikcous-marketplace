@@ -530,7 +530,7 @@ export function AuthView({
     espera: esperaReenvioConfirmacao,
     emEspera: emEsperaDeConfirmacao,
     comecarEspera: comecarEsperaDeConfirmacao,
-  } = useEsperaDoReenvio(30, emailDoReenvio);
+  } = useEsperaDoReenvio(60, emailDoReenvio);
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPhone(mascaraTelefoneDoCadastro(e.target.value, phone));
@@ -773,6 +773,7 @@ export function AuthView({
           cpf.trim() ? cpf : undefined,
         );
         if (success) {
+          comecarEsperaDeConfirmacao(emailEnviado);
           if (fluxoDaTela.current === fluxoEnviado) {
             setEmailDaConfirmacao(emailEnviado);
             setShowConfirmation(true);
@@ -885,8 +886,7 @@ export function AuthView({
     setReenviandoConfirmacao(true);
     const fluxoEnviado = fluxoDaTela.current;
     try {
-      const sucesso = await resendConfirmationEmail(emailDoReenvio);
-      if (sucesso) comecarEsperaDeConfirmacao(emailDoReenvio);
+      await resendConfirmationEmail(emailDoReenvio);
     } catch (err) {
       console.error(err);
       const message =
@@ -896,6 +896,7 @@ export function AuthView({
         toast.error(message);
       } else setLoginError(message);
     } finally {
+      comecarEsperaDeConfirmacao(emailDoReenvio);
       reenvioConfirmacaoEmCurso.current = false;
       setReenviandoConfirmacao(false);
     }
@@ -938,7 +939,7 @@ export function AuthView({
       <div
         data-acesso-desktop="cliente"
         data-acesso-estado="confirmacao"
-        className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6"
+        className="pb-customer relative flex min-h-full w-full flex-shrink-0 flex-col items-center justify-center overflow-hidden overflow-clip bg-white p-6"
       >
         {/* Decorative Elements */}
         <div className="absolute right-0 top-0 size-96 -translate-y-1/2 translate-x-1/2 rounded-full bg-zinc-100/10 blur-[100px]" />
@@ -1061,7 +1062,7 @@ export function AuthView({
       <div
         data-acesso-desktop="cliente"
         data-acesso-estado="link-recuperacao"
-        className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6"
+        className="pb-customer relative flex min-h-full w-full flex-shrink-0 flex-col items-center justify-center overflow-hidden overflow-clip bg-white p-6"
       >
         {/* Decorative Elements */}
         <div className="absolute right-0 top-0 size-96 -translate-y-1/2 translate-x-1/2 rounded-full bg-zinc-100/10 blur-[100px]" />

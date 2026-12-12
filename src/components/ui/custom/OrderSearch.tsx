@@ -2,6 +2,7 @@ import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistenci
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useOrders } from "@/hooks/useOrders";
 import { emailDoCampo } from "@/lib/aparar-email-colado";
+import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { gravarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
@@ -150,6 +151,21 @@ export function OrderSearch({
     },
     [],
   );
+
+  // Os campos e a etapa do código só existem neste estado: ao trocar para o
+  // app de e-mail para pegar o código, uma atualização pendente recarregaria
+  // a página e apagaria tudo. Enquanto houver texto ou a etapa for `verify`,
+  // a atualização espera; ao esvaziar ou sair da tela, a marca sai.
+  const consultaEmAndamento =
+    step === "verify" ||
+    email.trim() !== "" ||
+    whatsapp.trim() !== "" ||
+    orderFragment.trim() !== "" ||
+    otp.trim() !== "";
+  useEffect(() => {
+    if (!consultaEmAndamento) return;
+    return marcarOperacaoSensivel("consulta-de-pedido-sem-conta");
+  }, [consultaEmAndamento]);
 
   // Quem está na sessão (id da conta; `null` = sem conta). Se ele MUDA com a
   // consulta ainda voltando (outra pessoa entrou na conta dela em outra aba, ou

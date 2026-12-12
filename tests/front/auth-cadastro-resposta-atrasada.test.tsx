@@ -61,6 +61,7 @@ describe("AuthView — resposta atrasada respeita o fluxo e o e-mail enviado", (
   let host: HTMLDivElement;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     vi.resetAllMocks();
     resendConfirmationEmail.mockResolvedValue(true);
     host = document.createElement("div");
@@ -71,6 +72,7 @@ describe("AuthView — resposta atrasada respeita o fluxo e o e-mail enviado", (
   afterEach(() => {
     act(() => raiz.unmount());
     host.remove();
+    vi.useRealTimers();
   });
 
   async function montar() {
@@ -134,6 +136,7 @@ describe("AuthView — resposta atrasada respeita o fluxo e o e-mail enviado", (
     expect(host.textContent).toContain("Verifique seu e-mail");
     expect(host.textContent).toContain("a@example.com");
     expect(host.textContent).not.toContain("b@example.com");
+    await act(async () => vi.advanceTimersByTime(60_000));
     await act(async () => botao("Reenviar link").click());
     expect(resendConfirmationEmail).toHaveBeenCalledExactlyOnceWith(
       "a@example.com",

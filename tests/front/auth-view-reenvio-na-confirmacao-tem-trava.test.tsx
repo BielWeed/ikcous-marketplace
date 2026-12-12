@@ -89,7 +89,7 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
     vi.restoreAllMocks();
   });
 
-  async function cadastrar() {
+  async function cadastrar(aguardarEspera = true) {
     const { AuthView } = await import("@/views/shared/AuthView");
     await act(async () => raiz.render(<AuthView onNavigate={vi.fn()} />));
     await act(async () => localizarBotaoPorTexto("CADASTRO").click());
@@ -109,6 +109,8 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
       undefined,
     );
     expect(hospedeiro.textContent).toContain("Verifique seu e-mail");
+    if (!aguardarEspera) return localizarBotaoPorTexto("Reenviar em 60s");
+    await act(async () => vi.advanceTimersByTime(60_000));
     return localizarBotaoPorTexto("Reenviar link");
   }
 
@@ -140,12 +142,12 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
       await act(async () => resolver(true));
     }
     expect(botao.disabled).toBe(true);
-    expect(botao.textContent).toBe("Reenviar em 30s");
+    expect(botao.textContent).toBe("Reenviar em 60s");
     await act(async () => botao.click());
     expect(resendConfirmationEmail).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTime(1000));
-    expect(botao.textContent).toBe("Reenviar em 29s");
-    await act(async () => vi.advanceTimersByTime(28_000));
+    expect(botao.textContent).toBe("Reenviar em 59s");
+    await act(async () => vi.advanceTimersByTime(58_000));
     expect(botao.disabled).toBe(true);
     expect(botao.textContent).toBe("Reenviar em 1s");
     await act(async () => vi.advanceTimersByTime(1000));
@@ -154,14 +156,14 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
     resendConfirmationEmail.mockResolvedValue(true);
     await act(async () => botao.click());
     expect(resendConfirmationEmail).toHaveBeenCalledTimes(2);
-    expect(botao.textContent).toBe("Reenviar em 30s");
+    expect(botao.textContent).toBe("Reenviar em 60s");
   });
 
   it("a espera da confirmação continua no login só para o mesmo endereço", async () => {
     resendConfirmationEmail.mockResolvedValue(true);
     const botao = await cadastrar();
     await act(async () => botao.click());
-    expect(botao.textContent).toBe("Reenviar em 30s");
+    expect(botao.textContent).toBe("Reenviar em 60s");
     await act(async () => vi.advanceTimersByTime(5_000));
     await act(async () => localizarBotaoPorTexto("Retornar ao Login").click());
     expect(document.querySelector<HTMLInputElement>("#email")?.value).toBe(
@@ -185,20 +187,23 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
     ).toBe(false);
 
     await entrarComo(" PESSOA@example.com ");
-    const reenviar = localizarBotaoPorTexto("Reenviar em 25s");
+    const reenviar = localizarBotaoPorTexto("Reenviar em 55s");
     expect(reenviar.disabled).toBe(true);
     await act(async () => reenviar.click());
     expect(resendConfirmationEmail).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTime(25_000));
+    await act(async () => vi.advanceTimersByTime(55_000));
     expect(
       localizarBotaoPorTexto("Reenviar link de confirmação").disabled,
     ).toBe(false);
   });
 
-  it("resposta sem sucesso não inicia a contagem", async () => {
+  it("resposta sem sucesso também inicia a contagem de 60s", async () => {
     resendConfirmationEmail.mockResolvedValue(false);
     const botao = await cadastrar();
     await act(async () => botao.click());
+    expect(botao.disabled).toBe(true);
+    expect(botao.textContent).toBe("Reenviar em 60s");
+    await act(async () => vi.advanceTimersByTime(60_000));
     expect(botao.disabled).toBe(false);
     expect(botao.textContent).toBe("Reenviar link");
   });
@@ -206,9 +211,7 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
   it("limpa o intervalo ao desmontar durante a espera", async () => {
     const iniciar = vi.spyOn(globalThis, "setInterval");
     const limpar = vi.spyOn(globalThis, "clearInterval");
-    resendConfirmationEmail.mockResolvedValue(true);
-    const botao = await cadastrar();
-    await act(async () => botao.click());
+    await cadastrar(false);
     const indice = iniciar.mock.calls.findIndex(
       (chamada) => chamada[1] === 1000,
     );
@@ -220,7 +223,7 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
     raiz = createRoot(hospedeiro);
   });
 
-  it("rejeição mostra o erro traduzido e libera uma nova tentativa", async () => {
+  it("rejeição mostra o erro traduzido, respeita a espera e libera uma nova tentativa", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { rejeitar } = criarReenvioPendente();
     const botao = await cadastrar();
@@ -229,6 +232,9 @@ describe("AuthView — reenvio na confirmação tem trava (issue #208)", () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       "Não foi possível reenviar o e-mail de confirmação. Tente novamente.",
     );
+    expect(botao.disabled).toBe(true);
+    expect(botao.textContent).toBe("Reenviar em 60s");
+    await act(async () => vi.advanceTimersByTime(60_000));
     expect(botao.disabled).toBe(false);
     expect(botao.textContent).toBe("Reenviar link");
     resendConfirmationEmail.mockResolvedValue(true);
