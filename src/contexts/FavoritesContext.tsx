@@ -1060,6 +1060,17 @@ export function FavoritesProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, fetchDbFavorites]);
 
+  const sincronizarPendentesDoDisco = useCallback((dono: string) => {
+    if (usuarioAtualIdRef.current !== dono) return;
+    const filaNoDisco = lerFavoritosPendentes(dono);
+    setPendingFavorites((atual) =>
+      atual.length === filaNoDisco.length &&
+      atual.every((item, indice) => item.id === filaNoDisco.at(indice)?.id)
+        ? atual
+        : filaNoDisco,
+    );
+  }, []);
+
   const retentarPendentes = useCallback(
     async (opcoes?: { avisarFalha?: boolean }) => {
       if (!user) return;
@@ -1073,7 +1084,12 @@ export function FavoritesProvider({
       // essa janela: a fila é sempre a de quem está logado AGORA, porque
       // `gravarFavoritosPendentes` só grava sob a chave deste usuário.
       const filaAtual = lerFavoritosPendentes(user.id);
-      if (filaAtual.length === 0) return;
+      if (filaAtual.length === 0) {
+        if (usuarioAtualIdRef.current === user.id) {
+          setPendingFavorites((atual) => (atual.length === 0 ? atual : []));
+        }
+        return;
+      }
 
       const { total, sincronizados } = await tentarSincronizarComServidor(
         user.id,
@@ -1279,6 +1295,7 @@ export function FavoritesProvider({
               console.log(
                 "[Favorites-Secondary] Favorites update received via BroadcastChannel",
               );
+              sincronizarPendentesDoDisco(donoDoCanal);
               agendarReleituraRealtime(false);
             }
           };
@@ -1303,7 +1320,26 @@ export function FavoritesProvider({
       }
       bc?.close();
     };
-  }, [userId, isLeader, fetchDbFavorites, relerAoReconectar]);
+  }, [
+    userId,
+    isLeader,
+    fetchDbFavorites,
+    relerAoReconectar,
+    sincronizarPendentesDoDisco,
+  ]);
+
+  // Aviso entre abas pelo `storage`: se outra aba sincronizou ou esvaziou a
+  // fila pendente desta conta em disco, o contador exibido aqui acompanha.
+  useEffect(() => {
+    if (!userId || typeof window === "undefined") return;
+    const chaveDaFila = getPendingFavoritesKey(userId);
+    const aoMudarArmazenamento = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== chaveDaFila) return;
+      sincronizarPendentesDoDisco(userId);
+    };
+    window.addEventListener("storage", aoMudarArmazenamento);
+    return () => window.removeEventListener("storage", aoMudarArmazenamento);
+  }, [userId, sincronizarPendentesDoDisco]);
 
   // 2. Computed Favorites List
   //

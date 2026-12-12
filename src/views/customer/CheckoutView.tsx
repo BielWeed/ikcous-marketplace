@@ -1004,6 +1004,36 @@ const ehErroDeTotalDivergente = (error: unknown): boolean => {
 };
 
 /**
+ * Extrai o subtotal calculado pela RPC do `DETAIL` de "Os valores do pedido
+ * mudaram" (`Calculado: %s (subtotal %s + frete %s - desconto %s)`).
+ * Devolve `null` quando o detalhe não vem ou não tem número legível: só pula a
+ * releitura do cupom sobre o subtotal velho quando o servidor provou que o
+ * subtotal mudou.
+ */
+const MARCADOR_SUBTOTAL_NO_DETAIL_INICIO = "(subtotal ";
+const MARCADOR_SUBTOTAL_NO_DETAIL_FIM = " + frete";
+
+const subtotalConferidoPeloServidor = (error: unknown): number | null => {
+  const detalhes = (error ?? {}) as { details?: unknown; detail?: unknown };
+  const texto =
+    typeof detalhes.details === "string"
+      ? detalhes.details
+      : typeof detalhes.detail === "string"
+        ? detalhes.detail
+        : "";
+  if (!texto) return null;
+  const inicio = texto.indexOf(MARCADOR_SUBTOTAL_NO_DETAIL_INICIO);
+  if (inicio === -1) return null;
+  const aposInicio = inicio + MARCADOR_SUBTOTAL_NO_DETAIL_INICIO.length;
+  const fim = texto.indexOf(MARCADOR_SUBTOTAL_NO_DETAIL_FIM, aposInicio);
+  if (fim === -1) return null;
+  const trecho = texto.slice(aposInicio, fim).trim();
+  if (!trecho) return null;
+  const valor = Number(trecho);
+  return Number.isFinite(valor) && valor >= 0 ? valor : null;
+};
+
+/**
  * O CUPOM MUDOU ENQUANTO A CLIENTE FINALIZAVA (caça 27/11/2026): a lojista
  * editou o cupom com o checkout aberto e a RPC, que relê o cupom, recusou pelo
  * total. Recebe a releitura do cupom feita DEPOIS da recusa e devolve a frase
@@ -6818,9 +6848,20 @@ export function CheckoutViewDaConta({
       const codigoEnviado: unknown = orderData.couponCode;
       const conferido = cupomConferidoRef.current;
       const cupomDaTela = cupomRef.current;
+      // Quando o servidor informa que o subtotal dos itens também mudou, não
+      // revalidamos o cupom contra `conferido.subtotal` (velho): a tela fica
+      // com "Atualizar o carrinho" e a revalidação roda depois que o carrinho
+      // atualizar os preços.
+      const subtotalDoServidor = subtotalConferidoPeloServidor(error);
+      const subtotalMudouNoServidor =
+        subtotalDoServidor !== null &&
+        conferido !== null &&
+        Math.round(subtotalDoServidor * 100) !==
+          Math.round(conferido.subtotal * 100);
       if (
         saida.acao === "reconferir_carrinho" &&
         ehErroDeTotalDivergente(error) &&
+        !subtotalMudouNoServidor &&
         typeof codigoEnviado === "string" &&
         codigoEnviado !== "" &&
         cupomDaTela?.code === codigoEnviado &&
