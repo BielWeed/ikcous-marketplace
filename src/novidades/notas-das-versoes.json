@@ -23,7 +23,12 @@
       "Na loja, as categorias mostram \"Tentar de novo\" quando a leitura falha, e o atalho do ícone do app abre a categoria certa.",
       "O aviso do WhatsApp para quem entrou com o Google não cobre mais a tela de loja em manutenção, e o checkout com pagamento pausado manda falar com a loja.",
       "Ao sair da conta, o rascunho de devolução que ficou na memória do aparelho é apagado, e o app busca na internet quando não consegue usar o que guardou no aparelho.",
-      "A busca espera 300 ms uma vez só, em vez de duas, e a loja sem internet abre com os mesmos padrões da loja com internet."
+      "A busca espera 300 ms uma vez só, em vez de duas, e a loja sem internet abre com os mesmos padrões da loja com internet.",
+      "O aviso de últimas unidades segue uma regra só em toda a loja (5 unidades ou menos), em vez de mudar entre a vitrine, a página do produto e a sacola.",
+      "No painel, desistências feitas por contato entram no número do botão Devoluções e no \"Para fazer\" do Início, e o cartão de um pedido cancelado que já foi pago manda devolver o valor.",
+      "Abrir pelo link um cupom, uma devolução ou um cliente que não existe mostra \"não encontrado\"; no envio de notificação para um cliente, um código errado avisa e não envia.",
+      "Em pedido antigo de retirada, a lista e a ficha deixam de mostrar o endereço de hoje da conta como se fosse o da compra, e a foto de perfil ou a capa que não abre cai nas iniciais ou na capa padrão.",
+      "No painel, o funil fala no singular quando há 1, o \"e mais N\" das variações esgotadas abre a lista e a busca ignora espaço duplo."
     ],
     "melhorias": []
   },
