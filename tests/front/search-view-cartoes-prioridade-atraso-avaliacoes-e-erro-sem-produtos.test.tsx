@@ -8,8 +8,10 @@
 //     cada 8 cartões a contagem recomeça (a 9ª posição volta a 0 ms);
 //   - a estrela de avaliação do cartão segue a configuração da loja
 //     (`enableReviews`), na lista e nas sugestões do "nenhum resultado";
-//   - catálogo que falhou SEM nenhum produto guardado: o texto manda checar a
-//     conexão, e não fala de "produtos novos" (que só existem se há cópia salva).
+//   - catálogo que falhou SEM nenhum produto guardado: com internet o texto diz
+//     que a loja não respondeu (sem internet, a Home e a busca dizem para
+//     conferir a internet), e não fala de "produtos novos" (que só existem se
+//     há cópia salva).
 import { act } from "react";
 import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -227,14 +229,16 @@ describe("SearchView — pressa da foto, atraso de entrada, avaliações e erro 
     ]);
   });
 
-  it("catálogo que falhou sem nenhum produto guardado manda checar a conexão", async () => {
+  it("catálogo que falhou sem nenhum produto guardado, com internet, diz que a loja não respondeu", async () => {
     catalogo = [];
     catalogoErro = true;
     const host = await renderizarBusca("bolsa");
 
     const alerta = host.querySelector('[role="alert"]')?.textContent ?? "";
     expect(alerta).toContain("Não conseguimos carregar a busca agora");
-    expect(alerta).toContain("Verifique sua conexão e tente de novo.");
+    expect(alerta).toContain(
+      "A loja não respondeu agora. Tente de novo em instantes.",
+    );
     expect(alerta).not.toContain("Pode haver produtos novos");
     expect(alerta).not.toContain("Não conseguimos atualizar a loja agora");
   });

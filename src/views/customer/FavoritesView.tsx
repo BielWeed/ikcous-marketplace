@@ -428,7 +428,10 @@ export const FavoritesView = React.memo(function FavoritesView({
           Não conseguimos carregar
         </h2>
         <p className="mb-7 max-w-xs text-sm leading-relaxed text-muted-foreground">
-          {favoritosErro} Verifique sua conexão e tente de novo.
+          {favoritosErro}{" "}
+          {navigator.onLine === false
+            ? "Confira sua internet e tente de novo."
+            : "A loja não respondeu agora. Tente de novo em instantes."}
         </p>
         <button
           type="button"
@@ -455,8 +458,10 @@ export const FavoritesView = React.memo(function FavoritesView({
           Não conseguimos carregar
         </h2>
         <p className="mb-7 max-w-xs text-sm leading-relaxed text-muted-foreground">
-          Não deu para carregar os produtos da loja. Verifique sua conexão e
-          tente de novo.
+          Não deu para carregar os produtos da loja.{" "}
+          {navigator.onLine === false
+            ? "Confira sua internet e tente de novo."
+            : "A loja não respondeu agora. Tente de novo em instantes."}
         </p>
         <button
           type="button"

@@ -337,7 +337,7 @@ describe("FavoritesView — bordas do catálogo, da ordem e dos retidos", () => 
     loja.erro = "Servidor fora do ar.";
     await montar([]);
     expect(container.textContent).toContain(
-      "Servidor fora do ar. Verifique sua conexão e tente de novo.",
+      "Servidor fora do ar. A loja não respondeu agora. Tente de novo em instantes.",
     );
     await act(async () => {
       botao("Tentar de novo").click();

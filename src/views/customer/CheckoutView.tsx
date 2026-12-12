@@ -51,6 +51,7 @@ import {
   type EnderecoInicialDoRascunho,
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
+import { AvisoDadosDaLojaIndisponiveis } from "@/components/ui/custom/AvisoDadosDaLojaIndisponiveis";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import {
   AvisoLojaSePreparando,
@@ -1349,6 +1350,7 @@ export function CheckoutViewDaConta({
   const {
     config,
     isLoaded: storeConfigLoaded,
+    configIndisponivel = false,
     refresh: refreshStoreConfig,
   } = useStore();
   const [isPresent] = usePresence();
@@ -5448,9 +5450,14 @@ export function CheckoutViewDaConta({
   trocoVivoRef.current = trocoNesteRender;
 
   // A loja não tem de onde despachar (sem CEP de origem): o frete não será
-  // calculado pelo app, e quem resolve é a loja, não a cliente.
-  const lojaConfigurandoOFrete =
+  // calculado pelo app, e quem resolve é a loja, não a cliente. Com
+  // `configIndisponivel`, a leitura da configuração falhou e não dá para
+  // afirmar que a loja ainda não calcula o frete.
+  const freteSemOrigemNaConfig =
     semFreteSelecionado && ctxFreteIndefinido && !config.originCep?.trim();
+  const lojaConfigurandoOFrete = !configIndisponivel && freteSemOrigemNaConfig;
+  const configDaLojaIndisponivelSemFrete =
+    configIndisponivel && freteSemOrigemNaConfig;
   const fraseDaLojaSemFrete = lojaTemWhatsapp(config.whatsappNumber)
     ? FRASE_LOJA_SEM_FRETE
     : FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO;
@@ -8713,24 +8720,33 @@ export function CheckoutViewDaConta({
             preencher tudo), com o atalho de contato se a loja tem WhatsApp.
             Só apresentação: o Finalizar trava pelas mesmas condições de sempre.
             O motivo "escolha uma opção" (outro caso) fica junto da calculadora. */}
-          {cart.length > 0 && lojaConfigurandoOFrete && (
-            <div
-              data-testid="checkout-motivo-frete"
-              className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] font-medium leading-snug text-amber-900"
-            >
-              <p className="flex items-start gap-1.5">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                {fraseDaLojaSemFrete}
-              </p>
-              {lojaTemWhatsappNoCheckout && (
-                <BotaoWhatsapp
-                  onClick={falarComALojaSobreOFrete}
-                  className="rounded-xl"
-                >
-                  Falar com a loja no WhatsApp
-                </BotaoWhatsapp>
-              )}
-            </div>
+          {cart.length > 0 && configDaLojaIndisponivelSemFrete ? (
+            <AvisoDadosDaLojaIndisponiveis
+              onTentarDeNovo={() => {
+                void refreshStoreConfig?.({ onlyConfig: true });
+              }}
+            />
+          ) : (
+            cart.length > 0 &&
+            lojaConfigurandoOFrete && (
+              <div
+                data-testid="checkout-motivo-frete"
+                className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] font-medium leading-snug text-amber-900"
+              >
+                <p className="flex items-start gap-1.5">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                  {fraseDaLojaSemFrete}
+                </p>
+                {lojaTemWhatsappNoCheckout && (
+                  <BotaoWhatsapp
+                    onClick={falarComALojaSobreOFrete}
+                    className="rounded-xl"
+                  >
+                    Falar com a loja no WhatsApp
+                  </BotaoWhatsapp>
+                )}
+              </div>
+            )
           )}
 
           {/* O CEP salvo pode disparar a busca na abertura, antes da barra.
