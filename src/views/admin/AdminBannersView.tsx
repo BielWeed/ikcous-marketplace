@@ -110,7 +110,12 @@ import {
   rascunhoSobreOBannerDeHoje,
   situacaoDoRascunhoDoBanner,
 } from "@/lib/rascunho-do-banner";
-import { ehHeic, prepararFoto, recusaDeFoto } from "@/lib/recusa-de-foto";
+import {
+  comTipoDaExtensao,
+  ehHeic,
+  prepararFoto,
+  recusaDeFoto,
+} from "@/lib/recusa-de-foto";
 import { distanciaCurta } from "@/lib/tempo-relativo";
 import {
   cn,
@@ -2366,6 +2371,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         toast.error(recusa);
         return;
       }
+      arquivoPronto = comTipoDaExtensao(file);
     }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {

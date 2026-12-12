@@ -78,6 +78,10 @@ const botao = (nome: string) =>
   [...document.body.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === nome,
   );
+const botaoSalvar = () =>
+  document.body.querySelector<HTMLButtonElement>(
+    'button[data-slot="ajuste-salvar"]',
+  );
 
 async function abrir(onConfirm: (b: Blob) => Promise<void>) {
   await act(async () => {
@@ -100,7 +104,7 @@ async function abrir(onConfirm: (b: Blob) => Promise<void>) {
 
 async function tocarSalvar(ms: number) {
   await act(async () => {
-    botao("Salvar Ajuste")!.click();
+    botaoSalvar()!.click();
     await vi.advanceTimersByTimeAsync(ms);
   });
 }
@@ -152,8 +156,11 @@ describe("ImageAdjuster — Salvar Ajuste com a rede pendurada", () => {
     penduradas = 1; // só a primeira tentativa pendura
 
     await tocarSalvar(1_000);
-    // Dentro do prazo: nenhum aviso, nada entregue, e um novo toque é descartado.
+    // Dentro do prazo: nenhum aviso, nada entregue, botão desabilitado em
+    // "Salvando..." e um novo toque é descartado.
     expect(toast.error).not.toHaveBeenCalled();
+    expect(botaoSalvar()?.disabled).toBe(true);
+    expect(botaoSalvar()?.textContent?.trim()).toBe("Salvando...");
     await tocarSalvar(1_000);
     expect(imagensCriadas).toHaveLength(1);
 

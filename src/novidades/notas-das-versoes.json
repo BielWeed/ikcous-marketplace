@@ -1,4 +1,14 @@
 {
+  "1.5.309": {
+    "titulo": "Fotos no celular mais certas",
+    "novidades": [],
+    "correcoes": [
+      "Ao enviar a foto de um banner que o celular entrega sem tipo, ela agora sobe como foto de verdade, com as miniaturas, em vez de subir pesada.",
+      "Em Minha Loja, o seletor de arquivos de cada imagem da identidade só oferece os formatos que aquele campo aceita (por exemplo, o ícone da aba não oferece mais JPEG).",
+      "Ao tocar em \"Salvar Ajuste\" no recorte da foto, o botão mostra \"Salvando...\" e fica bloqueado enquanto a foto é preparada, mesmo com a internet fraca."
+    ],
+    "melhorias": []
+  },
   "1.5.308": {
     "titulo": "Busca da loja mais certa",
     "novidades": [],

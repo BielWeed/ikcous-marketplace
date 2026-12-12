@@ -1113,12 +1113,44 @@ describe("imagem original e fontes explícitas", () => {
     ).toHaveLength(8);
     expect(h.upload).toHaveBeenCalledTimes(1);
   });
-  it("papel de compartilhamento aceita somente PNG; cabeçalho continua aceitando outros formatos", async () => {
+  it("papel de compartilhamento aceita somente PNG; cabeçalho aceita PNG, JPEG, WebP e SVG (sem ICO)", async () => {
     await render();
     expect(fileInput("Trocar compartilhamento").accept).toBe("image/png");
     expect(fileInput("Trocar cabeçalho").accept).toBe(
-      "image/png,image/jpeg,image/webp,image/svg+xml,image/vnd.microsoft.icon,.ico",
+      "image/png,image/jpeg,image/webp,image/svg+xml",
     );
+  });
+  it("accept de cada campo de arquivo acompanha as regras do papel", async () => {
+    const logo = "image/png,image/jpeg,image/webp,image/svg+xml";
+    const iconeAba = "image/png,image/svg+xml,image/vnd.microsoft.icon,.ico";
+    const todos =
+      "image/png,image/jpeg,image/webp,image/svg+xml,image/vnd.microsoft.icon,.ico";
+    await render();
+    expect(fileInput("Trocar cabeçalho").accept).toBe(logo);
+    expect(fileInput("Trocar abertura").accept).toBe(logo);
+    expect(fileInput("Trocar ícone do aplicativo").accept).toBe("image/png");
+    expect(fileInput("Trocar compartilhamento").accept).toBe("image/png");
+    expect(fileInput("Trocar Ícone da aba do navegador").accept).toBe(iconeAba);
+    expect(fileInput("Trocar Ícone do iPhone").accept).toBe("image/png");
+    expect(fileInput("Trocar Ícone pequeno (192 × 192)").accept).toBe(
+      "image/png",
+    );
+    expect(fileInput("Trocar Ícone grande (512 × 512)").accept).toBe(
+      "image/png",
+    );
+    expect(fileInput("Trocar Ícone do Android (recortado)").accept).toBe(
+      "image/png",
+    );
+    expect(fileInput("Trocar Arte de compartilhamento").accept).toBe(
+      "image/png",
+    );
+    expect(fileInput("Substituir fonte 1").accept).toBe(todos);
+    expect(fileInput("Adicionar fonte").accept).toBe(todos);
+
+    await act(async () =>
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    expect(fileInput("Trocar cabeçalho").accept).toBe(logo);
   });
   it("arquivo não-PNG no papel de compartilhamento devolve mensagem específica", async () => {
     await render();
