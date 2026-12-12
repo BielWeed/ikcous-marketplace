@@ -8,8 +8,10 @@ import {
   PRODUTO_ROUPAS,
   URL_DO_SERVIDOR,
   abrirLojaPwa,
+  cachesDepoisDaTroca,
   contarBoots,
   lerBoots,
+  lerCachesDoApp,
 } from "./pwa-kit";
 
 /** Dois builds reais: publica v2, detecta pelo ciclo do SW e instala apenas
@@ -230,7 +232,11 @@ async function mudarVisibilidade(page: Page, estado: DocumentVisibilityState) {
   }, estado);
 }
 
-async function exigirInstalacao(page: Page, versaoDois: string) {
+async function exigirInstalacao(
+  page: Page,
+  versaoUm: string,
+  versaoDois: string,
+) {
   await expect
     .poll(
       async () => {
@@ -263,12 +269,14 @@ async function exigirInstalacao(page: Page, versaoDois: string) {
     await page.evaluate(() => sessionStorage.getItem("__pwa_motivo_visto")),
   ).toBe("atualizacao-aplicada");
 
-  // /version.json sozinho só prova o servidor. O cache nomeado pelo build
-  // prova que o SW novo assumiu, e a ilha confirma a troca de build no app.
-  const cachesFim = await page.evaluate(async () =>
-    (await caches.keys()).filter((nome) => nome.startsWith("app-cache-")),
-  );
-  expect(cachesFim).toEqual([`app-cache-${versaoDois}`]);
+  // /version.json sozinho só prova o servidor. O marcador que o SW novo grava
+  // ao terminar de ativar prova que ele assumiu, e a ilha confirma a troca de
+  // build no app. Em poll: o reload pode chegar antes do fim do `activate`.
+  const anterior = `app-cache-${versaoUm}`;
+  const atual = `app-cache-${versaoDois}`;
+  await expect
+    .poll(() => lerCachesDoApp(page, anterior, atual), { timeout: 30_000 })
+    .toEqual(cachesDepoisDaTroca(anterior, atual));
   const versaoVistaPeloApp = await page.evaluate(async () => {
     const resposta = await fetch("/version.json", { cache: "no-store" });
     return (await resposta.json()) as { version: string };
@@ -305,7 +313,7 @@ test("versão nova espera a troca de tela e a ilha confirma a atualização", as
     .getByRole("button", { name: PRODUTO_ROUPAS, exact: true })
     .first()
     .click();
-  await exigirInstalacao(page, versaoDois);
+  await exigirInstalacao(page, versao, versaoDois);
   expect(errosNoFim()).toEqual([]);
 });
 
@@ -319,7 +327,7 @@ test("versão nova instala quando o app vai para segundo plano", async ({
   await exigirQueNaoRecarregou(page);
 
   await mudarVisibilidade(page, "hidden");
-  await exigirInstalacao(page, versaoDois);
+  await exigirInstalacao(page, versao, versaoDois);
   expect(errosNoFim()).toEqual([]);
 });
 
@@ -362,7 +370,7 @@ test("checkout preserva o documento ao alternar visibilidade e instala ao sair",
   await expect(dadosDaCompra).toBeVisible();
 
   await voltarAoInicio(page);
-  await exigirInstalacao(page, versaoDois);
+  await exigirInstalacao(page, versao, versaoDois);
   expect(errosNoFim()).toEqual([]);
 });
 
@@ -381,7 +389,7 @@ test("não oferece botão de recusar em nenhuma fase da atualização", async ({
     .getByRole("button", { name: PRODUTO_ROUPAS, exact: true })
     .first()
     .click();
-  await exigirInstalacao(page, versaoDois);
+  await exigirInstalacao(page, versao, versaoDois);
   await exigirInterfaceUnica(page);
   // A observação contínua cobre também a fase curta de instalação, entre
   // as asserções, e não apenas o estado final depois de tudo desaparecer.
