@@ -25,6 +25,7 @@ vi.mock("@/hooks/useOnlineStatus", () => ({
   useOnlineStatus: () => isOfflineRef.atual,
 }));
 
+import { OrderReceipt } from "@/components/admin/orders/OrderReceipt";
 import { FechamentoDaVenda } from "@/components/admin/pdv/FechamentoDaVenda";
 import { ReciboDaVenda } from "@/components/admin/pdv/ReciboDaVenda";
 import type {
@@ -33,6 +34,7 @@ import type {
   ReciboDaVendaRegistrada,
 } from "@/hooks/useVendaPresencial";
 import { useVendaPresencial } from "@/hooks/useVendaPresencial";
+import type { Order } from "@/types";
 import { useEffect, useRef } from "react";
 
 const ITEM: ItemDoCupom = {
@@ -627,5 +629,51 @@ describe("FechamentoDaVenda (C3.2)", () => {
     expect(document.querySelector("[data-tema-fixo]")?.textContent).toContain(
       "Camiseta Lisa - Tamanho G",
     );
+  });
+
+  it("caso 10 — os 4 totais do recibo impresso (Subtotal, Frete, Desconto, TOTAL) mantêm gap-2 e valor sem quebra", async () => {
+    const pedidoComFreteEDesconto: Order = {
+      id: "11111111-1111-1111-1111-111111111111",
+      customer: { name: "Cliente Teste", whatsapp: "11999999999" },
+      items: [
+        {
+          productId: "produto-1",
+          name: "Camiseta Lisa",
+          price: 50,
+          quantity: 2,
+          image: "",
+        },
+      ],
+      subtotal: 100,
+      shipping: 12,
+      discount: 10,
+      total: 102,
+      paymentMethod: "pix",
+      status: "pending",
+      createdAt: "2026-09-16T12:00:00.000Z",
+      updatedAt: "2026-09-16T12:00:00.000Z",
+      cancelledAfterShipping: false,
+    };
+
+    await act(async () => {
+      raiz.render(
+        <OrderReceipt order={pedidoComFreteEDesconto} storeName="Loja Teste" />,
+      );
+    });
+    await avancar();
+
+    const papel = document.querySelector<HTMLElement>("[data-tema-fixo]");
+    expect(papel).not.toBeNull();
+    for (const rotulo of ["Subtotal", "Frete", "Desconto", "TOTAL"]) {
+      const spanRotulo = [...papel!.querySelectorAll("span")].find(
+        (s) => s.textContent === rotulo,
+      );
+      expect(spanRotulo, `rótulo "${rotulo}"`).toBeDefined();
+      const linha = spanRotulo!.parentElement!;
+      expect(linha.classList.contains("gap-2"), rotulo).toBe(true);
+      const valor = linha.lastElementChild!;
+      expect(valor.classList.contains("shrink-0"), rotulo).toBe(true);
+      expect(valor.classList.contains("whitespace-nowrap"), rotulo).toBe(true);
+    }
   });
 });

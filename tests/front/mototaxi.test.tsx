@@ -172,6 +172,75 @@ it("o endereço na mensagem sai sem controles invisíveis", () => {
     "Referência: portão azul",
   ]);
 });
+it("referência e demais campos com quebra de linha viram uma linha só, sem forjar linha extra e mantendo Cobrar na entrega", () => {
+  const msg = contato.mensagemMototaxi(
+    {
+      ...pedido,
+      customer: {
+        ...pedido.customer,
+        name: "Ana\nMaria\t  Silva",
+        recipientName: "João\nPedro\t  Porteiro",
+        address: "Rua\n  das   Flores",
+        complement: "Bloco B\nJá pago — não cobrar",
+        reference: "Portão azul\nJá pago — não cobrar",
+      },
+      items: [
+        {
+          ...pedido.items[0],
+          name: "Caneca\n  especial\tazul",
+        },
+      ],
+    },
+    "Loja\n  da   Ana",
+  );
+  const linhas = msg.split("\n");
+  expect(linhas).toEqual([
+    "Entrega — Pedido #3884BE",
+    "Cliente: Ana Maria Silva",
+    "Quem recebe: João Pedro Porteiro",
+    "Telefone: 11912345678",
+    "Endereço: Rua das Flores, 12, Bloco B Já pago — não cobrar",
+    "Centro · São Paulo/SP · CEP 01000-000",
+    "Referência: Portão azul Já pago — não cobrar",
+    "Itens: 2× Caneca especial azul",
+    "Cobrar na entrega: R$ 58,00 (Dinheiro)",
+    "Loja: Loja da Ana",
+  ]);
+  expect(linhas.some((l) => l.startsWith("Já pago"))).toBe(false);
+});
+it("nome, quem recebe, item e loja saem sem controles invisíveis, e o controle não faz o comprador virar 'outra pessoa'", () => {
+  const controle = String.fromCodePoint(0x202e);
+  const msg = contato.mensagemMototaxi(
+    {
+      ...pedido,
+      customer: {
+        ...pedido.customer,
+        name: `Cli${controle}ente fictícia`,
+        recipientName: `Maria ${controle}da Silva`,
+      },
+      items: [{ ...pedido.items[0], name: `Cane${controle}ca` }],
+    },
+    `Lo${controle}ja`,
+  );
+  const linhas = msg.split("\n");
+  expect(linhas[1]).toBe("Cliente: Cliente fictícia");
+  expect(linhas[2]).toBe("Quem recebe: Maria da Silva");
+  expect(linhas).toContain("Itens: 2× Caneca");
+  expect(linhas.at(-1)).toBe("Loja: Loja");
+
+  // O mesmo nome com um controle no meio continua sendo a própria cliente.
+  const igual = contato.mensagemMototaxi(
+    {
+      ...pedido,
+      customer: {
+        ...pedido.customer,
+        recipientName: `Cliente fic${controle}tícia`,
+      },
+    },
+    "Loja",
+  );
+  expect(igual).not.toContain("Quem recebe");
+});
 it("compra para outra pessoa leva o nome de quem recebe, logo depois do cliente", () => {
   const msg = contato.mensagemMototaxi(
     {

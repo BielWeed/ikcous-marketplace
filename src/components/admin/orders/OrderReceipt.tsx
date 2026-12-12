@@ -214,16 +214,18 @@ export const OrderReceipt = memo(function OrderReceipt({
         </div>
 
         <div className="mb-4 border-t border-dashed border-black pt-4 print:break-inside-avoid">
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span>Subtotal</span>
-            <span>R$ {reais(order?.subtotal || 0)}</span>
+            <span className="shrink-0 whitespace-nowrap">
+              R$ {reais(order?.subtotal || 0)}
+            </span>
           </div>
           {!presencial && (
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span>Frete</span>
               {/* Entrega com frete zero diz "Grátis", igual à tela da cliente
                   (OrderDetailsView); a retirada na loja segue com o valor. */}
-              <span>
+              <span className="shrink-0 whitespace-nowrap">
                 {(order?.shipping || 0) <= 0 && !order.retiradaNaLoja
                   ? "Grátis"
                   : `R$ ${reais(order?.shipping || 0)}`}
@@ -237,14 +239,18 @@ export const OrderReceipt = memo(function OrderReceipt({
             // Mesma condição e mesmo rótulo da ficha na tela
             // (OrderDetail.tsx:530-547), formatação de dinheiro igual à dela
             // (toLocaleString pt-BR com 2 casas).
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span>Desconto</span>
-              <span>- R$ {reais(order.discount || 0)}</span>
+              <span className="shrink-0 whitespace-nowrap">
+                - R$ {reais(order.discount || 0)}
+              </span>
             </div>
           )}
-          <div className="mt-2 flex justify-between border-t border-black pt-2 text-lg font-bold">
+          <div className="mt-2 flex justify-between gap-2 border-t border-black pt-2 text-lg font-bold">
             <span>TOTAL</span>
-            <span>R$ {reais(order?.total || 0)}</span>
+            <span className="shrink-0 whitespace-nowrap">
+              R$ {reais(order?.total || 0)}
+            </span>
           </div>
           {valorEstornado > 0 && order.status !== "cancelled" ? (
             <>

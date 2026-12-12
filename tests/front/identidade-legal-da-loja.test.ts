@@ -250,9 +250,18 @@ describe("emailDeAtendimentoValido", () => {
     'x@y"z.com',
     "a'b@y.com",
     "x@y'z.com",
+    "maria,silva@gmail.com",
+    "a;b@x.com",
+    "a@b,c.com",
+    "a@b;c.com",
   ])("recusa %j (um só caractere proibido já basta)", (e) =>
     expect(emailDeAtendimentoValido(e)).toBe(false),
   );
+  it("recusa vírgula e ponto e vírgula em qualquer posição e continua aceitando maria@gmail.com", () => {
+    expect(emailDeAtendimentoValido("maria,silva@gmail.com")).toBe(false);
+    expect(emailDeAtendimentoValido("a;b@x.com")).toBe(false);
+    expect(emailDeAtendimentoValido("maria@gmail.com")).toBe(true);
+  });
   it("o limite é 254 caracteres, o mesmo da CHECK do banco", () => {
     expect(emailDeAtendimentoValido(`${"a".repeat(248)}@b.com`)).toBe(true);
     expect(emailDeAtendimentoValido(`${"a".repeat(249)}@b.com`)).toBe(false);
@@ -509,12 +518,23 @@ describe("identidadeLegalDaLoja — o que a vitrine lê do config", () => {
     expect(
       identidadeLegalDaLoja({ storeSupportEmail: "lixo", storeLegalName: "L" }),
     ).toMatchObject({ email: null });
-    // nem o que tem cara de código ou de link (passa na CHECK do banco, não aqui)
-    for (const lixo of ["<script>x</script>@x.io", "x@y.z?subject=oi"]) {
+    // nem o que tem cara de código, separador de destinatário ou link (passa na CHECK do banco, não aqui)
+    for (const lixo of [
+      "<script>x</script>@x.io",
+      "x@y.z?subject=oi",
+      "maria,silva@gmail.com",
+      "a;b@x.com",
+    ]) {
       expect(
         identidadeLegalDaLoja({ storeSupportEmail: lixo, storeLegalName: "L" }),
       ).toMatchObject({ email: null });
     }
+    expect(
+      identidadeLegalDaLoja({
+        storeSupportEmail: "maria@gmail.com",
+        storeLegalName: "L",
+      }),
+    ).toMatchObject({ email: "maria@gmail.com" });
   });
 });
 

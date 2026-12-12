@@ -242,7 +242,7 @@ describe("identidade legal nas políticas", () => {
       await montarPagina("termos");
       const link = hospedeiro.querySelector('a[href^="mailto:"]');
       expect(link?.getAttribute("href")).toBe(
-        "mailto:vendas%252Bvip+loja@exemplo.com",
+        "mailto:vendas%252Bvip%2Bloja@exemplo.com",
       );
       expect(link?.textContent).toContain("vendas%2Bvip+loja@exemplo.com");
     });
@@ -464,7 +464,7 @@ describe("identidade legal nas políticas", () => {
       await montarRodape({ email: "vendas%2Bvip+loja@exemplo.com" });
       const link = hospedeiro.querySelector('a[href^="mailto:"]');
       expect(link?.getAttribute("href")).toBe(
-        "mailto:vendas%252Bvip+loja@exemplo.com",
+        "mailto:vendas%252Bvip%2Bloja@exemplo.com",
       );
       expect(link?.textContent).toBe("vendas%2Bvip+loja@exemplo.com");
     });

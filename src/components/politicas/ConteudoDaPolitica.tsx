@@ -8,6 +8,7 @@ import { usePoliticaDeTrocasDaLoja } from "@/hooks/usePoliticaDeTrocasDaLoja";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { enderecoEmUmaFrase } from "@/lib/endereco-da-loja";
 import {
+  hrefMailtoDoEmail,
   identidadeLegalDaLoja,
   linhaDoResponsavel,
 } from "@/lib/identidade-legal-da-loja";
@@ -161,7 +162,7 @@ function ContatoDaLoja() {
       )}
       {email && (
         <a
-          href={`mailto:${email.replaceAll("%", "%25")}`}
+          href={hrefMailtoDoEmail(email)}
           className="flex min-h-11 w-full items-center gap-2 break-all text-sm font-semibold text-foreground underline underline-offset-2"
         >
           <Mail className="size-4 shrink-0" aria-hidden="true" />

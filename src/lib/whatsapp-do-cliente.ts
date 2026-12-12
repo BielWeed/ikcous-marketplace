@@ -79,7 +79,7 @@ export function removerSurrogatesOrfaos(valor: string): string {
  * Texto de uma linha só: sem controle, sem espaço repetido e sem "letra solta"
  * de emoji (substituto órfão), que faria `encodeURIComponent` lançar.
  */
-function textoDeUmaLinha(valor: string | null | undefined): string {
+export function textoDeUmaLinha(valor: string | null | undefined): string {
   return removerSurrogatesOrfaos(valor ?? "")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
