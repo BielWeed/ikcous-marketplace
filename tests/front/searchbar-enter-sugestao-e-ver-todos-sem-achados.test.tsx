@@ -191,6 +191,20 @@ describe("SearchBar — Enter, sugestão de texto e botão Ver todos sem achados
     expect(onChange).toHaveBeenCalledWith("preta", true);
   });
 
+  it("Enter com o campo vazio ou so com espacos nao manda true (a categoria marcada fica)", async () => {
+    estado.catalogo = [produto("p1", "Bolsa Preta", "Bolsas")];
+    const onChange = vi.fn();
+    const campo = await digitarNaBarra("   ", onChange);
+
+    await act(async () => {
+      campo.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+
+    expect(onChange).not.toHaveBeenCalledWith("   ", true);
+  });
+
   it("clique em sugestão de texto chama onChange com true no segundo argumento", async () => {
     estado.catalogo = [produto("p1", "Bolsa Preta", "Bolsas")];
     const onChange = vi.fn();

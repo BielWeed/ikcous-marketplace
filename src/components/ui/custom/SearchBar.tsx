@@ -306,7 +306,9 @@ export function SearchBar({
       haptic.light();
       marcarEnvioParaHome(localValue);
       cancelarDebounce();
-      onChange(localValue, true);
+      // `true` limpa a categoria marcada; com o campo vazio (ou so espacos)
+      // nao ha busca a confirmar, entao a categoria fica como esta.
+      onChange(localValue, nomeTemConteudoVisivel(localValue));
       setIsOpen(false);
       if (inputRef.current) inputRef.current.blur();
     }
