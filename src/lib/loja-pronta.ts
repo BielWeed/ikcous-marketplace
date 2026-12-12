@@ -608,6 +608,19 @@ export function entradaDosSeisPassos(
   };
 }
 
+/**
+ * Explicação do passo "Como você entrega" quando a entrega na cidade ainda não
+ * foi confirmada e o CEP de rua está com o alcance vazio — fonte única usada
+ * pelos seis passos e pela faixa do Início.
+ */
+export function textoDaEntregaAlcanceCurtoNaoConfirmada(
+  entregaPrefixo: string | null | undefined,
+): string {
+  return entregaPrefixo
+    ? `A entrega na cidade ainda está desligada e alcançaria só CEPs que começam com ${entregaPrefixo}. Confirme em Entrega e frete.`
+    : "A entrega na cidade ainda está desligada e alcançaria só perto da loja. Confirme em Entrega e frete.";
+}
+
 /** Os seis passos, na ordem em que a lojista os faz. */
 export function seisPassosDaLojaPronta(
   entrada: EntradaDosSeisPassos,
@@ -690,9 +703,7 @@ export function seisPassosDaLojaPronta(
       }),
       ...(entregaAlcanceCurto && {
         explicacaoPendente: entregaNaoConfirmada
-          ? entregaPrefixo
-            ? `A entrega na cidade ainda está desligada e alcançaria só CEPs que começam com ${entregaPrefixo}. Confirme em Entrega e frete.`
-            : "A entrega na cidade ainda está desligada e alcançaria só perto da loja. Confirme em Entrega e frete."
+          ? textoDaEntregaAlcanceCurtoNaoConfirmada(entregaPrefixo)
           : entregaPrefixo
             ? `Hoje você entrega só em CEPs que começam com ${entregaPrefixo}`
             : "Hoje você entrega só perto da loja",
