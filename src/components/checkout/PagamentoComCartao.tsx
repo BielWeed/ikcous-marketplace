@@ -17,8 +17,15 @@ import {
   parcelasMaximasNoBrick,
   tiposDeCartaoAceitos,
 } from "@/lib/config-do-cartao";
+import {
+  type SituacaoDaSessao,
+  erroDe404Terminal,
+} from "@/lib/erro-de-sessao-do-pagamento";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
-import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
+import {
+  erroDaEdgeESessaoVencida,
+  situacaoDaSessao,
+} from "@/lib/situacao-da-sessao";
 import { arredondarParaCentavos, formatCurrency } from "@/lib/utils";
 import { Clock, Loader2, Shield } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -835,10 +842,7 @@ export async function enviarPagamentoComCartao({
     // não some: o marcador é por pedido e nunca se desmarca.
     if (
       err?.cartaoEmAnalise !== true &&
-      (err?.httpStatus === 401 ||
-        (err?.httpStatus === 404 &&
-          err?.terminal === true &&
-          (await situacaoDaSessao()) === "sem_sessao"))
+      (await erroDaEdgeESessaoVencida(err))
     ) {
       return {
         tipo: "erro",
@@ -1520,14 +1524,21 @@ export function PagamentoComCartao({
     const aplicar = (
       resultado:
         | { readonly ok: true; readonly resposta: unknown }
-        | { readonly ok: false; readonly erro: unknown },
+        | {
+            readonly ok: false;
+            readonly erro: unknown;
+            readonly sessao?: SituacaoDaSessao;
+          },
       podeAgendar: boolean,
     ) => {
       const seguir = () => {
         if (podeAgendar) agendar();
       };
       if (!resultado.ok) {
-        const doErro = desfechoDoErroDaConsulta(resultado.erro);
+        const doErro = desfechoDoErroDaConsulta(
+          resultado.erro,
+          resultado.sessao,
+        );
         if (doErro.tipo === "terminal") {
           setEtapa((atual) =>
             aindaConsulta(atual)
@@ -1618,9 +1629,20 @@ export function PagamentoComCartao({
         // resposta" e a cadência segue (a próxima espera a pendente).
         agendar();
       }, TEMPO_LIMITE_DA_CONSULTA_DO_CARTAO_MS);
-      const chamada = criarPagamento({ orderId, metodo: "verificar" }).then(
-        (resposta) => ({ ok: true as const, resposta }),
-        (erro: unknown) => ({ ok: false as const, erro }),
+      type ResultadoDaConsulta =
+        | { ok: true; resposta: RespostaCriarPagamento }
+        | { ok: false; erro: unknown; sessao?: SituacaoDaSessao };
+      const chamada = criarPagamento({
+        orderId,
+        metodo: "verificar",
+      }).then<ResultadoDaConsulta, ResultadoDaConsulta>(
+        (resposta) => ({ ok: true, resposta }),
+        (erro: unknown) =>
+          erroDe404Terminal(erro)
+            ? situacaoDaSessao().then(
+                (sessao): ResultadoDaConsulta => ({ ok: false, erro, sessao }),
+              )
+            : { ok: false, erro, sessao: undefined },
       );
       consultaPendenteRef.current = chamada;
       chamada.then((resultado) => {

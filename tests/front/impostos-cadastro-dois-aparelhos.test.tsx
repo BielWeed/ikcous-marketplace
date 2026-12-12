@@ -405,6 +405,44 @@ describe("Cadastro fiscal em dois aparelhos", () => {
     expect(texto()).not.toContain("antes de tentar de novo");
     expect(botao("Salvar").getAttribute("aria-disabled")).not.toBe("true");
   });
+
+  it("Enter em um campo dispara um único salvamento", async () => {
+    await abrirFolha(cadastroDoBanco());
+    await preencher(ID_ABERTA, "2024-07-01");
+
+    const aberta = campo(ID_ABERTA) as HTMLInputElement;
+    const form = aberta.form;
+    const salvar = botao("Salvar");
+    expect(form).not.toBeNull();
+    expect(form?.id).toBeTruthy();
+    expect(salvar.type).toBe("submit");
+    expect(salvar.getAttribute("form")).toBe(form?.id);
+    expect(salvar.form).toBe(form);
+
+    await act(async () => {
+      aberta.focus();
+      const enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+      aberta.dispatchEvent(enter);
+      const padrao = [...(form?.elements ?? [])].find(
+        (el): el is HTMLButtonElement =>
+          el instanceof HTMLButtonElement && el.type === "submit",
+      );
+      if (!enter.defaultPrevented && padrao && !padrao.disabled) {
+        form?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      }
+    });
+    await assentar();
+
+    expect(banco.gravacoes).toHaveLength(1);
+    expect(aoSalvar).toHaveBeenCalledTimes(1);
+    expect(banco.linha).toMatchObject({ aberta_em: "2024-07-01" });
+  });
 });
 
 describe("J juntarAoCadastroDeAgora", () => {

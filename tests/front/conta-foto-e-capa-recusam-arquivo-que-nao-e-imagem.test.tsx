@@ -89,6 +89,7 @@ describe("Conta — foto e capa: só imagem", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let leitoresCriados: number;
+  let arquivosLidos: File[];
 
   beforeAll(async () => {
     await import("@/views/customer/AccountSettingsView");
@@ -97,6 +98,7 @@ describe("Conta — foto e capa: só imagem", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     leitoresCriados = 0;
+    arquivosLidos = [];
     vi.stubGlobal("ResizeObserver", Stub);
     vi.stubGlobal("IntersectionObserver", Stub);
     // biome-ignore lint/complexity/useArrowFunction: o vitest 4 só aceita function ou class num dublê chamado com new.
@@ -105,7 +107,9 @@ describe("Conta — foto e capa: só imagem", () => {
       return {
         onload: null,
         onerror: null,
-        readAsDataURL: vi.fn(),
+        readAsDataURL: vi.fn((blob: Blob) => {
+          arquivosLidos.push(blob as File);
+        }),
       } as unknown as FileReader;
     });
     rpc.mockResolvedValue({
@@ -190,6 +194,48 @@ describe("Conta — foto e capa: só imagem", () => {
 
       expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
       expect(leitoresCriados).toBe(1);
+    },
+  );
+
+  it.each(casos)(
+    "$nome: .jpg com tipo vazio é aceito pela extensão e lido como image/jpeg",
+    async (caso) => {
+      const input = await abrirOCampo(caso);
+
+      const zerados = await escolher(
+        input,
+        new File(["foto"], "foto.jpg", { type: "" }),
+      );
+
+      expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+      expect(leitoresCriados).toBe(1);
+      expect(arquivosLidos[0]?.type).toBe("image/jpeg");
+      expect(zerados).toEqual([""]);
+    },
+  );
+
+  it.each(casos)(
+    "$nome: SVG (image/svg+xml ou .svg) é recusado e libera o campo",
+    async (caso) => {
+      const input = await abrirOCampo(caso);
+
+      const zeradosSvgTipo = await escolher(
+        input,
+        new File(["<svg/>"], "vetor.svg", { type: "image/svg+xml" }),
+      );
+      const zeradosSvgExt = await escolher(
+        input,
+        new File(["<svg/>"], "vetor.svg", { type: "image/png" }),
+      );
+
+      expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(toast.error)).toHaveBeenNthCalledWith(1, caso.aviso);
+      expect(vi.mocked(toast.error)).toHaveBeenNthCalledWith(2, caso.aviso);
+      expect(leitoresCriados).toBe(0);
+      expect(caso.comprimir).not.toHaveBeenCalled();
+      expect(updateProfile).not.toHaveBeenCalled();
+      expect(zeradosSvgTipo).toEqual([""]);
+      expect(zeradosSvgExt).toEqual([""]);
     },
   );
 });

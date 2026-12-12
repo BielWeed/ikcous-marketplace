@@ -79,4 +79,14 @@ describe("mensagemDoSegmento: o nome da pessoa", () => {
       ).toBe(true);
     }
   });
+
+  it("nome só com caracteres invisíveis usa a saudação sem nome", () => {
+    for (const nome of ["\u200B", "\u3164", " \u2800 "]) {
+      expect(
+        mensagemDoSegmento("leais", { nome, loja: LOJA }).startsWith(
+          "Oi! Aqui é da Loja Teste.",
+        ),
+      ).toBe(true);
+    }
+  });
 });

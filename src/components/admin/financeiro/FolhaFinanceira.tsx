@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type PointerEvent as EventoDePonteiro,
   type ReactNode,
+  createContext,
   useContext,
   useEffect,
   useRef,
@@ -46,6 +47,15 @@ function reduzMovimento(): boolean {
 }
 
 /**
+ * Quem controla a folha por estado (ex.: a tela do Financeiro) pode devolver
+ * o elemento que deve receber o foco ao fechar — útil quando o botão que abriu
+ * desmonta com a folha aberta ou quando uma folha troca para outra.
+ */
+export const ContextoDeOrigemDaFolha = createContext<
+  (() => HTMLElement | null) | null
+>(null);
+
+/**
  * A folha de todo formulário do Financeiro: sobe de baixo no celular (o
  * polegar alcança; NN/g, bottom sheet) e abre pela direita no computador.
  * Corpo rola sozinho; o rodapé com a ação principal fica sempre à vista,
@@ -80,6 +90,8 @@ export function FolhaFinanceira({
 }) {
   const larga = useTelaLarga();
   const descarte = useContext(ContextoDoDescarte);
+  const resolverOrigem = useContext(ContextoDeOrigemDaFolha);
+  const origemRef = useRef<HTMLElement | null>(null);
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
   const [arrasto, setArrasto] = useState(0);
   const [segurando, setSegurando] = useState(false);
@@ -209,6 +221,20 @@ export function FolhaFinanceira({
       <SheetContent
         side={larga ? "right" : "bottom"}
         showCloseButton={false}
+        onOpenAutoFocus={() => {
+          const ativo = document.activeElement;
+          origemRef.current =
+            ativo instanceof HTMLElement && ativo !== document.body
+              ? ativo
+              : null;
+        }}
+        onCloseAutoFocus={(evento) => {
+          const destino = resolverOrigem ? resolverOrigem() : origemRef.current;
+          origemRef.current = null;
+          if (!destino?.isConnected) return;
+          evento.preventDefault();
+          destino.focus({ preventScroll: true });
+        }}
         // O véu do painel NÃO pode ser `bg-black/50`: nos temas Claro e
         // Confortável a regra gerada troca essa classe pelo fundo opaco do
         // painel e o app por trás some (cinza chapado). rgb() escapa da troca.

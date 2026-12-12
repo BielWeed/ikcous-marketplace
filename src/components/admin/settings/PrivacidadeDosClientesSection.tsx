@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { NOME_DO_PEDIDO, TEXTOS_DA_LOJA } from "@/config/textos-de-privacidade";
+import { instanteDoDia, useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import {
   type FalhaDaDecisao,
   usePedidosDePrivacidadeAdmin,
@@ -28,7 +29,7 @@ import {
   Mail,
   Trash2,
 } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   CARTAO_AJUSTES,
   CARTAO_DESTAQUE_AJUSTES,
@@ -127,7 +128,8 @@ export const PrivacidadeDosClientesSection = memo(
       setFalha(null);
     }
 
-    const agora = new Date();
+    const dia = useDiaDeSaoPaulo();
+    const agora = useMemo(() => instanteDoDia(dia), [dia]);
 
     return (
       <div className="space-y-7">

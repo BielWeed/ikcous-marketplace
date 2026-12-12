@@ -3,7 +3,7 @@ import { memo } from "react";
 
 import {
   ehStatusAberto,
-  formatarDiaCurto,
+  formatarDiaDoPrazoCurto,
   formatarReais,
   pedidoDentroDoPrazo,
   rotuloMotivo,
@@ -78,7 +78,7 @@ export const CartaoDaDevolucao = memo(function CartaoDaDevolucao({
               {dentroDoPrazo
                 ? "Pedido dentro do prazo"
                 : "Pedido feito depois do prazo"}{" "}
-              (até {formatarDiaCurto(linha.prazo_ate)})
+              (até {formatarDiaDoPrazoCurto(linha.prazo_ate, agora)})
             </span>
           )}
           <span className="tabular-nums">

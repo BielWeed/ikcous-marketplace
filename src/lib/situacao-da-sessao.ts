@@ -1,5 +1,12 @@
+import {
+  type SituacaoDaSessao,
+  erroDe404Terminal,
+  erroIndicaSessaoVencida,
+} from "@/lib/erro-de-sessao-do-pagamento";
 import { supabase } from "@/lib/supabase";
 import { comPrazo } from "@/utils/com-prazo";
+
+export type { SituacaoDaSessao };
 
 /**
  * O que o aparelho sabe, AGORA, sobre a sessão da pessoa — para decidir qual
@@ -15,7 +22,6 @@ import { comPrazo } from "@/utils/com-prazo";
  * - `nao_sei`: o SDK lançou, demorou mais que o prazo ou devolveu algo torto.
  *   "Não sei" NUNCA vira "sua sessão venceu": a frase antiga fica como estava.
  */
-export type SituacaoDaSessao = "sem_sessao" | "com_sessao" | "nao_sei";
 
 /** Leitura local do SDK; o prazo só protege a tela de uma trava de leitura. */
 const PRAZO_DA_LEITURA_DA_SESSAO_MS = 5_000;
@@ -51,4 +57,19 @@ export async function situacaoDaSessao(): Promise<SituacaoDaSessao> {
   } catch {
     return "nao_sei";
   }
+}
+
+/**
+ * Regra única (assíncrona) compartilhada entre envios e consultas de
+ * `criar-pagamento`: 401 já responde `true` sem ler o armazenamento; 404 com
+ * `terminal: true` consulta `situacaoDaSessao()` e só devolve `true` se
+ * confirmar `"sem_sessao"`. Qualquer outro erro devolve `false` sem tocar na
+ * sessão.
+ */
+export async function erroDaEdgeESessaoVencida(
+  erro: unknown,
+): Promise<boolean> {
+  if (erroIndicaSessaoVencida(erro)) return true;
+  if (!erroDe404Terminal(erro)) return false;
+  return erroIndicaSessaoVencida(erro, await situacaoDaSessao());
 }

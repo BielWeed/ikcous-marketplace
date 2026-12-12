@@ -3,6 +3,7 @@ import {
   chaveDoItemDoCupom,
   estadoInicialDaVenda,
   reducerDaVenda,
+  vendaPodeSerRegistrada,
 } from "@/hooks/useVendaPresencial";
 import { expect, it } from "vitest";
 
@@ -52,4 +53,41 @@ it("a releitura de estoque da venda limpa não muda o limite da mesma peça na v
   await aplicarResposta;
 
   expect(venda.itens[0]?.estoque).toBe(10);
+});
+
+it("na mesma venda, releitura zerada bloqueia o registro", () => {
+  const produtoId = "11111111-1111-4111-8111-111111111111";
+  const vendaId = "22222222-2222-4222-8222-222222222222";
+  const chave = chaveDoItemDoCupom(produtoId, null);
+  const peca: ItemDoCupom = {
+    chave,
+    productId: produtoId,
+    variantId: null,
+    nome: "Camiseta Lisa",
+    variacao: null,
+    preco: 39.9,
+    quantidade: 1,
+    estoque: 5,
+    estoqueLidoEm: 1_000,
+    imagem: "",
+  };
+  let venda = reducerDaVenda(
+    estadoInicialDaVenda(() => vendaId),
+    { tipo: "item_adicionado_manualmente", item: peca, em: 1_000 },
+  );
+  venda = reducerDaVenda(venda, {
+    tipo: "pagamento_escolhido",
+    pagamento: "cash",
+  });
+  expect(vendaPodeSerRegistrada(venda)).toEqual({ ok: true });
+
+  venda = reducerDaVenda(venda, {
+    tipo: "estoques_atualizados",
+    chaveDeIdempotencia: vendaId,
+    estoques: new Map([[chave, 0]]),
+    lidoEm: 2_000,
+  });
+
+  expect(venda.itens[0]?.estoque).toBe(0);
+  expect(vendaPodeSerRegistrada(venda).ok).toBe(false);
 });

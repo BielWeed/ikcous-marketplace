@@ -310,8 +310,8 @@ export function FolhaDoFornecedor({
         icone={Factory}
         rodape={
           <button
-            type="button"
-            onClick={salvar}
+            type="submit"
+            form={id("formulario")}
             disabled={offline || salvando}
             className={`${PRIMARIO} w-full sm:w-auto sm:min-w-48`}
           >
@@ -320,6 +320,7 @@ export function FolhaDoFornecedor({
         }
       >
         <form
+          id={id("formulario")}
           noValidate
           onSubmit={(e) => {
             e.preventDefault();

@@ -291,4 +291,42 @@ describe("Meus fornecedores: edição manda só o mexido; demora ao gravar relê
     expect(leiturasDaLista()).toBe(2);
     expect(tela()).toContain("Fornecedor Lento");
   });
+
+  it("Enter em um campo dispara um único salvamento", async () => {
+    await montar();
+    await clicar(botao("Editar Atacado Fixture"));
+    const cidade = campo(/Cidade/) as HTMLInputElement;
+    await act(async () => digitar(cidade, "Campinas"));
+
+    const form = cidade.form;
+    const salvar = botao("Salvar fornecedor");
+    expect(form).not.toBeNull();
+    expect(form?.id).toBeTruthy();
+    expect(salvar?.type).toBe("submit");
+    expect(salvar?.getAttribute("form")).toBe(form?.id);
+    expect(salvar?.form).toBe(form);
+
+    await act(async () => {
+      cidade.focus();
+      const enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+      cidade.dispatchEvent(enter);
+      const padrao = [...(form?.elements ?? [])].find(
+        (el): el is HTMLButtonElement =>
+          el instanceof HTMLButtonElement && el.type === "submit",
+      );
+      if (!enter.defaultPrevented && padrao && !padrao.disabled) {
+        form?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      }
+      await esperar();
+    });
+
+    expect(gravacoes()).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
 });

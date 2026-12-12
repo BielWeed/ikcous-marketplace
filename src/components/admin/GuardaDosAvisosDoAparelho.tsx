@@ -43,7 +43,7 @@ export function GuardaDosAvisosDoAparelho({
     currentView !== "admin-pdv" &&
     sondado &&
     avisosEsperados &&
-    subscription === null &&
+    (subscription === null || permission !== "granted") &&
     (religarFalhou || (isSupported && permission !== "granted"));
 
   if (!precisaAvisar) return null;

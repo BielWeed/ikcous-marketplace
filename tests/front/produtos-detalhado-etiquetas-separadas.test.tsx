@@ -139,3 +139,32 @@ it("o produto crítico no cartão detalhado separa 'Em Operação' de 'Crítico'
   expect(texto).toContain("Em Operação Crítico");
   expect(texto).not.toContain("OperaçãoCrítico");
 });
+
+it("esgotado no cartão detalhado não recebe o selo 'Crítico'", async () => {
+  produtosMock = [
+    {
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Vestido esgotado",
+      category: "Vestidos",
+      images: [],
+      isActive: true,
+      stock: 0,
+      price: 15,
+      costPrice: 10,
+      estoqueMinimo: null,
+    },
+  ];
+  const { AdminProductsView } = await import("@/views/admin/AdminProductsView");
+  await act(async () => {
+    raiz.render(<AdminProductsView onNavigate={onNavigate} active={true} />);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  const cartao = hospedeiro.querySelector(".content-visibility-detailed-card");
+  expect(cartao).not.toBeNull();
+  const texto = (cartao?.textContent ?? "").replace(/\s/g, " ");
+  expect(texto).toContain("Esgotado");
+  expect(texto).not.toContain("Crítico");
+});

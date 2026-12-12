@@ -572,6 +572,54 @@ describe("AdminBannersView: datas sem sentido", () => {
     expect(addBanner).toHaveBeenCalledTimes(1);
   });
 
+  it("apagar a única data não fecha o interruptor e salva sem datas", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    h.banners = [
+      {
+        id,
+        imageUrl:
+          "https://proj.supabase.co/storage/v1/object/public/banners/a.jpg",
+        title: "Campanha com início",
+        link: "",
+        position: "home_top",
+        active: true,
+        order: 1,
+        overlayOpacity: 40,
+        showTextOverlay: true,
+        templateType: "default",
+        startDate: local(2027, 10, 20),
+        endDate: null,
+      },
+    ];
+    await montarPainel();
+    const editar = document.querySelector<HTMLButtonElement>(
+      'button[title="Editar"]',
+    );
+    expect(editar).not.toBeNull();
+    await act(async () => {
+      editar?.click();
+      await esperar();
+    });
+    await irParaOPasso3();
+
+    const chave = document.getElementById("banner-scheduling-toggle");
+    const inicio = document.getElementById(
+      "banner-start-date",
+    ) as HTMLInputElement | null;
+    expect(chave?.getAttribute("aria-checked")).toBe("true");
+    expect(inicio?.value).not.toBe("");
+
+    await act(async () => digitar(inicio!, ""));
+
+    expect(chave?.getAttribute("aria-checked")).toBe("true");
+    expect(document.getElementById("banner-start-date")).not.toBeNull();
+    expect(document.getElementById("banner-end-date")).not.toBeNull();
+
+    await salvar();
+    expect(updateBanner).toHaveBeenCalledTimes(1);
+    expect(updateBanner).toHaveBeenCalledWith(id, { startDate: null });
+  });
+
   it("editar banner que JÁ estava vencido sem mexer nas datas não pergunta de novo", async () => {
     const agora = Date.now();
     h.banners = [

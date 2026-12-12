@@ -186,6 +186,11 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   const [criandoVitrine, setCriandoVitrine] = useState(false);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [confirmarRestaurar, setConfirmarRestaurar] = useState(false);
+  useVoltarFechaAFolha(
+    confirmarRestaurar,
+    () => setConfirmarRestaurar(false),
+    true,
+  );
   const [vitrineParaAutomatico, setVitrineParaAutomatico] = useState<
     string | null
   >(null);
@@ -837,41 +842,39 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
 
   const fecharFolha = useCallback(() => setEditingSectionId(null), []);
   const folhaAberta = secaoEmEdicao !== null;
+  // A folha de editar e as confirmações "Voltar ao automático?" / "Excluir a
+  // vitrine?" são mutuamente exclusivas e trocam entre si no mesmo tick.
+  // Compartilhar a mesma entrada de histórico evita `history.back()` +
+  // `pushState()` no mesmo tick e faz o Voltar fechar só a camada aberta.
+  const camadaDeEdicaoAberta =
+    folhaAberta ||
+    vitrineParaAutomatico !== null ||
+    vitrineParaExcluir !== null;
+  const fecharCamadaDeEdicao = useCallback(() => {
+    if (vitrineParaAutomatico !== null) {
+      setVitrineParaAutomatico(null);
+    } else if (vitrineParaExcluir !== null) {
+      setVitrineParaExcluir(null);
+    } else {
+      setEditingSectionId(null);
+    }
+  }, [vitrineParaAutomatico, vitrineParaExcluir]);
+  useVoltarFechaAFolha(camadaDeEdicaoAberta, fecharCamadaDeEdicao, true);
+
   const jaFechouPeloVoltarRef = useRef(false);
   useEffect(() => {
-    if (folhaAberta) {
+    if (camadaDeEdicaoAberta) {
       jaFechouPeloVoltarRef.current = false;
       onSetBackOverride?.(() => () => {
         if (jaFechouPeloVoltarRef.current) return;
         jaFechouPeloVoltarRef.current = true;
-        fecharFolha();
+        fecharCamadaDeEdicao();
       });
     } else {
       onSetBackOverride?.(null);
     }
     return () => onSetBackOverride?.(null);
-  }, [folhaAberta, onSetBackOverride, fecharFolha]);
-
-  // Mesmo padrão de Banners: o Voltar físico consome só a entrada da folha.
-  // Se o navegador já a consumiu, fechar não pode voltar uma segunda vez.
-  const temEntradaDeHistoricoRef = useRef(false);
-  useEffect(() => {
-    if (folhaAberta) {
-      if (!temEntradaDeHistoricoRef.current) {
-        window.history.pushState(
-          { ...window.history.state, modal: "vitrine" },
-          "",
-          window.location.pathname + window.location.search,
-        );
-        temEntradaDeHistoricoRef.current = true;
-      }
-    } else if (temEntradaDeHistoricoRef.current) {
-      temEntradaDeHistoricoRef.current = false;
-      if (window.history.state?.modal === "vitrine") {
-        window.history.back();
-      }
-    }
-  }, [folhaAberta]);
+  }, [camadaDeEdicaoAberta, onSetBackOverride, fecharCamadaDeEdicao]);
 
   const idsEmExibicaoNaEdicao = useMemo(() => {
     if (!secaoExibida) return [];

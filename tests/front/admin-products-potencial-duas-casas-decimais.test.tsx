@@ -245,7 +245,7 @@ describe("AdminProductsView — achado 14: 'Potencial' sempre com duas casas dec
       await esperarMicrotarefas();
     });
     const abrir = hospedeiro.querySelector<HTMLButtonElement>(
-      'button[aria-controls="metricas-produto-prod-1"]',
+      `button[aria-controls="metricas-produto-${produtosMock[0].id}"]`,
     );
     expect(abrir).not.toBeNull();
     await act(async () => abrir?.click());
@@ -623,5 +623,21 @@ describe("AdminProductsView — achado 14: 'Potencial' sempre com duas casas dec
 
     const potencialTexto = lerValorPeloRotulo("Lucro bruto do estoque");
     expect(potencialTexto).toBe("+R$ 100,00");
+  });
+
+  it("sem variação e preço zero: margem '—', como nas variantes", async () => {
+    montarProduto({
+      id: "22222222-2222-4222-8222-222222222222",
+      price: 0,
+      stock: 4,
+      costPrice: 10,
+    });
+    await montar();
+    expect(cartaoDoProduto().querySelector("[data-margem]")?.textContent).toBe(
+      "—",
+    );
+    expect(
+      cartaoDoProduto().querySelector("[data-lucro-sobre-custo]")?.textContent,
+    ).toBe("-100,0%");
   });
 });

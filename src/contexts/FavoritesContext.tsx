@@ -1465,6 +1465,8 @@ export function FavoritesProvider({
           toast.error("Erro ao salvar favorito");
           if (ultima) {
             setDbFavoriteIds((prev) => prev.filter((id) => id !== product.id));
+          } else {
+            void fetchDbFavorites();
           }
         } else {
           // Correção (26/08/2026) — aposenta este id da fila pendente se ele
@@ -1501,7 +1503,7 @@ export function FavoritesProvider({
         toast.success("Adicionado aos favoritos");
       }
     },
-    [user, setLocalFavoritesRaw, enfileirarGravacao],
+    [user, setLocalFavoritesRaw, enfileirarGravacao, fetchDbFavorites],
   );
 
   // "Desfazer" do aviso de remoção (o carrinho já ensina esse gesto). Quem
@@ -1624,7 +1626,10 @@ export function FavoritesProvider({
 
         if (error) {
           console.error(error);
-          if (!silencioso) toast.error("Erro ao remover favorito");
+          if (!silencioso) {
+            toast.error("Erro ao remover favorito");
+            void fetchDbFavorites();
+          }
           return false;
         }
         if (!confirmou) {
@@ -1634,6 +1639,7 @@ export function FavoritesProvider({
                 ? "Não foi possível remover o favorito. Entre de novo e tente."
                 : "Não foi possível confirmar a remoção do favorito. Tente de novo.",
             );
+            void fetchDbFavorites();
           }
           return false;
         }

@@ -19,7 +19,7 @@ const mock = vi.hoisted(() => ({
   profile: {
     full_name: "Pessoa de teste",
     avatar_url: "https://exemplo.com/avatar.jpg",
-    cover_url: null,
+    cover_url: "https://exemplo.com/capa.jpg",
   },
   leitura: undefined as Promise<unknown> | undefined,
 }));
@@ -72,6 +72,20 @@ vi.mock("@/utils/avatars", () => ({
   ],
   getPredefinedAvatarSvg: () => "data:image/svg+xml,avatar",
   compressImage: async () => "data:image/jpeg;base64,foto",
+}));
+vi.mock("@/utils/covers", () => ({
+  CAPA_PADRAO_URL: "data:image/svg+xml,capa-padrao",
+  PREDEFINED_COVERS: [
+    {
+      id: "capa-teste",
+      label: "Capa de teste",
+      start: "#fff",
+      end: "#000",
+      patternType: "none",
+    },
+  ],
+  getPredefinedCoverSvg: () => "data:image/svg+xml,capa",
+  compressCoverImage: async () => "data:image/jpeg;base64,capa",
 }));
 vi.mock("@/utils/haptic", () => ({
   haptic: { light: vi.fn(), success: vi.fn() },
@@ -140,6 +154,13 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 function botao(texto: string): HTMLButtonElement {
   const encontrado = [...document.querySelectorAll("button")].find((b) =>
     b.textContent?.includes(texto),
+  );
+  expect(encontrado).toBeDefined();
+  return encontrado!;
+}
+function botaoExato(texto: string): HTMLButtonElement {
+  const encontrado = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === texto,
   );
   expect(encontrado).toBeDefined();
   return encontrado!;
@@ -226,6 +247,101 @@ describe.each(["perfil", "ajustes"])("foto do cliente em %s", (tela) => {
           expect(mock.updateProfile).toHaveBeenCalledTimes(1);
           expect(haOperacaoSensivel()).toBe(true);
           expect(motivosDeOperacaoSensivel()).toEqual(["foto-de-perfil"]);
+        } finally {
+          await act(async () => {
+            if (desfecho === "rejeicao") {
+              envio.rejeitar(new Error("falha simulada"));
+            } else {
+              envio.resolver(desfecho === "sucesso");
+            }
+            await mock.leitura;
+          });
+        }
+        expect(haOperacaoSensivel()).toBe(false);
+      },
+    );
+  });
+});
+
+describe.each(["perfil", "ajustes"])("capa do cliente em %s", (tela) => {
+  let raiz: Root;
+  let host: HTMLDivElement;
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mock.leitura = undefined;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "FileReader",
+      class {
+        onload: ((evento: unknown) => Promise<void>) | null = null;
+        readAsDataURL() {
+          mock.leitura = this.onload!({
+            target: { result: "data:image/jpeg;base64,capa" },
+          }).catch((e: unknown) => e);
+        }
+      },
+    );
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    raiz = createRoot(host);
+    await act(async () => {
+      raiz.render(
+        tela === "perfil" ? (
+          <ProfileView onNavigate={vi.fn()} />
+        ) : (
+          <AccountSettingsView />
+        ),
+      );
+    });
+    await act(async () => {
+      (
+        host.querySelector('[title="Alterar capa de fundo"]') as HTMLElement
+      ).click();
+    });
+  });
+  afterEach(() => {
+    act(() => raiz.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  describe.each(["upload", "predefinida", "remocao"])("%s", (ponto) => {
+    it.each(["sucesso", "erro", "rejeicao"])(
+      "veta enquanto grava e libera após %s",
+      async (desfecho) => {
+        const envio = adiar<boolean>();
+        mock.updateProfile.mockReturnValue(envio.promessa);
+        if (ponto === "upload") {
+          await act(async () => {
+            botaoExato("Enviar Foto").click();
+          });
+        }
+        await act(async () => {
+          if (ponto === "predefinida") {
+            const capa = document.querySelector(
+              'button[title="Capa de teste"]',
+            ) as HTMLButtonElement;
+            capa.click();
+          } else if (ponto === "remocao") {
+            botaoExato("Remover").click();
+          } else {
+            const input = document.getElementById(
+              tela === "perfil"
+                ? "cover_file_input_profile"
+                : "cover_file_input",
+            ) as HTMLInputElement;
+            Object.defineProperty(input, "files", {
+              value: [new File(["capa"], "c.jpg", { type: "image/jpeg" })],
+              configurable: true,
+            });
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        });
+        try {
+          expect(mock.updateProfile).toHaveBeenCalledTimes(1);
+          expect(haOperacaoSensivel()).toBe(true);
+          expect(motivosDeOperacaoSensivel()).toEqual(["capa-de-perfil"]);
         } finally {
           await act(async () => {
             if (desfecho === "rejeicao") {

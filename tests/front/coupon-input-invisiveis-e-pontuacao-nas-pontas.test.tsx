@@ -130,4 +130,34 @@ describe("CouponInput — invisíveis e pontuação nas pontas", () => {
     await enviar();
     expect(onApply.mock.calls[1]).toEqual(['..."!']);
   });
+
+  it("só combinante (U+034F) desabilita o botão e não aplica", async () => {
+    const onApply = vi.fn();
+    await render({ onApply, onRemove: vi.fn() });
+
+    for (const entrada of ["\u034f", "\u034f\u0301\u200b "]) {
+      await digitar(entrada);
+      expect(botaoAplicar()?.disabled, entrada).toBe(true);
+      const evento = await enviar();
+      expect(evento.defaultPrevented).toBe(true);
+    }
+
+    expect(onApply).not.toHaveBeenCalled();
+
+    await render({ onApply, onRemove: vi.fn(), aplicando: true });
+    expect(botaoAplicar()?.disabled).toBe(true);
+    expect(botaoAplicar()?.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("*BEMVINDA10* mantém 1ª consulta e manda BEMVINDA10", async () => {
+    const onApply = vi.fn();
+    await render({ onApply, onRemove: vi.fn() });
+    await digitar("*BEMVINDA10*");
+
+    await enviar();
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(
+      "*BEMVINDA10*",
+      "BEMVINDA10",
+    );
+  });
 });

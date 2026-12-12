@@ -267,10 +267,16 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     idadeDoPedidoPendente(order.createdAt, order.status, agora),
   );
   const bloqueado = isOffline || processando || registrandoPagamento;
+  const nomeDoItem = (nome: string | null | undefined) =>
+    nome?.trim() || "Produto";
+  const primeiroItem = nomeDoItem(itens[0]?.name);
+  const sufixoDosItens = itens.length === 2 ? "item" : "itens";
   const resumo =
     itens.length === 0
       ? "Pedido vazio"
-      : `${itens[0].name}${itens.length > 1 ? ` + ${itens.length - 1} ${itens.length === 2 ? "item" : "itens"}` : ""}`;
+      : itens.length === 1
+        ? primeiroItem
+        : `${primeiroItem} + ${itens.length - 1} ${sufixoDosItens}`;
   const canceladoComPagamento =
     order.status === "cancelled" &&
     PAGAMENTOS_RECEBIDOS.has(order.paymentStatus) &&
@@ -655,7 +661,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
         {itens[0]?.image ? (
           <LazyImage
             src={itens[0].image}
-            alt={itens[0].name}
+            alt={primeiroItem}
             sizes="44px"
             className="size-11 shrink-0 rounded-2xl border border-admin-border object-cover"
           />
@@ -689,7 +695,9 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               <span className="shrink-0 font-semibold">
                 {item.quantity || 1}×
               </span>
-              <span className="min-w-0 break-words">{item.name}</span>
+              <span className="min-w-0 break-words">
+                {nomeDoItem(item.name)}
+              </span>
             </li>
           ))}
           {itens.length > 3 && (

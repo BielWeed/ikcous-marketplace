@@ -3995,7 +3995,7 @@ export function useOrders(
           let foraDaJanela = 0;
           let paginaIncompleta = false;
           do {
-            const response = await supabase
+            const query = supabase
               .rpc("get_admin_orders_cancelados_recentes", {
                 // pedidos-4: a janela é sobre a data do CANCELAMENTO (o
                 // servidor resolve pela última linha 'cancelled' do histórico
@@ -4009,6 +4009,15 @@ export function useOrders(
                 p_page_size: PAGE_SIZE,
               })
               .abortSignal(signal);
+
+            // Prazo da ESPERA da tela: cada página tem o mesmo teto da lista
+            // principal. Estourou = falha comum (`incompleto = true`) e o voo
+            // se solta no `finally`, nunca aborto engolido em silêncio.
+            const response = await aguardarComPrazo(
+              Promise.resolve(query),
+              PRAZO_DA_LISTA_DO_PAINEL_MS,
+              () => erroDeConsultaSemResposta(),
+            );
 
             const { data, error } = response;
             if (error) throw error;
@@ -4065,10 +4074,15 @@ export function useOrders(
           if (
             err?.name === "AbortError" ||
             err?.message === "Fetch is aborted" ||
-            err?.message?.includes("aborted")
+            err?.message?.includes("aborted") ||
+            signal.aborted
           ) {
             return [];
           }
+          // Estourou o prazo: larga a requisição pendurada. Aqui e não no
+          // estouro: abortar antes faria a consulta rejeitar com AbortError e
+          // vencer a corrida contra o erro do prazo.
+          if (ehConsultaSemResposta(err)) controller.abort();
           // SEM toast e sem propagar: esta falha NÃO pode derrubar a lista
           // principal de pedidos, que é o trabalho do dia da lojista (BLOQUEIA
           // 1 da revisão de 26/08/2026). O painel de mercadoria/estorno

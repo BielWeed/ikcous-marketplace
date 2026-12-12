@@ -586,13 +586,29 @@ export function useEstornosDoPedido(
       setPedidosEnviando(new Set(enviandoPorPedidoRef.current));
       const numero = numeroDoPedido(orderId);
       const linha = linhasRef.current.find((l) => l.id === refundId);
+      let pedidoAoServidor: Promise<{
+        data: unknown;
+        error: { message: string } | null;
+      }> | null = null;
       try {
-        const { data, error } = await chamarRpcDoR1(
-          supabase,
-          RPC_DO_REEMBOLSO_R1.porForaAposEsperaDoPedido,
-          parametrosPorForaAposEspera.pedido(orderId, refundId),
+        pedidoAoServidor = Promise.resolve(
+          chamarRpcDoR1(
+            supabase,
+            RPC_DO_REEMBOLSO_R1.porForaAposEsperaDoPedido,
+            parametrosPorForaAposEspera.pedido(orderId, refundId),
+          ),
+        );
+        const { data, error } = await aguardarComPrazo(
+          pedidoAoServidor,
+          PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+          () => erroDeConsultaSemResposta(),
         );
         if (error) {
+          if (ehConexaoCaiuSemResposta(error)) {
+            toast.warning(textoConexaoCaiu(numero), { duration: 15_000 });
+            await relerAteValer();
+            return false;
+          }
           // A RPC fala com o leigo (mensagem da migration); rede vira frase.
           toast.error(
             `Devolução do pedido #${numero}: ${mensagemDoErro(error, ERRO_GENERICO)}`,
@@ -626,7 +642,25 @@ export function useEstornosDoPedido(
           await carregar();
         }
         return true;
-      } catch {
+      } catch (erro) {
+        if (ehConsultaSemResposta(erro) || ehConexaoCaiuSemResposta(erro)) {
+          toast.warning(
+            ehConexaoCaiuSemResposta(erro)
+              ? textoConexaoCaiu(numero)
+              : textoSemResposta(numero),
+            { duration: 15_000 },
+          );
+          await relerAteValer();
+          if (ehConsultaSemResposta(erro) && pedidoAoServidor) {
+            const reler = () => {
+              if (ativoRef.current && orderIdAtualRef.current === orderId) {
+                void carregar();
+              }
+            };
+            void pedidoAoServidor.then(reler, reler);
+          }
+          return false;
+        }
         toast.error(
           `Não consegui registrar a devolução do pedido #${numero}. Tente de novo.`,
         );
@@ -638,7 +672,7 @@ export function useEstornosDoPedido(
         }
       }
     },
-    [orderId, carregar],
+    [orderId, carregar, relerAteValer],
   );
 
   const registrarEstornoManual = useCallback(

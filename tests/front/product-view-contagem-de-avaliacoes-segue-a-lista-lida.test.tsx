@@ -7,7 +7,10 @@
 // produto só vale enquanto a consulta não respondeu (carregando ou falhou).
 //
 // Harness copiado de avaliacoes-erro-da-consulta-do-produto.test.tsx.
-import { esvaziarAvaliacoesEmMemoria } from "@/lib/cache-de-avaliacoes";
+import {
+  esvaziarAvaliacoesEmMemoria,
+  updateReviewsCache,
+} from "@/lib/cache-de-avaliacoes";
 import type { Product } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -116,12 +119,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mostrar() {
+async function mostrar(item: Product = produto) {
   const { ProductView } = await import("@/views/customer/ProductView");
   await act(async () => {
     raiz.render(
       <ProductView
-        product={produto}
+        product={item}
         isFavorite={false}
         onToggleFavorite={vi.fn()}
         onAddToCart={vi.fn()}
@@ -171,4 +174,33 @@ it("consulta que respondeu com avaliações: a contagem é a da lista lida", asy
   await mostrar();
   const secao = host.querySelector("#reviews-section")!;
   expect(secao.textContent).toContain("2 opiniões dos consumidores");
+});
+
+it("lista guardada vazia mantém carregando sem mostrar Ainda sem avaliações", async () => {
+  const produtoUuid: Product = {
+    ...produto,
+    id: "55555555-5555-4555-8555-555555555555",
+    reviewCount: 2,
+  };
+  updateReviewsCache(produtoUuid.id, []);
+  let resolver!: (res: { data: unknown[]; error: null }) => void;
+  h.ler.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolver = resolve;
+      }),
+  );
+
+  await mostrar(produtoUuid);
+  const secao = host.querySelector("#reviews-section")!;
+  expect(secao.textContent).toContain("Carregando Avaliações...");
+  expect(secao.textContent).toContain("2 opiniões dos consumidores");
+  expect(secao.textContent).not.toContain("Ainda sem avaliações");
+
+  await act(async () => {
+    resolver({ data: [], error: null });
+  });
+
+  expect(secao.textContent).not.toContain("Carregando Avaliações...");
+  expect(secao.textContent).toContain("Ainda sem avaliações");
 });

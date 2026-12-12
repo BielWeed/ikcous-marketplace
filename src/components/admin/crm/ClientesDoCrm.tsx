@@ -31,6 +31,7 @@ import {
   textoDoValorDoBlocoDeSegmento,
 } from "@/lib/crm";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
+import { nomeOuReserva } from "@/lib/nome-visivel";
 import { primeiraLetra } from "@/lib/primeira-letra";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
@@ -416,7 +417,7 @@ function LinhaDoCliente({
   onNavigate: (view: View, id?: string) => void;
 }>) {
   const AcaoWhatsapp = acoesDesabilitadas ? "button" : "a";
-  const nome = cliente.nome ?? "Cliente sem nome";
+  const nome = nomeOuReserva(cliente.nome, "Cliente sem nome");
   const whatsapp = linkWhatsappDoCrm(
     cliente.whatsapp,
     mensagemDoSegmento(cliente.segmento, {

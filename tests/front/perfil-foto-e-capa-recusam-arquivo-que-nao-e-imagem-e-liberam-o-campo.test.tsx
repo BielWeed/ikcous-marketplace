@@ -114,6 +114,7 @@ describe("ProfileView — foto e capa: só imagem, e o campo é liberado a cada 
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let leitoresCriados: number;
+  let arquivosLidos: File[];
 
   beforeAll(async () => {
     await import("@/views/customer/ProfileView");
@@ -122,6 +123,7 @@ describe("ProfileView — foto e capa: só imagem, e o campo é liberado a cada 
   beforeEach(() => {
     vi.resetAllMocks();
     leitoresCriados = 0;
+    arquivosLidos = [];
     vi.stubGlobal("ResizeObserver", ObserverStub);
     vi.stubGlobal("IntersectionObserver", ObserverStub);
     // biome-ignore lint/complexity/useArrowFunction: dublê chamado com new pelo handler.
@@ -130,7 +132,9 @@ describe("ProfileView — foto e capa: só imagem, e o campo é liberado a cada 
       return {
         onload: null,
         onerror: null,
-        readAsDataURL: vi.fn(),
+        readAsDataURL: vi.fn((blob: Blob) => {
+          arquivosLidos.push(blob as File);
+        }),
       } as unknown as FileReader;
     });
     updateProfile.mockResolvedValue(true);
@@ -221,6 +225,64 @@ describe("ProfileView — foto e capa: só imagem, e o campo é liberado a cada 
       expect(leitoresCriados).toBe(1);
       expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
       expect(atribuicoes).toEqual([""]);
+    },
+  );
+
+  it.each(casos)(
+    "$nome: .jpg com tipo vazio é aceito pela extensão e lido como image/jpeg",
+    async (caso) => {
+      const input = await abrirOCampo(caso);
+      const atribuicoes = espiarValor(input);
+
+      await escolher(input, new File(["foto"], "foto.jpg", { type: "" }));
+
+      expect(leitoresCriados).toBe(1);
+      expect(arquivosLidos[0]?.type).toBe("image/jpeg");
+      expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+      expect(atribuicoes).toEqual([""]);
+    },
+  );
+
+  it.each(casos)(
+    "$nome: .jpg com tipo genérico (octet-stream) é aceito pela extensão e lido como image/jpeg",
+    async (caso) => {
+      const input = await abrirOCampo(caso);
+      const atribuicoes = espiarValor(input);
+
+      await escolher(
+        input,
+        new File(["foto"], "FOTO.JPG", { type: "application/octet-stream" }),
+      );
+
+      expect(leitoresCriados).toBe(1);
+      expect(arquivosLidos[0]?.type).toBe("image/jpeg");
+      expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+      expect(atribuicoes).toEqual([""]);
+    },
+  );
+
+  it.each(casos)(
+    "$nome: SVG (image/svg+xml ou .svg) é recusado e libera o campo",
+    async (caso) => {
+      const input = await abrirOCampo(caso);
+      const atribuicoes = espiarValor(input);
+
+      await escolher(
+        input,
+        new File(["<svg/>"], "vetor.svg", { type: "image/svg+xml" }),
+      );
+      await escolher(
+        input,
+        new File(["<svg/>"], "vetor.svg", { type: "image/png" }),
+      );
+
+      expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(toast.error)).toHaveBeenNthCalledWith(1, caso.aviso);
+      expect(vi.mocked(toast.error)).toHaveBeenNthCalledWith(2, caso.aviso);
+      expect(leitoresCriados).toBe(0);
+      expect(caso.comprimir).not.toHaveBeenCalled();
+      expect(updateProfile).not.toHaveBeenCalled();
+      expect(atribuicoes).toEqual(["", ""]);
     },
   );
 });

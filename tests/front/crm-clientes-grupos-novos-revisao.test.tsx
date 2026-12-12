@@ -416,6 +416,52 @@ describe("linha do cliente: célula de dinheiro (mutante 'voltar a formatarMoeda
     expect(celulaReceita).not.toBeUndefined();
     expect(celulaReceita?.classList.contains("text-white")).toBe(false);
   });
+
+  it.each([
+    ["U+200B", "\u200B", "11111111-1111-4111-8111-111111111111"],
+    ["U+3164", "\u3164", "22222222-2222-4222-8222-222222222222"],
+  ])(
+    "nome só com %s cai em 'Cliente sem nome' e avatar 'C'",
+    async (_rotulo, nomeInvisivel, userId) => {
+      h.lista = {
+        total: 1,
+        clientes: [
+          montarCliente({
+            chave: userId,
+            userId,
+            nome: nomeInvisivel,
+            whatsapp: "34988887777",
+            segmento: "leais",
+          }),
+        ],
+      };
+      const { ClientesDoCrm } = await import(
+        "@/components/admin/crm/ClientesDoCrm"
+      );
+      await act(async () => {
+        raiz.render(
+          <ClientesDoCrm
+            segmentos={[]}
+            carregandoSegmentos={false}
+            segmento={null}
+            aoMudarSegmento={() => {}}
+            active
+            onNavigate={() => {}}
+            sinalDeAtualizacao={0}
+          />,
+        );
+      });
+      const linha = linhaDoCliente(hospedeiro, "Cliente sem nome");
+      expect(linha.querySelector('span[aria-hidden="true"]')?.textContent).toBe(
+        "C",
+      );
+      const link = new URL(linha.querySelector("a")!.href);
+      expect(link.searchParams.get("text")).toMatch(/^Oi! Aqui é da Loja\./);
+      expect(linha.querySelector("button")?.getAttribute("title")).toBe(
+        "Ver cliente — Cliente sem nome",
+      );
+    },
+  );
 });
 
 describe("ações da linha (WhatsApp/Ver cliente): alvo de toque, texto e title no cartão e na tabela", () => {

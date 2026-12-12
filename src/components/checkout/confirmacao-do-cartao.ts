@@ -1,3 +1,8 @@
+import {
+  type SituacaoDaSessao,
+  erroIndicaSessaoVencida,
+} from "@/lib/erro-de-sessao-do-pagamento";
+
 /**
  * CONFIRMAÇÃO DO CARTÃO SEM FIM (03/10/2026, pedido do dono) — a tela
  * "Confirmando com o banco…" (depois do desafio 3DS) e a "em análise" só
@@ -159,18 +164,25 @@ const MENSAGEM_TERMINAL_PADRAO = "Este pedido não pode ser pago agora.";
 /**
  * Erro da consulta: terminal só quando fala do PEDIDO — `terminal: true`
  * literal E status 409 (não espera mais pagamento, cancelado, prazo
- * acabado) ou 404 (não encontrado; a edge responde 404 também para quem não
- * é o dono, inclusive sessão que caiu). Achado M1 da revisão de risco: a
- * edge também marca `terminal: true` no 503 "Pagamento indisponível." (sem
- * credencial do Mercado Pago agora — inclusive falha passageira de leitura
- * do cadastro), que NÃO diz nada sobre o pedido. Todo o resto — rede, 503,
- * tempo limite, status ausente — é "sem resposta": a consulta não cobra,
- * então a cadência pergunta de novo e termina, no pior caso, no estado
- * incerto explícito (nunca numa afirmação falsa).
+ * acabado) ou 404 com sessão viva/incerta (não encontrado). Quando a leitura
+ * local confirma `"sem_sessao"`, o 404 terminal veio da janela em que a
+ * renovação do login falhou e a chamada saiu só com a chave pública — NÃO
+ * encerra a tela (cai em `"sem-resposta"`, a cadência segue e permite
+ * "Verificar de novo"). Achado M1 da revisão de risco: a edge também marca
+ * `terminal: true` no 503 "Pagamento indisponível." (sem credencial do Mercado
+ * Pago agora — inclusive falha passageira de leitura do cadastro), que NÃO diz
+ * nada sobre o pedido. Todo o resto — rede, 503, tempo limite, status ausente
+ * — é "sem resposta": a consulta não cobra, então a cadência pergunta de novo
+ * e termina, no pior caso, no estado incerto explícito (nunca numa afirmação
+ * falsa).
  */
 export function desfechoDoErroDaConsulta(
   erro: unknown,
+  sessao?: SituacaoDaSessao,
 ): DesfechoDoErroDaConsulta {
+  if (erroIndicaSessaoVencida(erro, sessao)) {
+    return { tipo: "sem-resposta" };
+  }
   const e = erro as {
     terminal?: unknown;
     message?: unknown;

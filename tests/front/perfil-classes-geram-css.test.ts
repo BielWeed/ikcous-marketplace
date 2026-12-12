@@ -45,6 +45,7 @@ const NAO_E_CLASSE = new Set([
   "upload",
   "presets",
   "foto-de-perfil",
+  "capa-de-perfil",
   "customer-payment-badge",
   "no-referrer-when-downgrade",
   // prefixo do id do botão "Editar endereço" (o id do endereço vem depois)

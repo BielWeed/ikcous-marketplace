@@ -198,9 +198,9 @@ describe("CartContext — mudar só a quantidade não apaga o frete escolhido", 
     expect(atual.shippingCep).toBe("38500-000");
   });
 
-  it("controle: um produto DIFERENTE entra no carrinho — a escolha e o CEP caem, como antes", async () => {
+  it("controle: produto diferente entra — entrega e CEP caem", async () => {
     await montar([linha(produto("p1"), 1)]);
-    await escolher(RETIRADA, "cliente");
+    await escolher(ENTREGA_LOCAL, "cliente");
 
     await act(async () => {
       atual.addToCart(produto("p2"), 1);
@@ -213,9 +213,9 @@ describe("CartContext — mudar só a quantidade não apaga o frete escolhido", 
     expect(atual.freteIndefinido).toBe(true);
   });
 
-  it("controle: um produto SAI do carrinho — a escolha e o CEP caem", async () => {
+  it("controle: um produto sai — entrega paga e CEP caem", async () => {
     await montar([linha(produto("p1"), 1), linha(produto("p2"), 1)]);
-    await escolher(RETIRADA, "cliente");
+    await escolher(ENTREGA_LOCAL, "cliente");
 
     await act(async () => {
       atual.removeFromCart("p2");
@@ -226,7 +226,7 @@ describe("CartContext — mudar só a quantidade não apaga o frete escolhido", 
     expect(atual.shippingCep).toBeNull();
   });
 
-  it("controle: outra VARIAÇÃO do mesmo produto entra — a escolha e o CEP caem", async () => {
+  it("controle: outra variação entra — entrega e CEP caem", async () => {
     const comVariacoes = produto("p1", {
       variants: [
         {
@@ -248,14 +248,14 @@ describe("CartContext — mudar só a quantidade não apaga o frete escolhido", 
       ],
     });
     await montar([linha(comVariacoes, 1, "v-m")]);
-    await escolher(RETIRADA, "cliente");
+    await escolher(ENTREGA_LOCAL, "cliente");
 
     // Mesma variação, outra quantidade: fica.
     await act(async () => {
       atual.updateQuantity("p1", 3, "v-m");
     });
     expect(atual.cart[0]?.quantity).toBe(3);
-    expect(atual.selectedShippingOption?.id).toBe("store-pickup");
+    expect(atual.selectedShippingOption?.id).toBe("local-delivery");
     expect(atual.shippingCep).toBe("38500-000");
 
     // Variação nova: cai.

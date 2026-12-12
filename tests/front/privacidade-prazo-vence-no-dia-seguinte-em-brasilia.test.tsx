@@ -204,4 +204,48 @@ describe("PrivacidadeDosClientesSection — exibição do prazo na virada do dia
     expect(texto).toContain(TEXTOS_DA_LOJA.prazoVencido);
     expect(texto).not.toContain(`${TEXTOS_DA_LOJA.prazoAte} 16/10/2026`);
   });
+
+  it("com a tela aberta na meia-noite de Brasília, vira vencido", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-10-17T02:59:50.000Z"));
+    banco.lista = [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        user_id: "55555555-5555-4555-8555-555555555555",
+        tipo: "excluir_conta",
+        email_novo: null,
+        situacao: "aberto",
+        criado_em: CRIADO_EM,
+        atendido_em: null,
+        atendido_por: null,
+        observacao: null,
+      },
+    ];
+    act(() => {
+      raiz.render(
+        <PrivacidadeDosClientesSection
+          onNavigate={vi.fn()}
+          onDirtyMudou={vi.fn()}
+        />,
+      );
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    const antes = document.body.textContent ?? "";
+    expect(antes).toContain(`${TEXTOS_DA_LOJA.prazoAte} 16/10/2026`);
+    expect(antes).not.toContain(TEXTOS_DA_LOJA.prazoVencido);
+
+    // 12 s depois já é 17/10 00:00:02 em Brasília: o prazo vira sozinho.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+
+    const depois = document.body.textContent ?? "";
+    expect(depois).toContain(TEXTOS_DA_LOJA.prazoVencido);
+    expect(depois).not.toContain(`${TEXTOS_DA_LOJA.prazoAte} 16/10/2026`);
+  });
 });

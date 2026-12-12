@@ -949,6 +949,104 @@ describe("vendaPodeSerRegistrada — as mesmas recusas da RPC, ditas cedo (migra
     const estado = { ...estadoComUmItem(), desconto: 1000 };
     expect(totalDaVenda(estado)).toBe(0);
   });
+
+  it("quantidade acima do estoque conhecido é recusada", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const item: ItemDoCupom = {
+      chave: chaveDoItemDoCupom(id, null),
+      productId: id,
+      variantId: null,
+      nome: "Camiseta Lisa",
+      variacao: null,
+      preco: 50,
+      quantidade: 3,
+      estoque: 2,
+      imagem: "",
+    };
+    const estado: EstadoDaVenda = {
+      ...estadoBase(),
+      itens: [item],
+      pagamento: "cash",
+    };
+    const resultado = vendaPodeSerRegistrada(estado);
+    expect(resultado.ok).toBe(false);
+    if (!resultado.ok) {
+      expect(resultado.motivo).toContain("Camiseta Lisa");
+      expect(resultado.motivo).toContain("2");
+      expect(resultado.motivo).toContain("3");
+    }
+  });
+
+  it("estoque zerado após releitura recusa o registro", () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const varId = "33333333-3333-4333-8333-333333333333";
+    const item: ItemDoCupom = {
+      chave: chaveDoItemDoCupom(id, varId),
+      productId: id,
+      variantId: varId,
+      nome: "Calça Jeans",
+      variacao: "Tamanho M",
+      preco: 120,
+      quantidade: 1,
+      estoque: 0,
+      imagem: "",
+    };
+    const estado: EstadoDaVenda = {
+      ...estadoBase(),
+      itens: [item],
+      pagamento: "pix",
+    };
+    const resultado = vendaPodeSerRegistrada(estado);
+    expect(resultado.ok).toBe(false);
+    if (!resultado.ok) {
+      expect(resultado.motivo).toContain("Calça Jeans (Tamanho M)");
+      expect(resultado.motivo).toContain("sem estoque");
+    }
+  });
+
+  it("quantidade igual ao estoque conhecido é aceita", () => {
+    const id = "44444444-4444-4444-8444-444444444444";
+    const item: ItemDoCupom = {
+      chave: chaveDoItemDoCupom(id, null),
+      productId: id,
+      variantId: null,
+      nome: "Boné",
+      variacao: null,
+      preco: 40,
+      quantidade: 2,
+      estoque: 2,
+      imagem: "",
+    };
+    const estado: EstadoDaVenda = {
+      ...estadoBase(),
+      itens: [item],
+      pagamento: "cash",
+    };
+    expect(vendaPodeSerRegistrada(estado)).toEqual({ ok: true });
+  });
+
+  it("estoque desconhecido não é recusado nem inventa limite", () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    for (const estoqueDesconhecido of [undefined, Number.NaN]) {
+      const item = {
+        chave: chaveDoItemDoCupom(id, null),
+        productId: id,
+        variantId: null,
+        nome: "Jaqueta",
+        variacao: null,
+        preco: 150,
+        quantidade: 2,
+        estoque: estoqueDesconhecido as unknown as number,
+        imagem: "",
+      };
+      const estado: EstadoDaVenda = {
+        ...estadoBase(),
+        itens: [item],
+        pagamento: "cash",
+      };
+      expect(vendaPodeSerRegistrada(estado)).toEqual({ ok: true });
+    }
+  });
 });
 
 // ============================================================================

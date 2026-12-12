@@ -15,6 +15,7 @@ import {
 import { DataVault } from "@/lib/dataVault";
 import { destinoDoBanner } from "@/lib/destino-do-banner";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
+import { extensaoDaFoto } from "@/lib/extensao-da-foto";
 import {
   type OpcoesDoEnvioDeFoto,
   gravarFotoComPiramide,
@@ -893,7 +894,7 @@ export function useBanners(adminMode = false) {
         throw ilegivel;
       }
       const pronto = await arquivoJpegSemExif(redimensionada);
-      const fileExt = pronto.name.split(".").pop() ?? "";
+      const fileExt = extensaoDaFoto(pronto);
       // Com `opcoes.piramide` (só o painel a entrega), as 3 cópias reduzidas
       // sobem antes e a original ganha nome marcado; sem ela, ou em qualquer
       // falha das cópias, `<epoch>-<aleatório>.<ext>` como sempre.

@@ -14,15 +14,19 @@ const ehGif = (f: File) =>
   ((!f.type || f.type === "application/octet-stream") &&
     /\.gif$/i.test(f.name));
 
+const ehSvg = (f: File) =>
+  /^image\/svg/i.test(f.type.trim()) || /\.svg$/i.test(f.name);
+
 /**
  * O arquivo é uma imagem? Sem tipo (ou tipo genérico), vale a extensão; PDF,
- * planilha e vídeo nunca passam. É o mesmo teste do envio de foto, para quem
- * só precisa saber "é imagem?" antes de entregar o arquivo a esse envio.
+ * planilha, vídeo e SVG nunca passam. É o mesmo teste do envio de foto, para
+ * quem só precisa saber "é imagem?" antes de entregar o arquivo a esse envio.
  */
 export const ehImagem = (f: File) =>
-  f.type && f.type !== "application/octet-stream"
+  !ehSvg(f) &&
+  (f.type && f.type !== "application/octet-stream"
     ? f.type.startsWith("image/")
-    : /\.(jpe?g|png|webp|gif|avif)$/i.test(f.name);
+    : /\.(jpe?g|png|webp|gif|avif)$/i.test(f.name));
 
 const TIPO_DA_EXTENSAO: Record<string, string> = {
   jpg: "image/jpeg",

@@ -1,6 +1,6 @@
 import { caractereSemDesenho } from "@/lib/nome-visivel";
 
-// Aspas e pontuação coladas das pontas de uma mensagem (WhatsApp, e-mail).
+// Aspas, pontuação e formatação do WhatsApp (* _ ` ~) coladas nas pontas.
 // Só a 2ª tentativa do checkout as apara — a 1ª consulta continua fiel ao que
 // foi digitado (um cupom legado pode ter pontuação).
 const PONTUACAO_NAS_PONTAS = new Set([
@@ -22,6 +22,10 @@ const PONTUACAO_NAS_PONTAS = new Set([
   ")",
   "[",
   "]",
+  "*",
+  "_",
+  "`",
+  "~",
 ]);
 
 /**

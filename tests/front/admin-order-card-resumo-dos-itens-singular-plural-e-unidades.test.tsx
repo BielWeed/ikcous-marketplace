@@ -166,6 +166,51 @@ describe("AdminOrderCard — resumo dos itens, unidades e valor", () => {
     expect(hospedeiro.querySelector("h4")?.textContent).toBe("Cliente");
   });
 
+  it("item antigo sem nome usa 'Produto' no resumo", () => {
+    desenhar(
+      pedido({
+        id: "11111111-1111-4111-8111-111111111111",
+        items: [
+          {
+            productId: "22222222-2222-4222-8222-222222222222",
+            name: "",
+            price: 10,
+            quantity: 1,
+            image: "",
+          },
+          {
+            productId: "33333333-3333-4333-8333-333333333333",
+            name: "Camisa",
+            price: 20,
+            quantity: 1,
+            image: "",
+          },
+        ],
+      }),
+    );
+
+    expect(resumo()).toBe("Produto + 1 item");
+  });
+
+  it("pedido de 1 item antigo sem nome resume como 'Produto'", () => {
+    desenhar(
+      pedido({
+        id: "44444444-4444-4444-8444-444444444444",
+        items: [
+          {
+            productId: "55555555-5555-4555-8555-555555555555",
+            name: "",
+            price: 10,
+            quantity: 1,
+            image: "",
+          },
+        ],
+      }),
+    );
+
+    expect(resumo()).toBe("Produto");
+  });
+
   describe("modo detalhado", () => {
     function itensListados(): string[] {
       return [...hospedeiro.querySelectorAll("li")].map(
@@ -198,6 +243,33 @@ describe("AdminOrderCard — resumo dos itens, unidades e valor", () => {
       const texto = hospedeiro.textContent ?? "";
       expect(texto).toContain("Produto B");
       expect(texto).not.toContain("e mais");
+    });
+
+    it("item antigo sem nome aparece como 'Produto' na lista", () => {
+      desenhar(
+        pedido({
+          id: "66666666-6666-4666-8666-666666666666",
+          items: [
+            {
+              productId: "77777777-7777-4777-8777-777777777777",
+              name: "",
+              price: 10,
+              quantity: 2,
+              image: "",
+            },
+            {
+              productId: "88888888-8888-4888-8888-888888888888",
+              name: "Calça",
+              price: 50,
+              quantity: 1,
+              image: "",
+            },
+          ],
+        }),
+        "detailed",
+      );
+
+      expect(itensListados()).toEqual(["2×Produto", "1×Calça"]);
     });
   });
 });

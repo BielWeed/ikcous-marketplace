@@ -57,6 +57,13 @@ describe("codigoDigitadoDoCupom — invisíveis e fidelidade na 1ª consulta", (
     expect(codigoDigitadoDoCupom('"BEMVINDA10"')).toBe('"BEMVINDA10"');
     expect(codigoDigitadoDoCupom("bônus 10\u200b")).toBe("BÔNUS 10");
   });
+
+  it("preserva formatação do WhatsApp nas pontas na 1ª consulta", () => {
+    expect(codigoDigitadoDoCupom("*BEMVINDA10*")).toBe("*BEMVINDA10*");
+    expect(codigoDigitadoDoCupom("_BEMVINDA10_")).toBe("_BEMVINDA10_");
+    expect(codigoDigitadoDoCupom("`BEMVINDA10`")).toBe("`BEMVINDA10`");
+    expect(codigoDigitadoDoCupom("~BEMVINDA10~")).toBe("~BEMVINDA10~");
+  });
 });
 
 describe("codigoAlternativoDoCupom — aspas e pontuação só nas pontas", () => {
@@ -109,5 +116,17 @@ describe("codigoAlternativoDoCupom — aspas e pontuação só nas pontas", () =
   it("controle: normalizarCodigoDoCupom não apara pontuação das pontas", () => {
     expect(normalizarCodigoDoCupom("BEMVINDA10.")).toBe("BEMVINDA10.");
     expect(normalizarCodigoDoCupom('"BEMVINDA10"')).toBe('"BEMVINDA10"');
+  });
+
+  it("apara formatação do WhatsApp nas pontas (inclusive aninhada)", () => {
+    expect(codigoAlternativoDoCupom("*BEMVINDA10*")).toBe("BEMVINDA10");
+    expect(codigoAlternativoDoCupom("_BEMVINDA10_")).toBe("BEMVINDA10");
+    expect(codigoAlternativoDoCupom("`BEMVINDA10`")).toBe("BEMVINDA10");
+    expect(codigoAlternativoDoCupom("~BEMVINDA10~")).toBe("BEMVINDA10");
+    expect(codigoAlternativoDoCupom("*_BEMVINDA10_*")).toBe("BEMVINDA10");
+  });
+
+  it("não altera marca do WhatsApp no meio do código", () => {
+    expect(codigoAlternativoDoCupom("BEM*VINDA")).toBe("BEM*VINDA");
   });
 });

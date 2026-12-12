@@ -77,7 +77,13 @@ function pintarFichaInvalidaNoBoot(titulo: string, detalhe: string): void {
     "margin:0;max-width:420px;font-size:16px;line-height:1.6;";
   message.textContent = detalhe;
 
-  wrapper.append(heading, message);
+  const link = document.createElement("a");
+  link.href = "";
+  link.style.cssText =
+    "padding:14px 28px;border-radius:14px;background:#fff;color:#991b1b;font-size:15px;font-weight:700;text-decoration:none;";
+  link.textContent = "Tentar novamente";
+
+  wrapper.append(heading, message, link);
   host.append(wrapper);
 }
 

@@ -849,4 +849,152 @@ describe("AdminProductFormView — Voltar do celular fecha só a camada aberta",
     expect(janelaDeVariacao()).toBeNull();
     expect(overrideAtual).toBeNull();
   });
+
+  it("Excluir variante?: Voltar fecha só a confirmação sem excluir, e Cancelar devolve a entrada", async () => {
+    const PRODUTO_UUID = "36000002-0001-4000-8000-000000000001";
+    const VARIANTE_UUID = "36000002-0002-4000-8000-000000000002";
+    mocks.fetchProduct.mockResolvedValue({
+      id: PRODUTO_UUID,
+      name: "Camiseta",
+      description: "Algodão",
+      price: 50,
+      stock: 5,
+      sold: 0,
+      category: "Geral",
+      images: [],
+      isActive: true,
+      variants: [
+        {
+          id: VARIANTE_UUID,
+          productId: PRODUTO_UUID,
+          name: "Tamanho",
+          value: "P",
+          stockIncrement: 5,
+          active: true,
+        },
+      ],
+    });
+    await montar(PRODUTO_UUID);
+    await esperar(60);
+
+    const abrirExclusao = async () => {
+      const lixeira = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Excluir variação P"]',
+      );
+      expect(lixeira).not.toBeNull();
+      await act(async () => {
+        lixeira?.click();
+      });
+      await esperar();
+    };
+
+    await abrirExclusao();
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Excluir variante?");
+    expect(window.history.state).toMatchObject({ modal: "produto" });
+    expect(overrideAtual).toBeInstanceOf(Function);
+
+    const voltar = vi.spyOn(window.history, "back");
+    await voltarFisico();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="variante-cadastrada"]')
+        ?.textContent,
+    ).toContain("Tamanho: P");
+    expect(document.getElementById("product-name")).not.toBeNull();
+    expect(voltar).not.toHaveBeenCalled();
+    expect(overrideAtual).toBeNull();
+
+    // Reabrir e cancelar pelo botão devolve a entrada sem excluir.
+    await abrirExclusao();
+    expect(window.history.state).toMatchObject({ modal: "produto" });
+    await act(async () => {
+      botaoPorTexto("Cancelar")?.click();
+    });
+    await esperar();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(voltar).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector('[data-testid="variante-cadastrada"]')
+        ?.textContent,
+    ).toContain("Tamanho: P");
+  });
+
+  it("Trocar o nome?: 1º Voltar fecha só a confirmação e mantém a variação aberta; 2º Voltar atua na variação", async () => {
+    const PRODUTO_UUID = "36000002-0003-4000-8000-000000000003";
+    const VARIANTE_P_UUID = "36000002-0004-4000-8000-000000000004";
+    const VARIANTE_M_UUID = "36000002-0005-4000-8000-000000000005";
+    mocks.fetchProduct.mockResolvedValue({
+      id: PRODUTO_UUID,
+      name: "Camiseta",
+      description: "Algodão",
+      price: 50,
+      stock: 10,
+      sold: 0,
+      category: "Geral",
+      images: [],
+      isActive: true,
+      variants: [
+        {
+          id: VARIANTE_P_UUID,
+          productId: PRODUTO_UUID,
+          name: "Tamanho",
+          value: "P",
+          stockIncrement: 5,
+          active: true,
+        },
+        {
+          id: VARIANTE_M_UUID,
+          productId: PRODUTO_UUID,
+          name: "Tamanho",
+          value: "M",
+          stockIncrement: 5,
+          active: true,
+        },
+      ],
+    });
+    await montar(PRODUTO_UUID);
+    await esperar(60);
+
+    const editarP = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Editar variação P"]',
+    );
+    expect(editarP).not.toBeNull();
+    await act(async () => {
+      editarP?.click();
+    });
+    await esperar();
+    expect(janelaDeVariacao()?.textContent).toBe("Editar variação");
+
+    act(() => digitarNaCamada("variant-value", "Pequeno"));
+    await esperar(320);
+    await act(async () => {
+      botaoPorTexto("Salvar variação")?.click();
+    });
+    await esperar();
+
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Trocar o nome?");
+    expect(janelaDeVariacao()).not.toBeNull();
+    expect(overrideAtual).toBeInstanceOf(Function);
+
+    // 1º Voltar físico: fecha SÓ "Trocar o nome?", mantém a edição aberta e
+    // repõe a entrada da camada no histórico.
+    await voltarFisico();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(janelaDeVariacao()?.textContent).toBe("Editar variação");
+    expect(
+      (document.getElementById("variant-value") as HTMLInputElement).value,
+    ).toBe("Pequeno");
+    expect(window.history.state).toMatchObject({ modal: "produto" });
+    expect(overrideAtual).toBeInstanceOf(Function);
+
+    // 2º Voltar físico: agora atua na janela de variação suja (pergunta descarte).
+    await voltarFisico();
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Descartar o que você escreveu?");
+  });
 });

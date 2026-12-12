@@ -1,6 +1,7 @@
 import {
   codigoAlternativoDoCupom,
   codigoDigitadoDoCupom,
+  normalizarCodigoDoCupom,
 } from "@/lib/codigo-do-cupom";
 import { formatCurrency } from "@/lib/utils";
 import { Check, Tag, X } from "lucide-react";
@@ -54,11 +55,12 @@ export const CouponInput = memo(function CouponInput({
   }, [codigoSugerido, versaoCodigoSugerido]);
 
   const digitado = codigoDigitadoDoCupom(code);
+  const temCodigo = Boolean(normalizarCodigoDoCupom(code));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (aplicando || travado) return;
-    if (digitado) {
+    if (temCodigo && digitado) {
       // O painel grava o código SEM acento e SEM espaço; quem digita
       // "verão10", "VERAO 10" ou cola `"BEMVINDA10"` / `BEMVINDA10.` de uma
       // mensagem tem o cupom, só que escrito diferente. Vai primeiro como
@@ -194,8 +196,8 @@ export const CouponInput = memo(function CouponInput({
           // "Aplicando…" é passageiro: `aria-disabled` mantém o botão focado
           // (com `disabled` o foco caía no body e a recusa o deixava lá). O
           // clique repetido para na guarda de `handleSubmit`.
-          disabled={!digitado || travado}
-          aria-disabled={aplicando && !travado && digitado ? true : undefined}
+          disabled={!temCodigo || travado}
+          aria-disabled={aplicando && !travado && temCodigo ? true : undefined}
           className="flex min-h-[44px] min-w-[70px] shrink-0 items-center justify-center rounded-lg bg-zinc-900 p-2 text-sm font-semibold text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-600 aria-disabled:cursor-not-allowed aria-disabled:bg-zinc-200 aria-disabled:text-zinc-600"
         >
           {aplicando ? "Aplicando…" : "Aplicar"}

@@ -76,6 +76,9 @@ describe("buildIdentity.ts — falha fechada VISÍVEL quando a ficha é inválid
     const root = document.getElementById("root");
     expect(root).not.toBeNull();
     expect(root?.innerHTML).toContain("Loja em manutenção");
+    const link = root?.querySelector("a");
+    expect(link?.textContent).toBe("Tentar novamente");
+    expect(link?.getAttribute("href")).toBe("");
   });
 
   it("ficha ausente (caminho feliz): NÃO pinta nada — loader e #root continuam como estavam", async () => {

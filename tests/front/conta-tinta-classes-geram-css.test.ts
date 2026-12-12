@@ -232,6 +232,7 @@ describe("Conta (Tinta): toda classe vira regra no Tailwind do projeto", () => {
       "aba-conta-profile",
       "aba-conta-security",
       "foto-de-perfil",
+      "capa-de-perfil",
       "edicao-da-conta",
       "salvar-conta",
     ]);

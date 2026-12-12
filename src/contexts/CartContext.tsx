@@ -26,6 +26,7 @@ import {
 // -- local calcula aqui (mesmo preset de sempre); nacional só EXIBE o que a
 // edge já mandou pronto (a opção escolhida É a fonte, contrato §3).
 import { economiaDaOpcao, precoFinalDaOpcao } from "@/lib/estrategias-de-frete";
+import { ehRetiradaNaLoja } from "@/lib/guarda-de-frete";
 import { lerEmPaginas } from "@/lib/ler-em-paginas";
 import {
   AVISO_DO_TETO_DE_LINHAS,
@@ -795,27 +796,37 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   // limpar, mudança de carrinho): o setter do frete é um `useCallback` e
   // entra nas listas de dependências — referenciá-lo antes da declaração
   // seria erro de TDZ no render.
-  // A opção e QUEM a escolheu mudam juntas, num estado só — nunca um sem o
-  // outro (uma escolha nula nunca é "da cliente").
+  // A opção, quem a escolheu e o CEP cotado mudam juntos, num estado só —
+  // nunca um sem o outro (uma escolha nula nunca é "da cliente", e manter a
+  // retirada ao mudar os itens preserva também o CEP para a recotação).
   const [escolhaDoFrete, setEscolhaDoFrete] = React.useState<{
     opcao: ShippingOption | null;
     daCliente: boolean;
-  }>({ opcao: null, daCliente: false });
+    cep: string | null;
+  }>({ opcao: null, daCliente: false, cep: null });
   const selectedShippingOption = escolhaDoFrete.opcao;
   const freteEscolhidoPelaCliente = escolhaDoFrete.daCliente;
+  const shippingCep = escolhaDoFrete.cep;
   const setSelectedShippingOption = useCallback(
     (
       option: ShippingOption | null,
       origem: OrigemDaEscolhaDoFrete = "automatica",
     ) => {
-      setEscolhaDoFrete({
-        opcao: option,
-        daCliente: option !== null && origem === "cliente",
+      setEscolhaDoFrete((atual) => {
+        const daCliente = option !== null && origem === "cliente";
+        if (atual.opcao === option && atual.daCliente === daCliente) {
+          return atual;
+        }
+        return { ...atual, opcao: option, daCliente };
       });
     },
     [],
   );
-  const [shippingCep, setShippingCep] = React.useState<string | null>(null);
+  const setShippingCep = useCallback((cep: string | null) => {
+    setEscolhaDoFrete((atual) =>
+      atual.cep === cep ? atual : { ...atual, cep },
+    );
+  }, []);
   // Mesmo contrato do frete acima: o id e QUEM o escolheu mudam juntos, num
   // estado só (um id nulo nunca é "da cliente").
   const [escolhaDoEndereco, setEscolhaDoEndereco] = React.useState<{
@@ -1738,6 +1749,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     syncFromDB,
     setEnderecoSelecionadoId,
     setSelectedShippingOption,
+    setShippingCep,
     cancelarReleitura,
     cancelarReenvioAgendado,
     definirPersistenciaLocalPendente,
@@ -1759,7 +1771,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const ultimaRenovacaoVisivel = useRef(0);
   useEffect(() => {
     const reler = () => {
-      if (!userId) return;
+      if (!userId) {
+        if (authLoading || haChaveDoPedidoVigente(null)) return;
+        void renovarPeloCatalogo({ respeitarPedidoPendente: true });
+        return;
+      }
       if (remotoMescladoRef.current) {
         // A rede voltou: o aviso ao vivo que passou com ela fora se perdeu. O
         // carrinho não muda por baixo com pedido sem confirmação (ver abaixo).
@@ -2379,7 +2395,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       definirPersistenciaLocalPendente(false);
       if (!opcoes?.silencioso) toast.info("Carrinho limpo");
     },
-    [setSelectedShippingOption, definirPersistenciaLocalPendente],
+    [
+      setSelectedShippingOption,
+      setShippingCep,
+      definirPersistenciaLocalPendente,
+    ],
   );
 
   // Só a compra de visitante usa esta ação: com conta, o checkout mantém
@@ -2450,13 +2470,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       return retirados;
     },
-    [setSelectedShippingOption, definirPersistenciaLocalPendente],
+    [
+      setSelectedShippingOption,
+      setShippingCep,
+      definirPersistenciaLocalPendente,
+    ],
   );
 
   // A ESCOLHA de frete (e o CEP dela) vale para uma composição específica de
   // carrinho: quais PRODUTOS e quais VARIAÇÕES. Mudou um deles, a lista de
   // opções da próxima cotação pode nem trazer mais o id escolhido, e a
-  // escolha anterior cai. A QUANTIDADE fica de fora de propósito: ela muda o
+  // escolha anterior cai (exceto a retirada escolhida pela cliente: ver o
+  // efeito abaixo). A QUANTIDADE fica de fora de propósito: ela muda o
   // VALOR do frete, não a escolha da cliente — apagar a escolha (inclusive a
   // "Retirada na loja") a cada toque em "+" punha a entrega mais barata no
   // lugar do que ela tinha tocado. Quem refaz o valor com a quantidade nova é
@@ -2474,15 +2499,26 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   // R2-5 (CONTRATO-1.5.7.md §8, escopo do pacote C): "a seleção cujo id
   // sumiu é limpa" — mudou o carrinho, a lista de opções que a próxima
   // cotação devolve pode nem trazer mais o id escolhido, e o efeito abaixo
-  // já cobre isso limpando a seleção JUNTO com a composição (o gatilho é o
-  // mesmo: qualquer id que dependa de "este carrinho" perde a validade
-  // quando os produtos/variações mudam). Só a quantidade NÃO dispara: a
-  // dependência é uma string sem quantidade, então tocar em "+"/"-" não
-  // re-executa o efeito.
+  // limpa a seleção junto com a composição. Exceção: se a cliente escolheu
+  // "Retirada na loja" (e o carrinho não ficou vazio), a retirada não
+  // depende dos itens e sobrevive junto com o CEP para a recotação (se a
+  // loja deixar de oferecer retirada, a calculadora troca para a mais barata
+  // e avisa). Só a quantidade não dispara: a dependência não leva quantidade.
   useEffect(() => {
-    setSelectedShippingOption(null);
-    setShippingCep(null);
-  }, [composicaoDoCarrinho, setSelectedShippingOption]);
+    setEscolhaDoFrete((atual) => {
+      if (
+        composicaoDoCarrinho !== "" &&
+        atual.daCliente &&
+        ehRetiradaNaLoja(atual.opcao?.id)
+      ) {
+        return atual;
+      }
+      if (atual.opcao === null && !atual.daCliente && atual.cep === null) {
+        return atual;
+      }
+      return { opcao: null, daCliente: false, cep: null };
+    });
+  }, [composicaoDoCarrinho]);
 
   const cartTotal = React.useMemo(() => {
     return cart.reduce((total, item) => {
@@ -2642,6 +2678,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       getCartTotal,
       getCartCount,
       setSelectedShippingOption,
+      setShippingCep,
       setEnderecoSelecionadoId,
       renovarPeloCatalogo,
       relerCarrinhoSalvo,

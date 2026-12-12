@@ -277,7 +277,7 @@ describe("AdminProductsView — achado 8: produto sem custo não afirma margem/R
       await esperarMicrotarefas();
     });
     const abrir = hospedeiro.querySelector<HTMLButtonElement>(
-      'button[aria-controls="metricas-produto-prod-1"]',
+      `button[aria-controls="metricas-produto-${produtosMock[0].id}"]`,
     );
     expect(abrir).not.toBeNull();
     await act(async () => abrir?.click());
@@ -596,5 +596,21 @@ describe("AdminProductsView — achado 8: produto sem custo não afirma margem/R
 
     expect(addProduct).toHaveBeenCalledTimes(1);
     expect(addProduct.mock.calls[0][0].costPrice).toBe(0);
+  });
+
+  it("sem variação e preço zero: margem é '—', nunca 0,0%", async () => {
+    montarProduto({
+      id: "11111111-1111-4111-8111-111111111111",
+      price: 0,
+      stock: 5,
+      costPrice: 10,
+    });
+
+    await montar();
+
+    const { margemTexto, roiTexto } = lerMargemERoi();
+    expect(margemTexto).toBe("—");
+    expect(margemTexto).not.toBe("0,0%");
+    expect(roiTexto).toBe("-100,0%");
   });
 });

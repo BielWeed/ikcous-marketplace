@@ -15,6 +15,7 @@
  */
 import { paraCentavos } from "@/lib/financeiro";
 import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
+import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { semMenosZero } from "@/lib/percentual";
 import {
   linkWhatsappDoCliente,
@@ -74,7 +75,7 @@ function comoPercentualDeFracao(valor: unknown): number | null {
 function comoTexto(valor: unknown): string | null {
   if (typeof valor !== "string") return null;
   const limpo = valor.trim();
-  return limpo === "" ? null : limpo;
+  return limpo === "" || !nomeTemConteudoVisivel(limpo) ? null : limpo;
 }
 
 function comoLista(valor: unknown): readonly unknown[] {
@@ -618,9 +619,13 @@ export function classesDoTom(tom: TomDoCrm): ClassesDoTom {
 // cliente sem nome no perfil chega aqui com ele, e é saudada como nome vazio.
 function primeiroNome(nome: string | null | undefined): string | null {
   const limpo = nome == null ? nome : removerSurrogatesOrfaos(nome);
-  if (limpo?.trim() === NOME_DE_VENDA_SEM_CLIENTE) return null;
-  const primeiro = limpo?.trim().split(/\s+/)[0];
-  return primeiro ? primeiro : null;
+  if (!nomeTemConteudoVisivel(limpo)) return null;
+  const aparado = limpo?.trim();
+  if (!aparado || aparado === NOME_DE_VENDA_SEM_CLIENTE) return null;
+  const primeiro = aparado
+    .split(/\s+/)
+    .find((parte) => nomeTemConteudoVisivel(parte));
+  return primeiro ?? null;
 }
 
 /**

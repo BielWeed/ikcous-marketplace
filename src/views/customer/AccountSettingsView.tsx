@@ -22,6 +22,7 @@ import {
 import { descartarPendenteDaConta } from "@/lib/cpf-pendente-do-cadastro";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { passkeyLigadoNestaLoja } from "@/lib/passkey-login";
+import { comTipoDaExtensao, ehImagem } from "@/lib/recusa-de-foto";
 import { supabase } from "@/lib/supabase";
 import {
   MENSAGEM_TELEFONE_ESTRANGEIRO,
@@ -313,7 +314,7 @@ export function AccountSettingsView() {
     e.target.value = "";
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
+    if (!ehImagem(file)) {
       toast.error("Por favor, selecione um arquivo de imagem.");
       return;
     }
@@ -372,7 +373,7 @@ export function AccountSettingsView() {
         atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(comTipoDaExtensao(file));
     } catch (error) {
       if (!contaAindaEhDona()) return;
       console.error("Error uploading photo:", error);
@@ -421,6 +422,7 @@ export function AccountSettingsView() {
     const contaAindaEhDona = () => contaAtualIdRef.current === contaDonaId;
     setIsUpdatingCover(true);
     haptic.light();
+    const desmarcar = marcarOperacaoSensivel("capa-de-perfil");
     try {
       const svgUrl = getPredefinedCoverSvg(
         cover.start,
@@ -441,6 +443,7 @@ export function AccountSettingsView() {
       console.error("Error setting cover:", error);
       toast.error("Erro ao salvar capa.");
     } finally {
+      desmarcar();
       if (contaAindaEhDona()) {
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
@@ -458,7 +461,7 @@ export function AccountSettingsView() {
     e.target.value = "";
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
+    if (!ehImagem(file)) {
       toast.error("Selecione um arquivo de imagem.");
       return;
     }
@@ -479,6 +482,7 @@ export function AccountSettingsView() {
           return;
         }
 
+        const desmarcar = marcarOperacaoSensivel("capa-de-perfil");
         try {
           const compressed = await compressCoverImage(base64);
           if (!contaAindaEhDona()) return;
@@ -498,6 +502,7 @@ export function AccountSettingsView() {
             mensagemDaFalhaDeImagem(error, "Erro ao processar imagem."),
           );
         } finally {
+          desmarcar();
           if (contaAindaEhDona()) {
             atualizandoCapaRef.current = false;
             setIsUpdatingCover(false);
@@ -515,7 +520,7 @@ export function AccountSettingsView() {
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(comTipoDaExtensao(file));
     } catch (error) {
       if (!contaAindaEhDona()) return;
       console.error("Error uploading cover:", error);
@@ -533,6 +538,7 @@ export function AccountSettingsView() {
     atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
+    const desmarcar = marcarOperacaoSensivel("capa-de-perfil");
     try {
       const success = await aguardarImagem(
         updateProfile({ cover_url: "REMOVE" }),
@@ -548,6 +554,7 @@ export function AccountSettingsView() {
       console.error("Error removing cover:", error);
       toast.error("Erro ao remover capa.");
     } finally {
+      desmarcar();
       if (contaAindaEhDona()) {
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);

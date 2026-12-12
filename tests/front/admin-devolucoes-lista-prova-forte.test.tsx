@@ -600,7 +600,14 @@ describe("Devoluções — abrir, fechar e descartar a ficha", () => {
 });
 
 describe("CartaoDaDevolucao — o que a lojista lê em cada linha", () => {
-  async function desenhar(l: Linha, agora = new Date("2026-10-02T15:00:00Z")) {
+  const AGORA_2026 = "2026-10-02T15:00:00Z";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(AGORA_2026));
+  });
+
+  async function desenhar(l: Linha, agora = new Date(AGORA_2026)) {
     const { CartaoDaDevolucao } = await import(
       "@/components/admin/devolucoes/CartaoDaDevolucao"
     );
@@ -704,6 +711,45 @@ describe("CartaoDaDevolucao — o que a lojista lê em cada linha", () => {
       }),
     );
     expect(fora.botao.textContent).toContain("Pedido feito depois do prazo");
+  });
+
+  it("prazo em outro ano mostra o ano completo no cartão", async () => {
+    const fimDe2026 = new Date("2026-12-20T15:00:00Z");
+    vi.setSystemTime(fimDe2026);
+    const { botao: anoSeguinte } = await desenhar(
+      linha("22222222-2222-4222-8222-222222222222", {
+        status: "solicitada",
+        created_at: "2026-12-18T15:00:00Z",
+        prazo_ate: "2027-01-05",
+      }),
+      fimDe2026,
+    );
+    const avisoFuturo = Array.from(anoSeguinte.querySelectorAll("span")).find(
+      (s) => s.textContent?.includes("prazo"),
+    )!;
+    expect(avisoFuturo.textContent).toBe(
+      "Pedido dentro do prazo (até 05/01/2027)",
+    );
+
+    act(() => raiz.unmount());
+    raiz = createRoot(hospedeiro);
+
+    const inicioDe2027 = new Date("2027-01-02T15:00:00Z");
+    vi.setSystemTime(inicioDe2027);
+    const { botao: anoAnterior } = await desenhar(
+      linha("33333333-3333-4333-8333-333333333333", {
+        status: "solicitada",
+        created_at: "2027-01-01T15:00:00Z",
+        prazo_ate: "2026-12-28",
+      }),
+      inicioDe2027,
+    );
+    const avisoPassado = Array.from(anoAnterior.querySelectorAll("span")).find(
+      (s) => s.textContent?.includes("prazo"),
+    )!;
+    expect(avisoPassado.textContent).toBe(
+      "Pedido feito depois do prazo (até 28/12/2026)",
+    );
   });
 
   it("devolução encerrada não mostra o aviso de prazo", async () => {

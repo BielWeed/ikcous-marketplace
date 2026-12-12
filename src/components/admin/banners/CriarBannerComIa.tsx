@@ -41,6 +41,17 @@ export function CriarBannerComIa({
   const [aviso, definirAviso] = useState({ texto: "", mensagem: "" });
   const caixaDeTexto = useRef<HTMLTextAreaElement>(null);
   const entradaDeImagem = useRef<HTMLInputElement>(null);
+  const geracaoDaImagem = useRef(0);
+  const aoEscolherImagemRef = useRef(aoEscolherImagem);
+  useEffect(() => {
+    aoEscolherImagemRef.current = aoEscolherImagem;
+  }, [aoEscolherImagem]);
+  useEffect(
+    () => () => {
+      geracaoDaImagem.current += 1;
+    },
+    [],
+  );
   const texto = gerarPromptDeBanner({
     objetivo,
     nomeDoProduto: produto,
@@ -199,14 +210,16 @@ export function CriarBannerComIa({
             const arquivo = evento.target.files?.[0];
             evento.target.value = "";
             if (!arquivo) return;
+            const geracao = ++geracaoDaImagem.current;
             if (ehHeic(arquivo)) {
               void prepararFoto(arquivo).then((preparada) => {
+                if (geracaoDaImagem.current !== geracao) return;
                 if (preparada.recusa !== null) {
                   definirErroDaImagem(preparada.recusa);
                   return;
                 }
                 definirErroDaImagem(null);
-                aoEscolherImagem(preparada.arquivo);
+                aoEscolherImagemRef.current(preparada.arquivo);
               });
               return;
             }

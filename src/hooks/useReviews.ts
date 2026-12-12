@@ -429,7 +429,7 @@ export function useReviews() {
 
       // 1. SWR Cache Sync
       const cached = getReviewsCache(productId);
-      if (cached) {
+      if (cached?.length) {
         const resumoDoCache =
           lerResumoDoBanco(productId)?.resumo ??
           (cached.length >= AVALIACOES_POR_LEITURA
@@ -1765,7 +1765,7 @@ export function useReviews() {
               return;
             }
             const produtoDoAviso =
-              typeof event.data?.productId === "string"
+              typeof event.data?.productId === "string" && event.data.productId
                 ? event.data.productId
                 : extrairProductIdDoPayload(event.data?.payload);
             invalidarResumoDoBanco(produtoDoAviso);
@@ -1773,7 +1773,7 @@ export function useReviews() {
             // QUALQUER produto, porque o líder pode ser a aba de um produto e
             // o aviso dele carrega só o id desse produto. Com produto, só o
             // aviso do próprio produto acorda a página.
-            if (!productId || event.data?.productId === productId) {
+            if (!productId || produtoDoAviso === productId) {
               console.log(
                 "[Realtime-Reviews-Secondary] Received change signal from Leader tab",
               );

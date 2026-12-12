@@ -747,6 +747,25 @@ export function vendaPodeSerRegistrada(
     // só de caracteres invisíveis é motivo em branco para quem lê o relatório.
     return { ok: false, motivo: "Informe o motivo do desconto." };
   }
+  for (const item of estado.itens) {
+    // migration 20261162000000:347 — só recusa quando há número de estoque
+    // conhecido; nunca inventa limite quando o estoque é desconhecido.
+    if (
+      typeof item.estoque === "number" &&
+      Number.isFinite(item.estoque) &&
+      item.quantidade > item.estoque
+    ) {
+      const nome = item.nome.trim() || "Um item";
+      const rotulo = item.variacao ? `${nome} (${item.variacao})` : nome;
+      return {
+        ok: false,
+        motivo:
+          item.estoque <= 0
+            ? `${rotulo} está sem estoque. Volte à venda para remover o item.`
+            : `Estoque insuficiente para ${rotulo} (disponível: ${item.estoque}, na venda: ${item.quantidade}). Volte à venda para ajustar.`,
+      };
+    }
+  }
   if (
     Math.round(estado.desconto * 100) >
     Math.round(subtotalDaVenda(estado.itens) * 100)

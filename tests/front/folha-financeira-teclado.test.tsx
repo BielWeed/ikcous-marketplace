@@ -3,7 +3,7 @@
 // botão principal ficam acima dele, em vez de cobertos.
 import { readFileSync } from "node:fs";
 import postcss from "postcss";
-import { act } from "react";
+import { act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -195,5 +195,46 @@ describe("FolhaFinanceira com teclado", () => {
     });
     expect(achouFluxo).toBe(true);
     expect(achouCorpo).toBe(true);
+  });
+
+  it("ao fechar, devolve o foco ao botão que abriu a folha", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    function Tela() {
+      const [aberta, setAberta] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setAberta(true)}>
+            Abrir folha
+          </button>
+          {aberta ? (
+            <FolhaFinanceira
+              titulo="Abrir caixa"
+              aoFechar={() => setAberta(false)}
+            >
+              <input aria-label="Valor" />
+            </FolhaFinanceira>
+          ) : null}
+        </>
+      );
+    }
+    act(() => {
+      raiz.render(<Tela />);
+    });
+    const gatilho = contedor.querySelector<HTMLButtonElement>("button");
+    if (!gatilho) throw new Error("gatilho não montou");
+    act(() => {
+      gatilho.focus();
+      gatilho.click();
+    });
+    expect(folha().contains(document.activeElement)).toBe(true);
+    const fechar = folha().querySelector<HTMLButtonElement>(
+      '[aria-label="Fechar"]',
+    );
+    if (!fechar) throw new Error("fechar não montou");
+    await act(async () => {
+      fechar.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.activeElement).toBe(gatilho);
   });
 });

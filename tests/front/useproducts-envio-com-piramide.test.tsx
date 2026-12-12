@@ -283,14 +283,26 @@ describe("uploadProductImages com a pirâmide", () => {
     expect(marcaDe(urls[0])).toBeNull();
   });
 
-  it("extensão que o leitor da marca não reconhece: sem pirâmide", async () => {
+  it("arquivo sem extensão no nome: deriva extensão do tipo e sobe com pirâmide", async () => {
     const piramide = vi.fn<GerarPiramide>(async () => piramideW());
     const semPonto = new File(["x"], "IMG_1234", { type: "image/jpeg" });
     const urls = await api.uploadProductImages([semPonto], { piramide });
-    expect(caminhosEnviados()).toHaveLength(1);
-    expect(marcaDe(urls[0])).toBeNull();
-    expect(piramide).not.toHaveBeenCalled();
+    const caminhos = caminhosEnviados();
+    expect(caminhos).toHaveLength(4);
+    expect(caminhos[3]).toMatch(/-vw\.jpg$/);
+    expect(marcaDe(urls[0])).toBe("w");
+    expect(piramide).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["foto.ação", "foto.🔥"])(
+    "nome com extensão suja (%s) e sem tipo cai em chave .jpg limpa no Storage",
+    async (nome) => {
+      const suja = new File(["x"], nome, { type: "" });
+      await api.uploadProductImages([suja]);
+      expect(caminhosEnviados()).toHaveLength(1);
+      expect(caminhosEnviados()[0]).toMatch(NOME_SEM_MARCA);
+    },
+  );
 
   it("loja que JÁ transforma (Savy): nem gera a pirâmide, 1 gravação, nome sem marca", async () => {
     h.origem = "https://gnjsrucsmjkajijrakzr.supabase.co";

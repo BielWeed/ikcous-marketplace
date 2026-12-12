@@ -253,6 +253,20 @@ describe("useBanners e a pirâmide de cópias", () => {
       expect(caminhosEnviados()).toHaveLength(1);
       expect(marcaDe(url)).toBeNull();
     });
+
+    it("arquivo sem extensão ou com extensão suja recebe chave limpa no Storage", async () => {
+      const ler = await montar();
+      await act(async () => {
+        await ler().uploadBannerImage(
+          new File(["x"], "IMG_1234", { type: "image/png" }),
+        );
+        await ler().uploadBannerImage(
+          new File(["x"], "arte.ação", { type: "" }),
+        );
+      });
+      expect(caminhosEnviados()[0]).toMatch(/^\d+-[0-9a-z]+\.png$/);
+      expect(caminhosEnviados()[1]).toMatch(/^\d+-[0-9a-z]+\.jpg$/);
+    });
   });
 
   describe("exclusão", () => {

@@ -577,4 +577,36 @@ describe("Financeiro — folhas financeiras: descarte antes dos 200 ms, overlay 
     });
     expect(onNavigate).toHaveBeenCalledWith("admin-orders", PEDIDO_ID);
   });
+
+  it("devolve o foco ao botão que abriu a folha ao fechar", async () => {
+    await montarView();
+    const novo = botaoEm(hospedeiro, "Novo lançamento");
+    await act(async () => {
+      novo.focus();
+    });
+    await clicar(novo);
+    expect(folhaAberta()).not.toBeNull();
+    await acionarEscape();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await esperar();
+    expect(folhaAberta()).toBeNull();
+    expect(document.activeElement).toBe(botaoEm(hospedeiro, "Novo lançamento"));
+
+    await clicar(botaoEm(hospedeiro, "Contas"));
+    const novaConta = botaoEm(hospedeiro, "Nova conta");
+    await act(async () => {
+      novaConta.focus();
+    });
+    await clicar(novaConta);
+    expect(folhaAberta()).not.toBeNull();
+    await acionarEscape();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await esperar();
+    expect(folhaAberta()).toBeNull();
+    expect(document.activeElement).toBe(novaConta);
+  });
 });

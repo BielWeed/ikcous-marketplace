@@ -220,6 +220,7 @@ import {
   lerRascunhoDoCheckout,
   limparRascunhoDoCheckout,
   rascunhoTemConteudo,
+  rascunhoVazio,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
 import { limparRascunhoDoEndereco } from "@/lib/rascunho-do-endereco";
@@ -329,6 +330,10 @@ const TEMPO_LIMITE_DA_LEITURA_DA_RETOMADA_MS = 15_000;
 // polling, no corpo do componente) — extraído para constante porque o teto
 // de segurança abaixo é derivado DELE (contagem de ticks, não de relógio).
 const INTERVALO_VERIFICACAO_PAGAMENTO_MS = 10_000;
+
+// Mesma espera mínima da lista de cartões (`useCuponsDoCheckout.ts`): voltar à
+// aba em menos de 20 s não repete `validateCoupon` para o mesmo cupom aplicado.
+const INTERVALO_RECONFERENCIA_CUPOM_MS = 20_000;
 
 // Teto de segurança da verificação periódica da tela do PIX. NÃO é o
 // critério normal de parada — esse é o `payment_status` terminal do pedido
@@ -2112,6 +2117,8 @@ export function CheckoutViewDaConta({
     if (antes === undefined || antes === null || antes === agora) return;
     cupomPendenteDoRascunhoRef.current = null;
     cupomConferidoRef.current = null;
+    ultimaConferenciaDoCupomRef.current = 0;
+    cupomDoPedidoParaRestaurarRef.current = null;
     setConferenciaDoCupomFalhou(false);
     setCupomRemovidoAuto(null);
     setAppliedCoupon(null);
@@ -3279,6 +3286,12 @@ export function CheckoutViewDaConta({
   // abaixo, e cancelar o pagamento precisa devolver estes itens depois. Um
   // ref (não estado) porque nada aqui precisa re-renderizar a tela.
   const itensDoPedidoParaRestaurarRef = useRef<CartItem[]>([]);
+  // Código e dono do cupom enviado no pedido: devolvidos ao rascunho quando a
+  // cliente volta ao carrinho depois de cancelar ou de o pagamento falhar.
+  const cupomDoPedidoParaRestaurarRef = useRef<{
+    readonly codigo: string;
+    readonly conta: string | null;
+  } | null>(null);
   const [cupomGuardado, setAppliedCoupon] = useState<{
     code: string;
     discount: number;
@@ -3306,6 +3319,7 @@ export function CheckoutViewDaConta({
     subtotal: number;
     conta: string | null;
   } | null>(null);
+  const ultimaConferenciaDoCupomRef = useRef(0);
   // A conta de AGORA (id; null = convidado ou autenticação ainda sem usuário),
   // espelhada em ref para a resposta que chega tarde saber se a conta mudou.
   const contaDoCheckout = user?.id ?? null;
@@ -3620,6 +3634,7 @@ export function CheckoutViewDaConta({
       return;
     }
     setConferenciaDoCupomFalhou(false);
+    ultimaConferenciaDoCupomRef.current = Date.now();
     let vivo = true;
     (async () => {
       try {
@@ -3691,6 +3706,77 @@ export function CheckoutViewDaConta({
   // em falha de REDE a revalidação mantém o cupom com desconto 0 e não
   // havia retry — com a conexão de volta o efeito roda de novo e o desconto
   // real chega (ou o motivo da recusa aparece na tela).
+
+  // Volta à internet via `useOnlineStatus` (`isOffline`: true -> false):
+  // quando o cupom JÁ tinha sido conferido para este código/subtotal/conta, o
+  // efeito acima saiu cedo; limpamos `cupomConferidoRef` e incrementamos a
+  // tentativa para conferir de novo contra o servidor.
+  const estavaOfflineParaCupomRef = useRef(isOffline);
+  useEffect(() => {
+    const estavaOffline = estavaOfflineParaCupomRef.current;
+    estavaOfflineParaCupomRef.current = isOffline;
+    if (!estavaOffline || isOffline) return;
+    if (!codigoDoCupom || compraConcluida) return;
+    if (travaDeEnvioRef.current.estaFechada()) return;
+    if (aplicacaoDoCupomEmVooRef.current) return;
+    const conferido = cupomConferidoRef.current;
+    if (
+      !conferido ||
+      conferido.code !== codigoDoCupom ||
+      conferido.subtotal !== subtotal ||
+      conferido.conta !== contaRef.current
+    ) {
+      return;
+    }
+    cupomConferidoRef.current = null;
+    setConferenciaDoCupomFalhou(false);
+    setCouponError((atual) =>
+      atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
+    );
+    setTentativaDeConferenciaDoCupom((n) => n + 1);
+  }, [isOffline, codigoDoCupom, compraConcluida, subtotal]);
+
+  // Volta à aba (respeitando a espera mínima de 20 s, igual à lista de cartões
+  // em `useCuponsDoCheckout`) ou evento `online` do navegador: reconfere o
+  // cupom aplicado para atualizar o desconto ou avisar se deixou de valer.
+  useEffect(() => {
+    if (!codigoDoCupom || compraConcluida) return;
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const reconferirCupom = (exigirEsperaMinima: boolean) => {
+      if (isOffline) return;
+      if (travaDeEnvioRef.current.estaFechada()) return;
+      if (aplicacaoDoCupomEmVooRef.current) return;
+      if (
+        exigirEsperaMinima &&
+        (ultimaConferenciaDoCupomRef.current === 0 ||
+          Date.now() - ultimaConferenciaDoCupomRef.current <
+            INTERVALO_RECONFERENCIA_CUPOM_MS)
+      ) {
+        return;
+      }
+      cupomConferidoRef.current = null;
+      setConferenciaDoCupomFalhou(false);
+      setCouponError((atual) =>
+        atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
+      );
+      setTentativaDeConferenciaDoCupom((n) => n + 1);
+    };
+    const aoMudarVisibilidade = () => {
+      if (document.visibilityState !== "visible") return;
+      reconferirCupom(true);
+    };
+    const aoVoltarOnline = () => {
+      reconferirCupom(false);
+    };
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
+    window.addEventListener("online", aoVoltarOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
+      window.removeEventListener("online", aoVoltarOnline);
+    };
+  }, [codigoDoCupom, compraConcluida, isOffline]);
 
   // CUPONS DESLIGADOS (#645): reage à CONFIG, não só uma vez. Cobre o cupom
   // aplicado antes de a lojista desligar (a config chega por realtime/refresh
@@ -5619,6 +5705,7 @@ export function CheckoutViewDaConta({
     // Quem remove o cupom escolhe: o do rascunho que esperava a conta não volta depois.
     cupomPendenteDoRascunhoRef.current = null;
     cupomConferidoRef.current = null;
+    ultimaConferenciaDoCupomRef.current = 0;
     // Cupom em conferência (rede lenta) fica para trás: a resposta dele, quando
     // chegar, é descartada, e a trava solta — senão o cupom tirado de propósito
     // (ou o outro, que ela tocou antes de tirar) se aplicaria sozinho.
@@ -5787,6 +5874,7 @@ export function CheckoutViewDaConta({
           subtotal,
           conta: contaQuePediu,
         };
+        ultimaConferenciaDoCupomRef.current = Date.now();
         setAppliedCoupon({
           code: codigoAceito,
           discount: result.discount,
@@ -6591,6 +6679,7 @@ export function CheckoutViewDaConta({
       limparRascunhoDoCheckout(sessionStorageSeguro());
       // Cancelar devolve só o que realmente saiu do carrinho.
       itensDoPedidoParaRestaurarRef.current = [];
+      cupomDoPedidoParaRestaurarRef.current = null;
       const carrinhoAtual = carrinhoAtualRef.current;
       if (pedido.semConta && concluirCompra && !propOnClearCart) {
         itensDoPedidoParaRestaurarRef.current = concluirCompra(
@@ -6625,6 +6714,19 @@ export function CheckoutViewDaConta({
             itensDoPedidoParaRestaurarRef.current.push(atual);
           }
         }
+      }
+      const codigoDoCupomDoPedido =
+        typeof orderData.couponCode === "string" && orderData.couponCode !== ""
+          ? orderData.couponCode
+          : null;
+      if (
+        codigoDoCupomDoPedido &&
+        itensDoPedidoParaRestaurarRef.current.length > 0
+      ) {
+        cupomDoPedidoParaRestaurarRef.current = {
+          codigo: codigoDoCupomDoPedido,
+          conta: pedido.contaEsperada,
+        };
       }
       // Achado 4 da revisão (17/08/2026): sem isto `isSummaryPanelOpen`
       // continuava `true` na tela seguinte (sucesso ou aguardando
@@ -6923,6 +7025,7 @@ export function CheckoutViewDaConta({
           // até ela tocar em "Tirar o cupom" (a RPC recusaria pelo nome).
           if (releitura?.valid) {
             cupomConferidoRef.current = { ...conferido };
+            ultimaConferenciaDoCupomRef.current = Date.now();
             setAppliedCoupon({
               code: codigoEnviado,
               discount: releitura.discount,
@@ -7028,6 +7131,8 @@ export function CheckoutViewDaConta({
     if (!montadoRef.current) return;
     const itens = itensDoPedidoParaRestaurarRef.current;
     itensDoPedidoParaRestaurarRef.current = [];
+    const cupomParaRestaurar = cupomDoPedidoParaRestaurarRef.current;
+    cupomDoPedidoParaRestaurarRef.current = null;
     for (const item of itens) {
       addToCart(
         item.product,
@@ -7035,6 +7140,15 @@ export function CheckoutViewDaConta({
         chaveDaLinha(item) || undefined,
         item.variantNames,
       );
+    }
+    if (cupomParaRestaurar && cupomParaRestaurar.conta === contaRef.current) {
+      const armazenamento = sessionStorageSeguro();
+      const rascunhoAtual = lerRascunhoDoCheckout(armazenamento);
+      salvarRascunhoDoCheckout(armazenamento, {
+        ...(rascunhoAtual ?? rascunhoVazio()),
+        cupom: cupomParaRestaurar.codigo,
+        contaDoCupom: cupomParaRestaurar.conta,
+      });
     }
     onNavigate("cart");
   };

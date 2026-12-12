@@ -49,6 +49,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useProducts } from "@/hooks/useProducts";
 import { useProdutosExcluidosDosBanners } from "@/hooks/useProdutosExcluidosDosBanners";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { arquivoDaImagemRecortada } from "@/lib/arquivo-da-imagem-recortada";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
@@ -996,10 +997,19 @@ export const AdminBannersView = memo(function AdminBannersView({
     id: string;
     imageUrl: string;
   } | null>(null);
+  useVoltarFechaAFolha(
+    active && bannerToDelete !== null && !isDialogOpen,
+    () => setBannerToDelete(null),
+    true,
+  );
   const bannerEmExclusao = banners.find((b) => b.id === bannerToDelete?.id);
   const foco = useFocoAposExcluir();
   // Fim da programação já passou: pede confirmação antes de salvar.
   const [confirmarFimVencido, setConfirmarFimVencido] = useState(false);
+  const confirmarFimVencidoRef = useRef(confirmarFimVencido);
+  useLayoutEffect(() => {
+    confirmarFimVencidoRef.current = confirmarFimVencido;
+  }, [confirmarFimVencido]);
   const fimVencidoConfirmadoRef = useRef(false);
   const botaoDoBannerVencido = useRef<HTMLButtonElement | null>(null);
   const acoesEmVooRef = useRef(new Set<string>());
@@ -1051,6 +1061,7 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [formData, setFormData] = useState<Partial<Banner>>(() =>
     defaultBannerFor("home_top", 0),
   );
+  const [programando, setProgramando] = useState(false);
   const formularioAtual = useRef({ formData, bannerMode });
   const formularioAoAbrir = useRef<Banner | null>(null);
   // Sem argumento: fechar o editor inteiro. Com `etapa`: sair só de uma etapa
@@ -1723,8 +1734,10 @@ export const AdminBannersView = memo(function AdminBannersView({
       geracaoDoEditor.current += 1;
       camposPendentes.current.clear();
       setTemRascunhoPendente(false);
+      setProgramando(false);
       setIsDialogOpen(false);
       setPerguntandoDescarte(false);
+      setConfirmarFimVencido(false);
       setShowHelpModal(false);
       setEditingBanner(null);
       idDoBannerNovoRef.current = null;
@@ -1828,6 +1841,14 @@ export const AdminBannersView = memo(function AdminBannersView({
           }
         };
         onSetBackOverride(() => () => {
+          // A confirmação de fim vencido fica por cima do editor: Voltar fecha
+          // só ela sem abrir a pergunta de descarte do rascunho.
+          if (confirmarFimVencidoRef.current) {
+            confirmarFimVencidoRef.current = false;
+            setConfirmarFimVencido(false);
+            reporEntradaDoEditor();
+            return;
+          }
           // O recorte fica por cima do editor. O contexto atual só existe
           // enquanto ele está aberto, mesmo sem re-registrar este override.
           const recorteAberto = contextoDoRecorteAtual.current !== null;
@@ -2108,6 +2129,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       };
       formularioAoAbrir.current = { id: banner.id, ...inicial };
       setFormData(inicial);
+      setProgramando(Boolean(inicial.startDate || inicial.endDate));
     } else {
       idDoBannerNovoRef.current = gerarUuidV4();
       setEditingBanner(null);
@@ -2120,6 +2142,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       );
       formularioAoAbrir.current = { id: "", ...inicial };
       setFormData(inicial);
+      setProgramando(Boolean(inicial.startDate || inicial.endDate));
     }
     setIsDialogOpen(true);
   };
@@ -3434,6 +3457,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                           imagemDesktopEnviadaNaoSalvaRef.current = null;
                         }
                         setFormData(recuperado);
+                        setProgramando(
+                          Boolean(recuperado.startDate || recuperado.endDate),
+                        );
                         setBannerMode((m) =>
                           modeloDoBanner(recuperado.templateType)
                             ? "complete"
@@ -3966,10 +3992,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                             </Label>
                             <InterruptorDoBanner
                               id="banner-scheduling-toggle"
-                              checked={
-                                !!(formData.startDate || formData.endDate)
-                              }
+                              checked={programando}
                               onCheckedChange={(checked) => {
+                                setProgramando(checked);
                                 if (checked) handleApplyDatePreset("24h");
                                 else
                                   setFormData((prev) => ({
@@ -3980,7 +4005,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                               }}
                             />
                           </div>
-                          {(formData.startDate || formData.endDate) && (
+                          {programando && (
                             <>
                               <div className="flex flex-wrap gap-2">
                                 {(
@@ -4507,6 +4532,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       <AdminHelpModal
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
+        fecharAoVoltar
         title={`Como usar os ${NOMES_DO_PAINEL["admin-banners"]}`}
       >
         <div data-ajuste-banner-ajuda="" className="space-y-4">

@@ -329,19 +329,24 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   // disponível (o selo de cada um segue sendo o da chavinha dele). Só afirma
   // "desligado" com a configuração já lida.
   const lojaSemCupons = configLoaded && config.enableCoupons === false;
+  const rotuloDo = (c: (typeof coupons)[number]) =>
+    rotuloDoCupom({ ...c, value: c.value });
   const activeCoupons = lojaSemCupons
     ? 0
-    : coupons.filter((c) => rotuloDoCupom(c) === "Ativo").length;
+    : coupons.filter((c) => rotuloDo(c) === "Ativo").length;
   const totalUsage = coupons.reduce((sum, c) => sum + (c.usageCount || 0), 0);
   const averageDiscount = (() => {
     // Só os que o checkout ainda aceita (mesma leitura do selo "Ativo").
     const percentageCoupons = coupons.filter(
-      (c) => c.type === "percentage" && rotuloDoCupom(c) === "Ativo",
+      (c) => c.type === "percentage" && rotuloDo(c) === "Ativo",
     );
     // Sem cupom percentual para tirar a média: `null` (a tela mostra "—"), não
     // 0%, que diria que a loja dá desconto médio zero.
     if (lojaSemCupons || percentageCoupons.length === 0) return null;
-    const sum = percentageCoupons.reduce((acc, c) => acc + (c.value || 0), 0);
+    const sum = percentageCoupons.reduce(
+      (acc, c) => acc + (Number(c.value) || 0),
+      0,
+    );
     // Sem `Math.round`: um cupom só de 12,5% tem média 12,5%, igual ao cartão dele.
     return sum / percentageCoupons.length;
   })();
@@ -733,7 +738,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 className="cupons-lista grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3"
               >
                 {coupons.map((coupon) => {
-                  const rotulo = rotuloDoCupom(coupon);
+                  const rotulo = rotuloDo(coupon);
                   const aberto = Boolean(detalhesAbertos[coupon.id]);
                   const excluirDesabilitado =
                     isOffline || exclusoesEmVoo.has(coupon.id);

@@ -3219,14 +3219,12 @@ const AdminProductCard = memo(function AdminProductCard({
         estoquePrincipal > 0 ? receitaPrincipal / estoquePrincipal : null;
     }
     const margin =
-      !hasCost || product.variantsUnavailable || precoMedioDaMargem === null
+      !hasCost ||
+      product.variantsUnavailable ||
+      precoMedioDaMargem === null ||
+      !(precoMedioDaMargem > 0)
         ? null
-        : precoMedioDaMargem > 0
-          ? ((precoMedioDaMargem - product.costPrice) / precoMedioDaMargem) *
-            100
-          : variantesAtivas.length > 0
-            ? null
-            : 0;
+        : ((precoMedioDaMargem - product.costPrice) / precoMedioDaMargem) * 100;
     // Lucro sobre o custo usa o mesmo preço da margem, para os dois não se contradizerem.
     const roi =
       !temCustoPositivo ||
@@ -3278,8 +3276,8 @@ const AdminProductCard = memo(function AdminProductCard({
                 <Badge className={cn("produto-status", classeDoEstado)}>
                   {estado}
                 </Badge>
-                {estoqueBaixo && " "}
-                {estoqueBaixo && (
+                {estoqueBaixo && estado !== "Esgotado" && " "}
+                {estoqueBaixo && estado !== "Esgotado" && (
                   <Badge
                     className={cn(
                       "produto-status text-[11px]",

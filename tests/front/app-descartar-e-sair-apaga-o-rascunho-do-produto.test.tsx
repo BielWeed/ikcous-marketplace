@@ -528,6 +528,17 @@ describe("Descartar e Sair apaga o rascunho do produto que ela está deixando", 
     await act(async () => publicar!.click());
     expect(addProduct).toHaveBeenCalledTimes(1);
 
+    // O navegador de teste entrega o Voltar com atraso: sem esperar o
+    // popstate, ele chegaria depois do toque em "Pedidos" e contaria como um
+    // segundo Voltar (que fecha o aviso, de propósito).
+    let popstateTratado = false;
+    globalThis.addEventListener(
+      "popstate",
+      () => {
+        popstateTratado = true;
+      },
+      { once: true },
+    );
     try {
       await act(async () => globalThis.history.back());
       await esperarAte(
@@ -545,6 +556,7 @@ describe("Descartar e Sair apaga o rascunho do produto que ela está deixando", 
         encerrarEnvio(new Error("Envio de teste interrompido")),
       );
     }
+    await esperarAte(() => popstateTratado);
     await clicar("tocar-pedidos");
 
     expect(container?.textContent).toContain("Alterações Não Salvas");

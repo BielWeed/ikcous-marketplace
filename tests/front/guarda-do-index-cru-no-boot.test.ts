@@ -67,6 +67,9 @@ describe("buildIdentity: guarda da página crua", () => {
     expect(document.getElementById("root")?.textContent).toContain(
       "Loja em manutenção",
     );
+    const link = document.querySelector("#root a");
+    expect(link?.textContent).toBe("Tentar novamente");
+    expect(link?.getAttribute("href")).toBe("");
   });
 
   it("produção + rota do app sem ficha: também vai para / (nunca sobe com o banco assado)", async () => {
