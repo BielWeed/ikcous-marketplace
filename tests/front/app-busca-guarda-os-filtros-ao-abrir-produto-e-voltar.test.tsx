@@ -531,6 +531,22 @@ describe("A busca (/search) guarda categoria e ordem ao abrir um produto e volta
     }
   };
 
+  const recarregar = async () => {
+    // Mesmo cuidado do afterEach: drena o timer de 350 ms antes de desmontar.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    const antiga = raiz;
+    await act(async () => {
+      antiga?.unmount();
+    });
+    container?.remove();
+    container = document.createElement("div");
+    document.body.append(container);
+    raiz = createRoot(container);
+    await abrir();
+  };
+
   it("abrir a busca direto, filtrar, abrir um produto e voltar: categoria e ordem continuam", async () => {
     globalThis.history.replaceState(null, "", "/search");
     await abrir();
@@ -619,5 +635,142 @@ describe("A busca (/search) guarda categoria e ordem ao abrir um produto e volta
     await clicar("ir-busca");
 
     expect(filtrosNaBusca()).toBe(JSON.stringify(FILTROS_ESCOLHIDOS));
+  });
+
+  it("recarregar em /search (mesmo sem sair da tela) devolve termo, filtros, ordem e quantidade carregada", async () => {
+    await abrir();
+    await clicar("ir-busca");
+    expect(existe("busca")).toBe(true);
+
+    await clicar("digitar-termo");
+    await clicar("escolher-filtros");
+    await clicar("carregar-mais");
+
+    expect(globalThis.history.state?.busca).toEqual({
+      termo: "bolsa",
+      filtros: FILTROS_ESCOLHIDOS,
+      quantidade: { termo: "bolsa", quantidade: 48 },
+    });
+
+    await recarregar();
+
+    expect(existe("busca")).toBe(true);
+    expect(filtrosNaBusca()).toBe(JSON.stringify(FILTROS_ESCOLHIDOS));
+    const busca = container?.querySelector('[data-testid="busca"]');
+    expect(busca?.getAttribute("data-termo")).toBe("bolsa");
+    expect(busca?.getAttribute("data-quantidade")).toBe("48");
+  });
+
+  it.each<[string, unknown]>([
+    ["primitivo", "estado-invalido"],
+    ["busca não-objeto", { view: "search", busca: "corrompido" }],
+    ["termo não-texto", { view: "search", busca: { termo: 123 } }],
+    [
+      "ordem desconhecida",
+      {
+        view: "search",
+        busca: {
+          termo: "bolsa",
+          filtros: {
+            category: "Acessórios",
+            minPrice: "",
+            maxPrice: "",
+            sort: "invalida",
+          },
+          quantidade: null,
+        },
+      },
+    ],
+    [
+      "preço negativo",
+      {
+        view: "search",
+        busca: {
+          termo: "bolsa",
+          filtros: {
+            category: "Acessórios",
+            minPrice: -5,
+            maxPrice: "",
+            sort: "price_asc",
+          },
+          quantidade: null,
+        },
+      },
+    ],
+    [
+      "quantidade zero",
+      {
+        view: "search",
+        busca: {
+          termo: "bolsa",
+          filtros: null,
+          quantidade: { termo: "bolsa", quantidade: 0 },
+        },
+      },
+    ],
+    [
+      "quantidade inválida",
+      {
+        view: "search",
+        busca: {
+          termo: "bolsa",
+          filtros: null,
+          quantidade: { termo: "bolsa", quantidade: Number.NaN },
+        },
+      },
+    ],
+  ])(
+    "recarregar em /search com history.state inválido (%s) ignora e abre busca vazia",
+    async (_rotulo, estadoInvalido) => {
+      globalThis.history.replaceState(estadoInvalido, "", "/search");
+      await abrir();
+
+      expect(existe("busca")).toBe(true);
+      const busca = container?.querySelector('[data-testid="busca"]');
+      expect(busca?.getAttribute("data-termo")).toBe("");
+      expect(filtrosNaBusca()).toBe("padrao");
+      expect(busca?.getAttribute("data-quantidade")).toBeNull();
+    },
+  );
+
+  it("cada mudança já é guardada no histórico, sem esperar as outras: só o termo, só os filtros", async () => {
+    await abrir();
+    await clicar("ir-busca");
+    expect(existe("busca")).toBe(true);
+
+    await clicar("digitar-termo");
+    expect(globalThis.history.state?.busca).toEqual({
+      termo: "bolsa",
+      filtros: null,
+      quantidade: null,
+    });
+
+    await clicar("escolher-filtros");
+    expect(globalThis.history.state?.busca).toEqual({
+      termo: "bolsa",
+      filtros: FILTROS_ESCOLHIDOS,
+      quantidade: null,
+    });
+  });
+
+  it("abrir e usar /search com history.state indisponível não quebra e abre busca vazia", async () => {
+    globalThis.history.replaceState(null, "", "/search");
+    vi.spyOn(globalThis.history, "state", "get").mockImplementation(() => {
+      throw new Error("history.state indisponível");
+    });
+    vi.spyOn(globalThis.history, "replaceState").mockImplementation(() => {
+      throw new Error("replaceState indisponível");
+    });
+
+    await abrir();
+
+    expect(existe("busca")).toBe(true);
+    expect(filtrosNaBusca()).toBe("padrao");
+    await clicar("digitar-termo");
+    await clicar("escolher-filtros");
+    await clicar("carregar-mais");
+
+    const busca = container?.querySelector('[data-testid="busca"]');
+    expect(busca?.getAttribute("data-termo")).toBe("bolsa");
   });
 });

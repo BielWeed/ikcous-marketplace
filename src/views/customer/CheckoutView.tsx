@@ -7428,7 +7428,9 @@ export function CheckoutViewDaConta({
     return (
       <div className="pb-customer mx-auto min-h-dvh w-full max-w-md space-y-4 bg-gray-50/10 px-3.5 pt-4 lg:min-h-0">
         <h1 className="text-lg font-bold text-foreground">
-          Como você quer pagar este pedido?
+          {onlineLigado
+            ? "Como você quer pagar este pedido?"
+            : "Pagamento pelo app pausado"}
         </h1>
         {/* `role="alert"`, não `status`: o aviso nasce JUNTO com a troca
             de tela, já preenchido — uma região `status` montada cheia não é
@@ -7438,9 +7440,11 @@ export function CheckoutViewDaConta({
             {avisoDaRetomada}
           </p>
         )}
-        <p className="text-sm text-muted-foreground">
-          Nada é cobrado até você escolher e confirmar o pagamento.
-        </p>
+        {onlineLigado && (
+          <p className="text-sm text-muted-foreground">
+            Nada é cobrado até você escolher e confirmar o pagamento.
+          </p>
+        )}
         {!onlineLigado ? (
           <>
             <p role="alert" className="text-sm font-medium text-amber-800">
@@ -7455,6 +7459,13 @@ export function CheckoutViewDaConta({
                 Falar com a loja
               </BotaoWhatsapp>
             )}
+            <Button
+              onClick={() => onNavigate("orders")}
+              variant="outline"
+              className="w-full rounded-xl"
+            >
+              Ver meus pedidos
+            </Button>
           </>
         ) : (
           <>

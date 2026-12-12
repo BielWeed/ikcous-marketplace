@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { modoManutencao } from "@/config/configuracaoDaLoja";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useHaCamadaAberta } from "@/hooks/useHaCamadaAberta";
 import {
@@ -165,6 +166,7 @@ export function AvisoWhatsappGoogle({
   const emCurso = useRef(false);
   const elegivel =
     habilitado &&
+    !modoManutencao() &&
     !checkout &&
     !!user &&
     !!profile &&

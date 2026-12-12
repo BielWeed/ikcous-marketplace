@@ -1165,11 +1165,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     if (!salvo) return pedido;
     const atual = pedido.trackingCode || undefined;
     const codigo = salvo.codigo || undefined;
-    if (atual !== salvo.baseDaLista && atual !== codigo) {
+    if (atual === codigo || atual !== salvo.baseDaLista) {
       rastreioSalvoNaFichaRef.current.delete(pedido.id);
       return pedido;
     }
-    return atual === codigo ? pedido : { ...pedido, trackingCode: codigo };
+    return { ...pedido, trackingCode: codigo };
   }, []);
   const aoSalvarRastreioNaFicha = useCallback(
     (orderId: string, trackingCode: string) => {

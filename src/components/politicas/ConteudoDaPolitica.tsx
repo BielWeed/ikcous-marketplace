@@ -1,6 +1,7 @@
 import { Mail, MapPin, RefreshCw } from "lucide-react";
 import { useMemo } from "react";
 
+import { AvisoDadosDaLojaIndisponiveis } from "@/components/ui/custom/AvisoDadosDaLojaIndisponiveis";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useStore } from "@/contexts/StoreContext";
 import { usePoliticaDeTrocasDaLoja } from "@/hooks/usePoliticaDeTrocasDaLoja";
@@ -128,7 +129,7 @@ export function ConteudoDaPolitica({
  * de apontar para um canal que não existe.
  */
 function ContatoDaLoja() {
-  const { config } = useStore();
+  const { config, configIndisponivel, refresh } = useStore();
   const nome = nomeDaLoja(config);
   const temWhatsapp = lojaTemWhatsapp(config.whatsappNumber);
   const endereco = config.storeAddress?.trim() || "";
@@ -173,11 +174,22 @@ function ContatoDaLoja() {
           <span className="min-w-0 break-words">{endereco}</span>
         </p>
       )}
-      {!temWhatsapp && !endereco && !email && (
-        <p className="text-sm text-muted-foreground">
-          A loja ainda não cadastrou um contato neste app. Procure a loja pelos
-          canais em que você a conheceu.
-        </p>
+      {configIndisponivel ? (
+        <AvisoDadosDaLojaIndisponiveis
+          semBorda
+          onTentarDeNovo={() => {
+            void refresh?.({ onlyConfig: true });
+          }}
+        />
+      ) : (
+        !temWhatsapp &&
+        !endereco &&
+        !email && (
+          <p className="text-sm text-muted-foreground">
+            A loja ainda não cadastrou um contato neste app. Procure a loja
+            pelos canais em que você a conheceu.
+          </p>
+        )
       )}
     </section>
   );

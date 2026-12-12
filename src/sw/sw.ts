@@ -192,7 +192,9 @@ function ehPagina(caminho: string): boolean {
 }
 
 /** Prefere o cache desta versão antes de cair para a varredura global (que
- * pode encontrar uma cópia de versão anterior enquanto ela ainda existe). */
+ * pode encontrar uma cópia de versão anterior enquanto ela ainda existe).
+ * Em falha de leitura do cache, trata como "não achou" (`undefined`) para
+ * deixar o chamador cair na rede. */
 function matchPreferindoAtual(
   alvo: Request | string,
   opcoes?: CacheQueryOptions,
@@ -202,7 +204,11 @@ function matchPreferindoAtual(
     .then(
       (atual) =>
         atual ?? (opcoes ? caches.match(alvo, opcoes) : caches.match(alvo)),
-    );
+    )
+    .catch((err) => {
+      console.warn("[SW] Falha ao ler do cache:", err);
+      return undefined;
+    });
 }
 
 function ehParametroEfemero(
@@ -959,26 +965,32 @@ async function paginaSemInternet(): Promise<Response | null> {
 /**
  * A melhor página GUARDADA para abrir quando a rede não entregou: a da própria
  * rota, depois o `/index.html` e a `/` — esses dois só com a ficha da loja
- * (`respostaTemFichaDaLoja`). Devolve `null` quando nada serve; quem chama
- * decide o que fazer sem página (página "sem internet" ou continuar esperando).
+ * (`respostaTemFichaDaLoja`). Devolve `null` quando nada serve ou o cache não
+ * responde; quem chama decide o que fazer sem página (página "sem internet" ou
+ * continuar esperando). Nunca rejeita.
  */
 async function paginaGuardadaParaNavegacao(
   request: Request,
 ): Promise<Response | null> {
-  const chave = chaveDeNavegacao(request);
-  const exata = await matchPreferindoAtual(chave, { ignoreVary: true });
-  if (exata) return exata;
-  const indice =
-    (await caches.match("/index.html", {
-      cacheName: CACHE_NAME,
-      ignoreVary: true,
-    })) ??
-    (await caches.match("/index.html")) ??
-    (await caches.match("/index.html", { ignoreVary: true }));
-  if (indice && (await respostaTemFichaDaLoja(indice))) return indice;
-  const raiz = await matchPreferindoAtual("/", { ignoreVary: true });
-  if (raiz && (await respostaTemFichaDaLoja(raiz))) return raiz;
-  return null;
+  try {
+    const chave = chaveDeNavegacao(request);
+    const exata = await matchPreferindoAtual(chave, { ignoreVary: true });
+    if (exata) return exata;
+    const indice =
+      (await caches.match("/index.html", {
+        cacheName: CACHE_NAME,
+        ignoreVary: true,
+      })) ??
+      (await caches.match("/index.html")) ??
+      (await caches.match("/index.html", { ignoreVary: true }));
+    if (indice && (await respostaTemFichaDaLoja(indice))) return indice;
+    const raiz = await matchPreferindoAtual("/", { ignoreVary: true });
+    if (raiz && (await respostaTemFichaDaLoja(raiz))) return raiz;
+    return null;
+  } catch (e) {
+    console.warn("[SW] Falha ao ler a página guardada do cache:", e);
+    return null;
+  }
 }
 
 /**
@@ -1169,7 +1181,11 @@ sw.addEventListener("fetch", (event: any) => {
     // ou `Sec-Fetch-*` sob `Vary` do porteiro (Cache Storage já é por origem).
     const paginaExata = caches
       .match(chaveNav, { cacheName: CACHE_NAME, ignoreVary: true })
-      .then((atual) => atual ?? caches.match(chaveNav, { ignoreVary: true }));
+      .then((atual) => atual ?? caches.match(chaveNav, { ignoreVary: true }))
+      .catch((err) => {
+        console.warn("[SW] Falha ao ler a página do cache:", err);
+        return undefined;
+      });
     event.respondWith(
       paginaExata.then((cached) => {
         if (cached) {
@@ -1340,8 +1356,8 @@ sw.addEventListener("fetch", (event: any) => {
     if (!ehArquivoPublicoDoStorage(url)) return;
     if (event.request.headers.has("authorization")) return;
 
-    event.respondWith(
-      caches.open(IMAGE_CACHE_NAME).then((cache) => {
+    const respostaDaFoto = caches.open(IMAGE_CACHE_NAME).then(
+      (cache) => {
         // Gaveta contém apenas arquivos públicos do Storage sem Authorization
         // neste aparelho: `ignoreVary` evita MISS sob `Vary: Accept` entre
         // `WARM_CACHE` e o header `Accept` próprio de cada navegador em `<img>`,
@@ -1349,6 +1365,10 @@ sw.addEventListener("fetch", (event: any) => {
         const chaveFoto = new Request(event.request.url);
         return cache
           .match(chaveFoto, { ignoreVary: true })
+          .catch((err) => {
+            console.warn("[SW] Failed to read Supabase image cache:", err);
+            return undefined;
+          })
           .then((cachedResponse) => {
             if (
               cachedResponse &&
@@ -1391,8 +1411,13 @@ sw.addEventListener("fetch", (event: any) => {
             }
             return cachedResponse || fetchPromise;
           });
-      }),
+      },
+      (err) => {
+        console.warn("[SW] Failed to open Supabase image cache:", err);
+        return buscarFotoDoStorage(event.request);
+      },
     );
+    event.respondWith(respostaDaFoto);
     return;
   }
 

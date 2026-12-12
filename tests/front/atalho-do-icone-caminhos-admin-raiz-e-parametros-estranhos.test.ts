@@ -36,7 +36,7 @@ describe("atalho do ícone — caminhos do painel, raiz e parâmetros estranhos"
   const origem = () => globalThis.location.origin;
 
   function ligar() {
-    const navegar = vi.fn<(view: string) => void>();
+    const navegar = vi.fn();
     desinstalar = instalarConsumidorDoAtalhoDoIcone({ navegar });
     return navegar;
   }
@@ -64,19 +64,25 @@ describe("atalho do ícone — caminhos do painel, raiz e parâmetros estranhos"
     const navegar = ligar();
     consumidor?.({ targetURL: `${origem()}/` });
     expect(navegar).toHaveBeenCalledTimes(1);
-    expect(navegar).toHaveBeenCalledWith("home");
+    expect(navegar).toHaveBeenCalledWith("home", undefined, {
+      category: "Todas",
+    });
   });
 
   it("barra dupla (//) também cai na Home", () => {
     const navegar = ligar();
     consumidor?.({ targetURL: `${origem()}//` });
-    expect(navegar).toHaveBeenCalledWith("home");
+    expect(navegar).toHaveBeenCalledWith("home", undefined, {
+      category: "Todas",
+    });
   });
 
   it("a raiz com outra consulta que não é a do ícone também é a Home", () => {
     const navegar = ligar();
     consumidor?.({ targetURL: `${origem()}/?source=outra` });
-    expect(navegar).toHaveBeenCalledWith("home");
+    expect(navegar).toHaveBeenCalledWith("home", undefined, {
+      category: "Todas",
+    });
   });
 
   it("a raiz quando o app já está na Home não navega", () => {

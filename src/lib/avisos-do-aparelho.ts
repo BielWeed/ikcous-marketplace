@@ -3,6 +3,8 @@
 // aqui, em função pura, para a tela só desenhar e para a tabela de casos ficar
 // presa em teste.
 
+import { localStorageSeguro } from "./armazenamento-seguro";
+
 /** Chave do "Agora não" — vale para ESTE aparelho (é ele que não recebe). */
 export const CHAVE_DO_ADIAMENTO_DOS_AVISOS =
   "ikcous_admin_avisos_do_aparelho_adiado_ate";
@@ -177,10 +179,13 @@ export function adiarOsAvisos(agora: number): number {
 export function esquecerAdiamentoDosAvisos(): void {
   try {
     localStorage.removeItem(CHAVE_DO_ADIAMENTO_DOS_AVISOS);
-    localStorage.removeItem(CHAVE_DO_ADIAMENTO_DO_CONVITE);
   } catch {
     // Sem armazenamento (ou sem `window`) não há adiamento a esquecer.
   }
+  // O convite grava pelo armazenamento seguro, que guarda o "Agora não" só em
+  // memória quando o aparelho recusa a gravação (cheio ou bloqueado): esquecer
+  // tem de apagar de lá também, senão a próxima conta herda o adiamento.
+  localStorageSeguro().removeItem(CHAVE_DO_ADIAMENTO_DO_CONVITE);
 }
 
 export function adiamentoEstaValendo(

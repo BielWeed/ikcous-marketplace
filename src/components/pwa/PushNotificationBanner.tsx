@@ -1,6 +1,7 @@
 import { useStore } from "@/contexts/StoreContext";
 import { useHaCamadaAberta } from "@/hooks/useHaCamadaAberta";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
+import { localStorageSeguro } from "@/lib/armazenamento-seguro";
 import {
   CHAVE_DO_ADIAMENTO_DO_CONVITE,
   adiamentoEstaValendo,
@@ -131,7 +132,7 @@ export function PushNotificationBanner({
 
     // 4. Verificar se a cliente dispensou nos ultimos 7 dias
     try {
-      const dismissedUntil = localStorage.getItem(DISMISS_KEY);
+      const dismissedUntil = localStorageSeguro().getItem(DISMISS_KEY);
       if (
         dismissedUntil &&
         adiamentoEstaValendo(Number.parseInt(dismissedUntil, 10), Date.now())
@@ -163,7 +164,7 @@ export function PushNotificationBanner({
     setIsVisible(false);
     try {
       const nextDismiss = Date.now() + DISMISS_DURATION_MS;
-      localStorage.setItem(DISMISS_KEY, nextDismiss.toString());
+      localStorageSeguro().setItem(DISMISS_KEY, nextDismiss.toString());
     } catch {
       // Ignorar erros de storage
     }

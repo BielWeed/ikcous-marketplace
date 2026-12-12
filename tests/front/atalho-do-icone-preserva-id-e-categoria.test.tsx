@@ -430,6 +430,26 @@ describe("atalho-do-icone — unidade: preserva id e category e só ignora quand
     expect(navegar).not.toHaveBeenCalled();
   });
 
+  it("já na vitrine sem filtro, / continua ignorado", () => {
+    globalThis.history.replaceState(null, "", "/");
+    const navegar = ligar();
+    consumidor?.({ targetURL: `${origem()}/` });
+    expect(navegar).not.toHaveBeenCalled();
+  });
+
+  it.each(["/", "/?category=Todas"])(
+    "fora da vitrine (/cart), link %s navega para a Home pedindo 'Todas'",
+    (destino) => {
+      globalThis.history.replaceState(null, "", "/cart");
+      const navegar = ligar();
+      consumidor?.({ targetURL: `${origem()}${destino}` });
+      expect(navegar).toHaveBeenCalledTimes(1);
+      expect(navegar).toHaveBeenCalledWith("home", undefined, {
+        category: "Todas",
+      });
+    },
+  );
+
   it("tela que não aceita id ignora ?id= na comparação e na chamada", () => {
     globalThis.history.replaceState(null, "", "/cart");
     const navegar = ligar();
@@ -593,6 +613,34 @@ describe("atalho-do-icone + App — integração e guardas de checkout/formulár
       "/?category=Bebidas",
     );
   });
+
+  it.each(["/", "/?category=Todas"])(
+    "vindo de /cart após filtrar Bebidas, link %s limpa a categoria para Todas e volta para /",
+    async (destino) => {
+      await abrirEm("/?category=Bebidas");
+      expect(
+        container
+          ?.querySelector('[data-testid="home"]')
+          ?.getAttribute("data-categoria"),
+      ).toBe("Bebidas");
+
+      await entregarLink("/cart");
+      expect(globalThis.location.pathname + globalThis.location.search).toBe(
+        "/cart",
+      );
+
+      await entregarLink(destino);
+
+      expect(
+        container
+          ?.querySelector('[data-testid="home"]')
+          ?.getAttribute("data-categoria"),
+      ).toBe("Todas");
+      expect(globalThis.location.pathname + globalThis.location.search).toBe(
+        "/",
+      );
+    },
+  );
 
   it("com envio do checkout em curso, link externo para /?category=Bebidas NÃO interrompe o checkout", async () => {
     await abrirEm("/checkout");

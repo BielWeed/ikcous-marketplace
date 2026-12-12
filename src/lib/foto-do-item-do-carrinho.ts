@@ -1,4 +1,4 @@
-import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
+import { ehMarcadorDeFoto, soFotosReais } from "@/lib/foto-do-produto";
 import type { CartItem } from "@/types";
 import { criarEixosDaVariacao, eixoEhCor } from "@/utils/eixos-da-variacao";
 
@@ -45,7 +45,7 @@ export function capaDeReservaDoItem(
   item: CartItem,
   fotoDaLinha: string | undefined,
 ): string | undefined {
-  const capa = item.product.images?.[0];
+  const capa = soFotosReais(item.product.images)[0];
   if (
     capa?.trim() &&
     capa.trim() !== fotoDaLinha?.trim() &&

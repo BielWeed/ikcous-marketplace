@@ -1029,8 +1029,9 @@ export function StoreProvider({
           );
         }
         // Fallback to let UI load from network instead of hanging on loader
-        setIsLoaded(true);
-        setLoadingProducts(true);
+        if (!cancelled) {
+          setIsLoaded(true);
+        }
       }
     };
     loadFromVault();

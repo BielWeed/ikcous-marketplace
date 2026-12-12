@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { useDevolucaoAdmin } from "@/hooks/useDevolucoesAdmin";
 import { useItensDaDevolucaoQueEsperamTamanho } from "@/hooks/usePecasSemTamanho";
 import { useItensDeProdutoExcluido } from "@/hooks/useProdutosExcluidosDaDevolucao";
@@ -267,6 +268,7 @@ export function DetalheDaDevolucao({
             <ReembolsoDaDevolucao
               detalhe={detalhe}
               aoMudar={() => {
+                clearAnalyticsCache();
                 void ficha.recarregar();
                 onMudou();
               }}

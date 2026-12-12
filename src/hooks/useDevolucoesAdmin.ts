@@ -1002,6 +1002,9 @@ export function useDevolucaoAdmin(
                 toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
               }
             }
+            // A conclusão do reembolso muda estoque e lucro: limpa o cache de
+            // novo depois da chamada ao Mercado Pago.
+            clearAnalyticsCache();
             if (ehAcaoAtual()) await relerFicha();
           } else if (r.reembolso_manual && origemSaida !== undefined) {
             toast.success(

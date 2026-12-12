@@ -101,6 +101,7 @@ const MINIMO_ENTRE_RETOMADAS_MS = 3000;
 
 interface InstanciaDoHook {
   receber: (lista: Category[]) => void;
+  definirErro: (valor: boolean) => void;
   buscar: () => Promise<void>;
 }
 
@@ -108,7 +109,15 @@ const instanciasMontadas = new Set<InstanciaDoHook>();
 let tentativasAutomaticas = 0;
 let timerDaNovaTentativa: ReturnType<typeof setTimeout> | null = null;
 let falhouSemNadaNaTela = false;
+let erroSemCategorias = false;
 let ultimaConsultaEm = 0;
+
+function atualizarErro(valor: boolean) {
+  erroSemCategorias = valor;
+  for (const instancia of instanciasMontadas) {
+    instancia.definirErro(valor);
+  }
+}
 
 function cancelarNovaTentativa() {
   if (timerDaNovaTentativa) {
@@ -150,6 +159,7 @@ function retomarSeAindaFalta() {
   if (Date.now() - ultimaConsultaEm < MINIMO_ENTRE_RETOMADAS_MS) return;
   cancelarNovaTentativa();
   tentativasAutomaticas = 0;
+  atualizarErro(false);
   void consultarPelaPrimeiraInstancia();
 }
 
@@ -168,6 +178,7 @@ function removerInstancia(instancia: InstanciaDoHook) {
     document.removeEventListener("visibilitychange", retomarSeAindaFalta);
     cancelarNovaTentativa();
     tentativasAutomaticas = 0;
+    erroSemCategorias = false;
   }
 }
 
@@ -183,6 +194,7 @@ export function useCategories() {
     globalCategoriesCache || [],
   );
   const [isLoading, setIsLoading] = useState(!globalCategoriesCache);
+  const [erro, setErro] = useState(erroSemCategorias);
 
   // Persist to DataVault (non-blocking helper)
   const persistToVault = useCallback((items: Category[]) => {
@@ -221,6 +233,10 @@ export function useCategories() {
           // A rede pode ter respondido enquanto o disco estava lendo (vazio também vale).
           if (cached.length > 0 && !cancelled && !globalCategoriesCache) {
             globalCategoriesCache = cached;
+            falhouSemNadaNaTela = false;
+            tentativasAutomaticas = 0;
+            cancelarNovaTentativa();
+            atualizarErro(false);
             setCategories(cached);
             setIsLoading(false);
           }
@@ -254,6 +270,10 @@ export function useCategories() {
       const geracao = ++geracaoDaLeitura;
       try {
         if (!isSilent) {
+          // Releitura explícita (ex.: "Tentar de novo") religa o fôlego do zero.
+          cancelarNovaTentativa();
+          tentativasAutomaticas = 0;
+          atualizarErro(false);
           setIsLoading(true);
         }
 
@@ -327,6 +347,7 @@ export function useCategories() {
             falhouSemNadaNaTela = false;
             tentativasAutomaticas = 0;
             cancelarNovaTentativa();
+            atualizarErro(false);
             persistToVault(adaptedCategories);
             return adaptedCategories;
           } catch (error) {
@@ -339,6 +360,13 @@ export function useCategories() {
         categoriesFetchPromise = queryPromise;
         const data = await queryPromise;
         setCategories(data);
+        // Só a releitura explícita (primeira carga, "Tentar de novo") entrega a
+        // lista às outras telas montadas: as releituras silenciosas já são feitas
+        // por cada tela, e entregar a delas por cima apagaria uma categoria
+        // provisória que outra tela ainda está criando.
+        if (!isSilent) {
+          for (const instancia of instanciasMontadas) instancia.receber(data);
+        }
       } catch (error) {
         console.error("Error fetching categories:", error);
         // Sem nada na tela, ainda há nova tentativa automática? Então o aviso
@@ -349,6 +377,7 @@ export function useCategories() {
         // A frase é o `id`: duas telas que aguardaram a MESMA consulta que falhou
         // mostram UM aviso.
         if (!vaiTentarDeNovo) {
+          if (falhouSemNadaNaTela) atualizarErro(true);
           const frase = "Erro ao carregar categorias";
           toast.error(frase, { id: frase });
         }
@@ -368,6 +397,7 @@ export function useCategories() {
         setCategories(lista);
         setIsLoading(false);
       },
+      definirErro: setErro,
       buscar: () => fetchCategories(true),
     };
     registrarInstancia(instancia);
@@ -781,6 +811,7 @@ export function useCategories() {
   return {
     categories,
     isLoading,
+    erro: erro && categories.length === 0,
     fetchCategories,
     addCategory,
     updateCategory,

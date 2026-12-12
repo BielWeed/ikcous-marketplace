@@ -2,6 +2,7 @@ import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
 import { IconeDaCategoria, iconeDaCategoria } from "@/lib/icones-de-categoria";
 import type { Category } from "@/types";
 import { haptic } from "@/utils/haptic";
+import { RotateCw } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 
 interface CategoryFilterProps {
@@ -10,12 +11,18 @@ interface CategoryFilterProps {
   onCategoryChange: (category: string) => void;
   isLoading?: boolean;
   vertical?: boolean;
+  erro?: boolean;
+  onTentarDeNovo?: () => void;
 }
 
 // Mesma altura de 80px nos estados vazio, carregando e pronto: o catálogo não salta.
 // Com 68px cabem ~5 categorias e meia em 390px; a próxima cortada indica rolagem.
 const FAIXA =
   "scrollbar-hide flex w-full min-w-0 gap-0 overflow-x-auto overscroll-x-contain px-1 py-1";
+const BOTAO_TENTAR =
+  "my-auto ml-2 inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/50 dark:focus-visible:ring-white/70 lg:my-0 lg:ml-0 lg:w-full lg:justify-start lg:gap-2 lg:rounded-[10px] lg:px-2.5 lg:py-2";
+const ICONE_TENTAR = "flex size-3.5 shrink-0 items-center justify-center";
+const SVG_TENTAR = "size-3.5";
 
 export const CategoryFilter = memo(function CategoryFilter({
   categories,
@@ -23,6 +30,8 @@ export const CategoryFilter = memo(function CategoryFilter({
   onCategoryChange,
   isLoading,
   vertical = false,
+  erro = false,
+  onTentarDeNovo,
 }: CategoryFilterProps) {
   // Sem ícone salvo na categoria, o do catálogo que combina com o nome (chega depois; antes vale o de sempre).
   const pelosNomes = useIconesPeloNome(categories, !isLoading);
@@ -74,6 +83,9 @@ export const CategoryFilter = memo(function CategoryFilter({
     { id: "all", name: "Todas", icone: "todas", iconeForma: null },
     ...categories.filter((c) => c.isActive),
   ];
+  const mostrarTentarDeNovo = Boolean(
+    erro && onTentarDeNovo && allCategories.length === 1,
+  );
   return (
     <div className="flex w-full items-center">
       <div ref={faixaRef} data-home-lista-categorias="" className={FAIXA}>
@@ -121,6 +133,21 @@ export const CategoryFilter = memo(function CategoryFilter({
             </button>
           );
         })}
+        {mostrarTentarDeNovo && (
+          <button
+            type="button"
+            onClick={() => {
+              haptic.light();
+              onTentarDeNovo?.();
+            }}
+            className={BOTAO_TENTAR}
+          >
+            <span className={ICONE_TENTAR}>
+              <RotateCw aria-hidden="true" className={SVG_TENTAR} />
+            </span>
+            <span>Tentar de novo</span>
+          </button>
+        )}
       </div>
     </div>
   );

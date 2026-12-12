@@ -672,6 +672,123 @@ const limparEstadoDoHistorico = (
   return id ? { ...resto, view, id } : { ...resto, view };
 };
 
+const ORDENS_DA_BUSCA: ReadonlySet<string> = new Set([
+  "price_asc",
+  "price_desc",
+  "name_asc",
+  "newest",
+]);
+
+interface EstadoDaBuscaNoHistorico {
+  termo: string;
+  filtros: FiltrosDaBusca | null;
+  quantidade: QuantidadeDaBusca | null;
+}
+
+const lerEstadoDoHistoricoSeguro = (): Record<string, unknown> | null => {
+  try {
+    const state = globalThis.history?.state;
+    return state && typeof state === "object" && !Array.isArray(state)
+      ? (state as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const substituirEstadoDoHistoricoSeguro = (
+  estado: Record<string, unknown>,
+): boolean => {
+  try {
+    if (typeof globalThis.history?.replaceState !== "function") return false;
+    globalThis.history.replaceState(estado, "");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const precoDeFiltroValido = (valor: unknown): valor is number | "" =>
+  valor === "" ||
+  (typeof valor === "number" && Number.isFinite(valor) && valor >= 0);
+
+const lerBuscaDoHistorico = (
+  state: unknown,
+): EstadoDaBuscaNoHistorico | null => {
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const bruto = (state as Record<string, unknown>).busca;
+  if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) return null;
+  const registro = bruto as Record<string, unknown>;
+  if (typeof registro.termo !== "string") return null;
+
+  let filtros: FiltrosDaBusca | null = null;
+  if (registro.filtros !== null && registro.filtros !== undefined) {
+    if (
+      typeof registro.filtros !== "object" ||
+      Array.isArray(registro.filtros)
+    ) {
+      return null;
+    }
+    const f = registro.filtros as Record<string, unknown>;
+    if (
+      typeof f.category !== "string" ||
+      !precoDeFiltroValido(f.minPrice) ||
+      !precoDeFiltroValido(f.maxPrice) ||
+      typeof f.sort !== "string" ||
+      !ORDENS_DA_BUSCA.has(f.sort)
+    ) {
+      return null;
+    }
+    filtros = {
+      category: f.category,
+      minPrice: f.minPrice,
+      maxPrice: f.maxPrice,
+      sort: f.sort as FiltrosDaBusca["sort"],
+    };
+  }
+
+  let quantidade: QuantidadeDaBusca | null = null;
+  if (registro.quantidade !== null && registro.quantidade !== undefined) {
+    if (
+      typeof registro.quantidade !== "object" ||
+      Array.isArray(registro.quantidade)
+    ) {
+      return null;
+    }
+    const q = registro.quantidade as Record<string, unknown>;
+    if (
+      typeof q.termo !== "string" ||
+      typeof q.quantidade !== "number" ||
+      !Number.isFinite(q.quantidade) ||
+      q.quantidade <= 0
+    ) {
+      return null;
+    }
+    quantidade = { termo: q.termo, quantidade: q.quantidade };
+  }
+
+  return { termo: registro.termo, filtros, quantidade };
+};
+
+const mesmaBuscaNoHistorico = (
+  a: EstadoDaBuscaNoHistorico | null,
+  b: EstadoDaBuscaNoHistorico,
+): boolean =>
+  a !== null &&
+  a.termo === b.termo &&
+  (a.filtros === null
+    ? b.filtros === null
+    : b.filtros !== null &&
+      a.filtros.category === b.filtros.category &&
+      a.filtros.minPrice === b.filtros.minPrice &&
+      a.filtros.maxPrice === b.filtros.maxPrice &&
+      a.filtros.sort === b.filtros.sort) &&
+  (a.quantidade === null
+    ? b.quantidade === null
+    : b.quantidade !== null &&
+      a.quantidade.termo === b.quantidade.termo &&
+      a.quantidade.quantidade === b.quantidade.quantidade);
+
 const AppBadgeSynchronizer = React.memo(function AppBadgeSynchronizer() {
   const { cartCount } = useCartState();
   const { setBadge, clearBadge } = useAppBadge();
@@ -1084,8 +1201,43 @@ const AppContent = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryRef = useRef(searchQuery);
+  const naTelaDeBuscaRef = useRef(currentView === "search");
+  // Categoria, ordem e faixa de preço da tela /search: ela é desmontada ao abrir
+  // um produto, então os filtros moram aqui (como os da Home) e voltam com a
+  // tela. Ref e não estado: a tela os lê só ao montar, ninguém precisa
+  // redesenhar quando eles mudam. `null` = nada guardado (padrão da busca).
+  const filtrosDaBuscaRef = useRef<FiltrosDaBusca | null>(null);
+  // Quantos resultados a /search já tinha carregado ("rolar para ver mais"):
+  // volta com a tela, para a rolagem guardada cair na lista já comprida.
+  const quantidadeDaBuscaRef = useRef<QuantidadeDaBusca | null>(null);
+  // Mantém a entrada atual de /search no history.state enquanto a cliente está
+  // nela, para sobreviver a recargas (ex.: atualização em segundo plano).
+  const sincronizarBuscaNoHistorico = useCallback(() => {
+    if (!naTelaDeBuscaRef.current) return;
+    if (!/^\/search\/?$/i.test(globalThis.location.pathname)) return;
+    const stateAtual = lerEstadoDoHistoricoSeguro();
+    const buscaAtual: EstadoDaBuscaNoHistorico = {
+      termo: searchQueryRef.current,
+      filtros: filtrosDaBuscaRef.current,
+      quantidade: quantidadeDaBuscaRef.current,
+    };
+    if (mesmaBuscaNoHistorico(lerBuscaDoHistorico(stateAtual), buscaAtual)) {
+      return;
+    }
+    const novoEstado = { ...(stateAtual ?? {}), busca: buscaAtual };
+    if (!substituirEstadoDoHistoricoSeguro(novoEstado)) return;
+    estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+      novoEstado,
+      "search",
+    );
+  }, []);
   useLayoutEffect(() => {
     searchQueryRef.current = searchQuery;
+    naTelaDeBuscaRef.current = currentView === "search";
+    if (currentView === "search") {
+      sincronizarBuscaNoHistorico();
+      return;
+    }
     // Atualiza a própria entrada da Home, inclusive quando a cliente apaga
     // o termo antes de usar Avançar (que não passa por handleNavigate).
     if (currentView !== "home") return;
@@ -1100,24 +1252,21 @@ const AppContent = () => {
         "home",
       );
     }
-  }, [currentView, searchQuery]);
+  }, [currentView, searchQuery, sincronizarBuscaNoHistorico]);
   const [pedidoTodasCategorias, setPedidoTodasCategorias] = useState(0);
-  // Categoria, ordem e faixa de preço da tela /search: ela é desmontada ao abrir
-  // um produto, então os filtros moram aqui (como os da Home) e voltam com a
-  // tela. Ref e não estado: a tela os lê só ao montar, ninguém precisa
-  // redesenhar quando eles mudam. `null` = nada guardado (padrão da busca).
-  const filtrosDaBuscaRef = useRef<FiltrosDaBusca | null>(null);
-  const guardarFiltrosDaBusca = useCallback((filtros: FiltrosDaBusca) => {
-    filtrosDaBuscaRef.current = filtros;
-  }, []);
-  // Quantos resultados a /search já tinha carregado ("rolar para ver mais"):
-  // volta com a tela, para a rolagem guardada cair na lista já comprida.
-  const quantidadeDaBuscaRef = useRef<QuantidadeDaBusca | null>(null);
+  const guardarFiltrosDaBusca = useCallback(
+    (filtros: FiltrosDaBusca) => {
+      filtrosDaBuscaRef.current = filtros;
+      sincronizarBuscaNoHistorico();
+    },
+    [sincronizarBuscaNoHistorico],
+  );
   const guardarQuantidadeDaBusca = useCallback(
     (quantidade: QuantidadeDaBusca) => {
       quantidadeDaBuscaRef.current = quantidade;
+      sincronizarBuscaNoHistorico();
     },
-    [],
+    [sincronizarBuscaNoHistorico],
   );
   const [scrollProgress, setScrollProgress] = useState(0);
   const [isHeaderDocked, setIsHeaderDocked] = useState(false);
@@ -1650,17 +1799,14 @@ const AppContent = () => {
           /^\/search\/?$/i.test(globalThis.location.pathname) &&
           !opts?.substituirEntrada
         ) {
-          globalThis.history.replaceState(
-            {
-              ...globalThis.history.state,
-              busca: {
-                termo: searchQueryRef.current,
-                filtros: filtrosDaBuscaRef.current,
-                quantidade: quantidadeDaBuscaRef.current,
-              },
+          substituirEstadoDoHistoricoSeguro({
+            ...(lerEstadoDoHistoricoSeguro() ?? {}),
+            busca: {
+              termo: searchQueryRef.current,
+              filtros: filtrosDaBuscaRef.current,
+              quantidade: quantidadeDaBuscaRef.current,
             },
-            "",
-          );
+          });
         }
 
         if (isTabToTabAdmin) {
@@ -3009,7 +3155,9 @@ const AppContent = () => {
           setSelectedCategory(categoryParam);
         }
         const queryId = urlParams.get("id");
-        const stateId = globalThis.history.state?.id;
+        const stateIdBruto = lerEstadoDoHistoricoSeguro()?.id;
+        const stateId =
+          typeof stateIdBruto === "string" ? stateIdBruto : undefined;
         let nextSelectedProductId =
           queryId ||
           stateId ||
@@ -3064,7 +3212,7 @@ const AppContent = () => {
           selectedProductIdRef.current === finalSelectedProductId
         ) {
           const estadoAnterior = estadoAtualDoHistoricoRef.current;
-          const estadoNovo = globalThis.history.state;
+          const estadoNovo = lerEstadoDoHistoricoSeguro();
           const mesmaTelaSemCamada =
             origem === "popstate" &&
             !viaBackOverride &&
@@ -3152,6 +3300,9 @@ const AppContent = () => {
               finalSelectedProductId,
             );
             if (origem === "popstate") {
+              if (targetView === "search") {
+                sincronizarBuscaNoHistorico();
+              }
               cancelarPreloadPendente({
                 view: targetView,
                 id: finalSelectedProductId ?? undefined,
@@ -3180,15 +3331,13 @@ const AppContent = () => {
           setIsRouteLoading(false);
         }
 
-        if (origem === "popstate" && targetView === "search") {
-          const busca = globalThis.history.state?.busca as
-            | {
-                termo: string;
-                filtros: FiltrosDaBusca | null;
-                quantidade: QuantidadeDaBusca | null;
-              }
-            | undefined;
+        if (
+          (origem === "popstate" || isInitialMountRef.current) &&
+          targetView === "search"
+        ) {
+          const busca = lerBuscaDoHistorico(lerEstadoDoHistoricoSeguro());
           if (busca) {
+            searchQueryRef.current = busca.termo;
             setSearchQuery(busca.termo);
             filtrosDaBuscaRef.current = busca.filtros;
             quantidadeDaBuscaRef.current = busca.quantidade;
@@ -3308,7 +3457,7 @@ const AppContent = () => {
           );
         }
         estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
-          globalThis.history.state,
+          lerEstadoDoHistoricoSeguro(),
           targetView,
           finalSelectedProductId,
         );
@@ -3477,6 +3626,7 @@ const AppContent = () => {
     selectedProductId,
     saveCurrentScroll,
     cancelarPreloadPendente,
+    sincronizarBuscaNoHistorico,
   ]);
 
   // A busca é limpa quando a cliente TROCA de tela (sair da Home/da busca para

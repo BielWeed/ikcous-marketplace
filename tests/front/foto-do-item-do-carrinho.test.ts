@@ -1,13 +1,17 @@
 // Carrinho e resumo do pedido mostravam SEMPRE a primeira foto do produto, mesmo
 // quando a cliente escolheu uma cor que tem foto própria. O helper puro decide
 // QUAL foto a linha mostra; o tratamento de miniatura/CDN continua nas telas.
-import { fotoDoItemDoCarrinho } from "@/lib/foto-do-item-do-carrinho";
+import {
+  capaDeReservaDoItem,
+  fotoDoItemDoCarrinho,
+} from "@/lib/foto-do-item-do-carrinho";
 import type { CartItem, Product, ProductVariant } from "@/types";
 import { describe, expect, it } from "vitest";
 
 const FOTO_DO_PRODUTO = "https://loja.test/produto.jpg";
 const FOTO_AZUL = "https://loja.test/azul.jpg";
 const FOTO_ROSA = "https://loja.test/rosa.jpg";
+const MARCADOR = "https://placehold.co/400x400?text=Sem+Imagem";
 
 const variacao = (
   id: string,
@@ -129,5 +133,30 @@ describe("fotoDoItemDoCarrinho", () => {
         linha({ ...p, images: undefined } as unknown as Product),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("capaDeReservaDoItem", () => {
+  it("lista [marcador, foto real]: devolve a foto real como capa de reserva", () => {
+    const p = produto([], [MARCADOR, FOTO_DO_PRODUTO]);
+    const item = linha(p);
+    expect(capaDeReservaDoItem(item, MARCADOR)).toBe(FOTO_DO_PRODUTO);
+    expect(capaDeReservaDoItem(item, FOTO_AZUL)).toBe(FOTO_DO_PRODUTO);
+  });
+
+  it("lista [foto real]: inalterado (devolve só quando diferente da primeira escolha)", () => {
+    const p = produto([], [FOTO_DO_PRODUTO]);
+    const item = linha(p);
+    expect(capaDeReservaDoItem(item, FOTO_AZUL)).toBe(FOTO_DO_PRODUTO);
+    expect(capaDeReservaDoItem(item, FOTO_DO_PRODUTO)).toBeUndefined();
+  });
+
+  it("lista só com marcador ou vazia: devolve undefined como hoje", () => {
+    const soMarcador = linha(produto([], [MARCADOR]));
+    expect(capaDeReservaDoItem(soMarcador, MARCADOR)).toBeUndefined();
+    expect(capaDeReservaDoItem(soMarcador, FOTO_AZUL)).toBeUndefined();
+
+    const semFotos = linha(produto([], []));
+    expect(capaDeReservaDoItem(semFotos, FOTO_AZUL)).toBeUndefined();
   });
 });

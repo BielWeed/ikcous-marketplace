@@ -42,6 +42,7 @@ vi.mock("@/hooks/usePushNotifications", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 import { PushNotificationBanner } from "@/components/pwa/PushNotificationBanner";
+import { esquecerDaMemoriaDoLocal } from "@/lib/armazenamento-seguro";
 
 const DISMISS_KEY = "ikcous_push_banner_dismissed_until";
 
@@ -92,6 +93,9 @@ describe("PushNotificationBanner — 'granted' sem inscrição não esconde o co
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // A cópia em memória do armazenamento seguro vive no módulo: sem esquecer,
+    // um "fechar" feito com o armazenamento bloqueado vazaria para o teste seguinte.
+    esquecerDaMemoriaDoLocal(() => true);
     vi.stubGlobal("localStorage", criarLocalStorageFake());
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -130,7 +134,7 @@ describe("PushNotificationBanner — 'granted' sem inscrição não esconde o co
     expect(container.textContent).toContain("Quero Receber!");
   });
 
-  it("armazenamento bloqueado: o convite aparece e pode ser fechado sem memória", () => {
+  it("armazenamento bloqueado: o convite aparece, pode ser fechado e o fechar vale nesta visita", () => {
     const bloquear = vi.fn(() => {
       throw new DOMException("Armazenamento bloqueado", "SecurityError");
     });
@@ -154,11 +158,14 @@ describe("PushNotificationBanner — 'granted' sem inscrição não esconde o co
     expect(bloquear).toHaveBeenCalledTimes(2);
     expect(container.textContent).not.toContain("Quero Receber!");
 
+    // Trocar de tela remonta o convite: o "fechar" ficou na memória da visita
+    // (o disco recusou), então ele não volta a cada tela. Só ao recarregar a
+    // página a memória some.
     act(() => root.unmount());
     root = createRoot(container);
     montar();
     avancarDelayDeExibicao();
-    expect(container.textContent).toContain("Quero Receber!");
+    expect(container.textContent).not.toContain("Quero Receber!");
   });
 
   it("fechar adia exatamente sete dias: oculto antes do prazo e visível no vencimento", () => {
