@@ -2039,49 +2039,54 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [productId, limparRascunhosDoForm]);
 
   useEffect(() => {
-    if (productId) {
-      const loadProduct = async () => {
-        setIsLoading(true);
-        // PAINEL-06: distinguir "não existe" de "não consegui carregar".
-        // Antes: fetchProduct engolia erro de rede e devolvia null —
-        // a view dizia "não encontrado" e expulsava o lojista.
-        let product: ReturnType<typeof fetchProduct> extends Promise<infer T>
-          ? T
-          : never = null;
-        try {
-          product = await fetchProduct(productId);
-        } catch (err) {
-          console.error("[ProductForm] Erro ao carregar produto:", err);
-          toast.error("Erro ao carregar produto. Verifique a conexão.");
-          setIsLoading(false);
-          // B3 da 2a revisao: SEM isto, o formulario vazio renderizava
-          // normalmente — e Salvar com currentProduct null chamava
-          // updateProduct com o objeto inteiro, APAGANDO os dados do
-          // produto real (imagem_urls=[], custo=null, sold=0).
-          // B3: currentProduct ja esta null (produto nao carregou) —
-          // handleSubmit usa currentProduct para decidir update vs insert,
-          // entao um save daqui seria um INSERT vazio, nao um UPDATE
-          // destrutivo. Mas para nao deixar o lojista parado num form que
-          // parece editavel, a tela de erro deve ocupar o render inteiro.
-          return;
-        }
-        if (product) {
-          const productFields = camposDoFormularioDoProduto(product);
-          setFormData(productFields);
-          setInitialData(productFields);
-          setIsPromoActive(!!product.originalPrice);
-          setCurrentProduct(product);
-          versaoDosPrecosRef.current = product.updatedAt;
-          setConflitoDePrecosComGrade(null);
-          salvarAnteriorGravouProdutoRef.current = false;
-        } else {
-          toast.error("Produto não encontrado");
-          onNavigate("admin-products");
-        }
+    if (!productId) return;
+    let ativa = true;
+    const loadProduct = async () => {
+      setIsLoading(true);
+      // PAINEL-06: distinguir "não existe" de "não consegui carregar".
+      // Antes: fetchProduct engolia erro de rede e devolvia null —
+      // a view dizia "não encontrado" e expulsava o lojista.
+      let product: ReturnType<typeof fetchProduct> extends Promise<infer T>
+        ? T
+        : never = null;
+      try {
+        product = await fetchProduct(productId);
+      } catch (err) {
+        if (!ativa) return;
+        console.error("[ProductForm] Erro ao carregar produto:", err);
+        toast.error("Erro ao carregar produto. Verifique a conexão.");
         setIsLoading(false);
-      };
-      loadProduct();
-    }
+        // B3 da 2a revisao: SEM isto, o formulario vazio renderizava
+        // normalmente — e Salvar com currentProduct null chamava
+        // updateProduct com o objeto inteiro, APAGANDO os dados do
+        // produto real (imagem_urls=[], custo=null, sold=0).
+        // B3: currentProduct ja esta null (produto nao carregou) —
+        // handleSubmit usa currentProduct para decidir update vs insert,
+        // entao um save daqui seria um INSERT vazio, nao um UPDATE
+        // destrutivo. Mas para nao deixar o lojista parado num form que
+        // parece editavel, a tela de erro deve ocupar o render inteiro.
+        return;
+      }
+      if (!ativa) return;
+      if (product) {
+        const productFields = camposDoFormularioDoProduto(product);
+        setFormData(productFields);
+        setInitialData(productFields);
+        setIsPromoActive(!!product.originalPrice);
+        setCurrentProduct(product);
+        versaoDosPrecosRef.current = product.updatedAt;
+        setConflitoDePrecosComGrade(null);
+        salvarAnteriorGravouProdutoRef.current = false;
+      } else {
+        toast.error("Produto não encontrado");
+        onNavigate("admin-products");
+      }
+      setIsLoading(false);
+    };
+    void loadProduct();
+    return () => {
+      ativa = false;
+    };
   }, [productId, fetchProduct, onNavigate]);
   // Draft recovery on mount for new products
   useEffect(() => {

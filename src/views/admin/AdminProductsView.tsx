@@ -125,9 +125,11 @@ import {
 } from "@/utils/admin-cache-generation";
 
 let cachedProductsTotal = 0;
+let cachedProductsTotalFilterKey: string | null = null;
 
 registrarLimpadorDeCachesDeAdmin(() => {
   cachedProductsTotal = 0;
+  cachedProductsTotalFilterKey = null;
 });
 
 /** Lucro em reais, igual ao resto do painel: "R$ 300,00" ou, negativo,
@@ -298,6 +300,15 @@ export const AdminProductsView = memo(function AdminProductsView({
   // lista antiga ainda está na tela. Também sai em "Ver todos".
   const [modoEstoqueBaixo, setModoEstoqueBaixo] = useState(false);
   const [estoqueBaixoPronto, setEstoqueBaixoPronto] = useState(false);
+  const chaveDoFiltroAtual = JSON.stringify([
+    modoSemCusto,
+    modoEstoqueBaixo,
+    termoDeBusca,
+    filterCategory,
+  ]);
+  const [chaveDoTotalCarregado, setChaveDoTotalCarregado] = useState<
+    string | null
+  >(() => (cachedProductsTotal > 0 ? cachedProductsTotalFilterKey : null));
   const filtrosAntesDaVisao = useRef<{
     busca: string;
     categoria: string;
@@ -490,6 +501,7 @@ export const AdminProductsView = memo(function AdminProductsView({
           if (achados || !silenciosa) setLoadError(!achados);
           if (achados) {
             setSemCusto(achados.products);
+            setChaveDoTotalCarregado(chaveDoFiltroAtual);
             ultimaCargaBemSucedida.current = Date.now();
           }
           return;
@@ -501,8 +513,12 @@ export const AdminProductsView = memo(function AdminProductsView({
           setLoadError(false);
           setErroSilencioso(false);
           setTotalProducts(result.total);
+          setChaveDoTotalCarregado(chaveDoFiltroAtual);
           // O total filtrado por estoque não é o do catálogo guardado.
-          if (!modoEstoqueBaixo) cachedProductsTotal = result.total;
+          if (!modoEstoqueBaixo) {
+            cachedProductsTotal = result.total;
+            cachedProductsTotalFilterKey = chaveDoFiltroAtual;
+          }
           if (modoEstoqueBaixo) setEstoqueBaixoPronto(true);
 
           const maxPage = Math.max(0, Math.ceil(result.total / pageSize) - 1);
@@ -518,7 +534,11 @@ export const AdminProductsView = memo(function AdminProductsView({
               if (leituraSuperada()) return;
               if (ultima) {
                 setTotalProducts(ultima.total);
-                if (!modoEstoqueBaixo) cachedProductsTotal = ultima.total;
+                setChaveDoTotalCarregado(chaveDoFiltroAtual);
+                if (!modoEstoqueBaixo) {
+                  cachedProductsTotal = ultima.total;
+                  cachedProductsTotalFilterKey = chaveDoFiltroAtual;
+                }
               } else {
                 setErroSilencioso(silenciosa);
                 if (!silenciosa) setLoadError(true);
@@ -546,6 +566,7 @@ export const AdminProductsView = memo(function AdminProductsView({
       pageSize,
       termoDeBusca,
       filterCategory,
+      chaveDoFiltroAtual,
       setCurrentPage,
     ],
   );
@@ -901,6 +922,13 @@ export const AdminProductsView = memo(function AdminProductsView({
     return ["all", ...dbCategories.map((c) => c.name)];
   }, [dbCategories]);
 
+  const totalDoCatalogoIndisponivel =
+    loadError ||
+    (!hasLoadedOnce && totalProducts === 0) ||
+    (modoSemCusto && semCusto === null) ||
+    (modoEstoqueBaixo && !estoqueBaixoPronto) ||
+    chaveDoTotalCarregado !== chaveDoFiltroAtual;
+
   const kpiCards = useMemo<readonly MetricaDoPainel[]>(
     () => [
       {
@@ -993,10 +1021,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       {
         id: "produtos-cadastrados",
         label: "Produtos no Catálogo",
-        value:
-          modoSemCusto && semCusto === null
-            ? "—"
-            : `${totalDaLista} ${totalDaLista === 1 ? "item" : "itens"}`,
+        value: totalDoCatalogoIndisponivel
+          ? "—"
+          : `${totalDaLista} ${totalDaLista === 1 ? "item" : "itens"}`,
         icon: ShoppingBag,
         accent: "text-indigo-300",
         // PAINEL-09: o número é o total FILTRADO (total_count da RPC com
@@ -1017,9 +1044,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       financialStats,
       liquidoEstimado,
       totalDaLista,
+      totalDoCatalogoIndisponivel,
       modoSemCusto,
       modoEstoqueBaixo,
-      semCusto,
       termoDeBusca,
       filterCategory,
     ],
@@ -1099,17 +1126,24 @@ export const AdminProductsView = memo(function AdminProductsView({
       // `ativo = true` (supabase/migrations/20260822000100_...sql:187-192)
       // — sem rebuscar aqui, "Capital Alocado" continua contando um
       // produto que acabou de sair (ou entrar) do filtro do servidor, com
-      // os cartões visíveis na mesma dobra. `toggleProductStatus` resolve
-      // falsy numa falha (sem lançar) — não rebusca nesse caso, porque
-      // nada mudou de fato no catálogo do servidor.
-      const sucesso = await toggleProductStatus(id, active);
-      if (sucesso) {
-        refreshFinancialStats();
-        // Na visão "Sem custo" a lista é esta tela que guarda: sem recarregar,
-        // o produto pausado continuaria nela.
-        // Idem em "Estoque baixo": o produto pausado sai do filtro dos ativos.
-        if (modoSemCusto || modoEstoqueBaixo) recarregarAtualRef.current();
+      // os cartões visíveis na mesma dobra. `toggleProductStatus` pode
+      // resolver falsy (trava de clique repetido, sem permissão ou offline)
+      // ou relançar o erro após reverter o estado otimista e avisar no
+      // toast — em ambos os casos nada mudou no servidor, então não rebusca.
+      try {
+        const sucesso = await toggleProductStatus(id, active);
+        if (!sucesso) return;
+      } catch {
+        // O hook já mostrou o toast (`avisarFalhaDoProduto`) e reverteu o
+        // estado otimista; engolir evita rejeição não tratada sem duplicar
+        // o aviso.
+        return;
       }
+      refreshFinancialStats();
+      // Na visão "Sem custo" a lista é esta tela que guarda: sem recarregar,
+      // o produto pausado continuaria nela.
+      // Idem em "Estoque baixo": o produto pausado sai do filtro dos ativos.
+      if (modoSemCusto || modoEstoqueBaixo) recarregarAtualRef.current();
     },
     [
       toggleProductStatus,
