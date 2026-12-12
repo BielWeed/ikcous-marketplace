@@ -272,6 +272,43 @@ describe("planilha de produtos", () => {
     });
   });
 
+  it("omite Preço original (R$) quando não é maior que o preço da linha e mantém variação normal igual", () => {
+    const p = produto({
+      price: 80,
+      originalPrice: 100,
+      variants: [
+        variante({ id: "v-acima", value: "G", priceOverride: 120 }),
+        variante({ id: "v-igual", value: "M", priceOverride: 100 }),
+        variante({ id: "v-normal", value: "P" }),
+      ],
+    });
+    expect(registro(p, true, 1)).toMatchObject({
+      Variante: "Tamanho: G",
+      "Preço (R$)": 120,
+      "Preço original (R$)": "",
+    });
+    expect(registro(p, true, 2)).toMatchObject({
+      Variante: "Tamanho: M",
+      "Preço (R$)": 100,
+      "Preço original (R$)": "",
+    });
+    expect(registro(p, true, 3)).toMatchObject({
+      Variante: "Tamanho: P",
+      "Preço (R$)": 80,
+      "Preço original (R$)": 100,
+    });
+    expect(
+      registro(produto({ price: 100, originalPrice: 100 }))[
+        "Preço original (R$)"
+      ],
+    ).toBe("");
+    const linhasXlsx = linhasDosProdutos([p], true, "xlsx");
+    const colOriginal = linhasXlsx[0].indexOf("Preço original (R$)");
+    expect(linhasXlsx[1].at(colOriginal)).toBe("");
+    expect(linhasXlsx[2].at(colOriginal)).toBe("");
+    expect(linhasXlsx[3].at(colOriginal)).toBe(100);
+  });
+
   it("não inclui qualquer coluna financeira quando não há permissão", () => {
     const linhas = linhasDosProdutos([produto({ costPrice: 123456 })], false);
     expect(linhas[0]).not.toContain("Custo (R$)");

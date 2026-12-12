@@ -55,7 +55,7 @@ export function BaixarPlanilhaProdutos({
           );
         else
           toast.success(
-            "Planilha gerada. Confira os downloads do seu aparelho.",
+            "Planilha gerada com todos os produtos (sem o filtro da tela). Confira os downloads do seu aparelho.",
           );
       }
     } catch {
@@ -73,7 +73,11 @@ export function BaixarPlanilhaProdutos({
     <div className="produtos-cupons produtos-baixar">
       <button
         type="button"
-        aria-label={gerando ? "Gerando planilha" : "Baixar planilha"}
+        aria-label={
+          gerando
+            ? "Gerando planilha"
+            : "Baixar planilha com todos os produtos (sem o filtro da tela)"
+        }
         aria-busy={gerando}
         title="Baixar planilha do catálogo completo, sem os filtros da tela"
         disabled={gerando}

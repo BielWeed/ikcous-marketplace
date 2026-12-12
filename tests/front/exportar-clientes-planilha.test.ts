@@ -13,6 +13,11 @@ vi.mock("@/lib/sessao-ainda-e-do-dono", () => ({
   sessaoAindaEhDoDono: sessao,
 }));
 
+// Importado antes de o beforeEach trocar a URL global por um falso.
+const { gerarXlsx: gerarXlsxReal } = await vi.importActual<
+  typeof import("@/lib/planilha-xlsx")
+>("@/lib/planilha-xlsx");
+
 const cliente = {
   id: "cliente-1",
   full_name: "Cliente inventada",
@@ -91,17 +96,17 @@ describe("planilha de clientes", () => {
       "E-mail",
       "Telefone",
       "Tipo de conta",
-      "Cadastro",
+      "Cadastrado em",
       "Pedidos",
       "Total já comprado (R$)",
-      "Último pedido",
+      "Último pedido em",
     ]);
     expect(linhas.at(1)).toEqual([
       "Cliente inventada",
       "cliente@example.test",
       "001234",
       "Cliente",
-      "28/11/2026 09:30",
+      "2026-11-28T12:30:00Z",
       2,
       19.5,
       "",
@@ -110,13 +115,78 @@ describe("planilha de clientes", () => {
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   });
 
-  it("exporta a data e a hora do último pedido no fuso da loja", async () => {
-    pagina([{ ...cliente, last_order_date: "2026-11-28T01:45:00Z" }], 1);
+  it("exporta Cadastrado em e Último pedido em como datas reais do Excel no fuso da loja", async () => {
+    pagina(
+      [
+        {
+          ...cliente,
+          id: "c1",
+          created_at: "2026-11-28T12:30:00Z",
+          last_order_date: "2026-11-28T01:45:00Z",
+        },
+        {
+          ...cliente,
+          id: "c2",
+          created_at: "2026-12-02T12:00:00Z",
+          last_order_date: null,
+        },
+      ],
+      2,
+    );
 
     await expect(exportar()).resolves.toBe("xlsx");
-    const [linhas] = gerarXlsx.mock.calls[0] ?? [];
-    expect(linhas[0][7]).toBe("Último pedido");
-    expect(linhas[1][7]).toBe("27/11/2026 22:45");
+    const [linhas, aba] = gerarXlsx.mock.calls[0] ?? [];
+    expect(linhas[0][4]).toBe("Cadastrado em");
+    expect(linhas[0][7]).toBe("Último pedido em");
+    expect(linhas[1][4]).toBe("2026-11-28T12:30:00Z");
+    expect(linhas[1][7]).toBe("2026-11-28T01:45:00Z");
+    expect(linhas[2][7]).toBe("");
+
+    const xml = new TextDecoder().decode(gerarXlsxReal(linhas, aba));
+    const planilha = /<worksheet[\s\S]*<\/worksheet>/.exec(xml)?.[0];
+    expect(planilha).toBeDefined();
+    const doc = new DOMParser().parseFromString(planilha!, "application/xml");
+    expect(doc.querySelector("parsererror")).toBeNull();
+
+    const cadastrado1 = doc.querySelector('c[r="E2"]');
+    const ultimoPedido1 = doc.querySelector('c[r="H2"]');
+    const cadastrado2 = doc.querySelector('c[r="E3"]');
+    const ultimoPedido2 = doc.querySelector('c[r="H3"]');
+
+    expect(cadastrado1?.getAttribute("t")).toBeNull();
+    expect(cadastrado1?.getAttribute("s")).toBe("6");
+    expect(ultimoPedido1?.getAttribute("t")).toBeNull();
+    expect(ultimoPedido1?.getAttribute("s")).toBe("6");
+    expect(cadastrado2?.getAttribute("t")).toBeNull();
+    expect(cadastrado2?.getAttribute("s")).toBe("6");
+    expect(ultimoPedido2).toBeNull();
+
+    const serialCadastro1 = Number(
+      cadastrado1?.querySelector("v")?.textContent,
+    );
+    const serialUltimo1 = Number(
+      ultimoPedido1?.querySelector("v")?.textContent,
+    );
+    const serialCadastro2 = Number(
+      cadastrado2?.querySelector("v")?.textContent,
+    );
+
+    // 2026-11-28T12:30:00Z -> 28/11/2026 09:30 em Brasília (UTC-3).
+    expect(serialCadastro1).toBeCloseTo(
+      Date.UTC(2026, 10, 28, 9, 30) / 86400000 + 25569,
+      8,
+    );
+    // 2026-11-28T01:45:00Z -> 27/11/2026 22:45 em Brasília (UTC-3).
+    expect(serialUltimo1).toBeCloseTo(
+      Date.UTC(2026, 10, 27, 22, 45) / 86400000 + 25569,
+      8,
+    );
+    // 2026-12-02T12:00:00Z -> 02/12/2026 09:00 em Brasília (ordena depois de 28/11).
+    expect(serialCadastro2).toBeCloseTo(
+      Date.UTC(2026, 11, 2, 9, 0) / 86400000 + 25569,
+      8,
+    );
+    expect(serialCadastro2).toBeGreaterThan(serialCadastro1);
   });
 
   it("avisa que a lista mudou e não baixa se um cliente repetir entre páginas", async () => {

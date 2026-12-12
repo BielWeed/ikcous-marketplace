@@ -1,4 +1,4 @@
-import { carimboLocalParaNomeDeArquivo, dataLocal } from "@/lib/data-local-csv";
+import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
 import { rotuloDoPapel } from "@/lib/papel-da-conta";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -15,10 +15,10 @@ const COLUNAS = [
   "E-mail",
   "Telefone",
   "Tipo de conta",
-  "Cadastro",
+  "Cadastrado em",
   "Pedidos",
   "Total já comprado (R$)",
-  "Último pedido",
+  "Último pedido em",
 ];
 
 interface OpcoesDaPlanilha {
@@ -35,10 +35,10 @@ function linhasDosClientes(clientes: Customer[]) {
       cliente.email ?? "",
       cliente.phone ?? "",
       rotuloDoPapel(cliente.role),
-      dataLocal(cliente.created_at),
+      cliente.created_at ?? "",
       Number(cliente.orders_count ?? 0),
       Number(cliente.total_spent ?? 0),
-      cliente.last_order_date ? dataLocal(cliente.last_order_date) : "",
+      cliente.last_order_date ?? "",
     ]),
   ];
 }
