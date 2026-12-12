@@ -2405,6 +2405,16 @@ export function StoreProvider({
           paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
+        // O sincronizador entregou o catálogo: limpa a falha anterior e para
+        // as tentativas automáticas (mesmo padrão de `store_config` acima).
+        if (freshProducts.length > 0) {
+          tentativasDoCatalogoRef.current = 0;
+          if (timerDoCatalogoRef.current) {
+            clearTimeout(timerDoCatalogoRef.current);
+            timerDoCatalogoRef.current = null;
+          }
+          setCatalogoErro(false);
+        }
         setProdutoReleituraErro(null);
         setProducts(freshProducts);
       } catch (err) {

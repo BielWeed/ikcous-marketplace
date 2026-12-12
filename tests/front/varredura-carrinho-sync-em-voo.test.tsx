@@ -38,7 +38,8 @@ vi.mock("@/lib/supabase", () => ({
       }),
     }),
     auth: {
-      getSession: () => Promise.resolve({ data: { session: { user: {} } } }),
+      getSession: () =>
+        Promise.resolve({ data: { session: { user: { id: "u1" } } } }),
     },
     rpc,
     channel: vi.fn(() => ({
