@@ -85,7 +85,8 @@ let raiz: Root;
 let hospedeiro: HTMLDivElement;
 let onLineOriginal: boolean;
 let navegador: NavegadorFiel;
-const reloadEspiao = vi.fn();
+const reloadEspiao = vi.fn<() => void>();
+const replaceEspiao = vi.fn<() => void>();
 
 beforeEach(() => {
   vi.resetModules();
@@ -95,6 +96,8 @@ beforeEach(() => {
   navegador = new NavegadorFiel();
   reloadEspiao.mockReset();
   reloadEspiao.mockImplementation(() => navegador.recarregar());
+  replaceEspiao.mockReset();
+  replaceEspiao.mockImplementation(() => navegador.recarregar());
   onLineOriginal = navigator.onLine;
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -103,7 +106,7 @@ beforeEach(() => {
       pathname: "/loja",
       search: "",
       reload: reloadEspiao,
-      replace: vi.fn(),
+      replace: replaceEspiao,
     },
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -160,7 +163,7 @@ function botaoPorTexto(texto: string): HTMLButtonElement | undefined {
 
 async function descarregar() {
   await act(async () => {
-    for (let i = 0; i < 12; i++) await Promise.resolve();
+    for (let i = 0; i < 24; i++) await Promise.resolve();
   });
 }
 
@@ -378,11 +381,13 @@ describe("aba principal que falhou ao carregar - a cliente consegue se recuperar
       await tocarEmTentarDeNovo();
       await recarregarPagina();
     }
-    expect(reloadEspiao).toHaveBeenCalledTimes(MAX_RECARGAS_DE_ABA_QUE_FALHOU);
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(replaceEspiao).toHaveBeenCalledTimes(1);
 
     await tocarEmTentarDeNovo();
 
-    expect(reloadEspiao).toHaveBeenCalledTimes(MAX_RECARGAS_DE_ABA_QUE_FALHOU);
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(replaceEspiao).toHaveBeenCalledTimes(1);
     expect(hospedeiro.textContent).toContain(FRASE_FECHE_E_ABRA);
     expect(hospedeiro.textContent).not.toContain(FRASE_DE_REDE);
     expect(botaoPorTexto("Tentar de novo")).toBeUndefined();
@@ -461,7 +466,8 @@ describe("aba principal que falhou ao carregar - a cliente consegue se recuperar
 
     await tocarEmTentarDeNovo();
 
-    expect(reloadEspiao).toHaveBeenCalledTimes(MAX_RECARGAS_DE_ABA_QUE_FALHOU);
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(replaceEspiao).toHaveBeenCalledTimes(1);
     expect(hospedeiro.textContent).toContain(FRASE_FECHE_E_ABRA);
     expect(botaoPorTexto("Tentar de novo")).toBeUndefined();
   });
@@ -488,7 +494,8 @@ describe("aba principal que falhou ao carregar - a cliente consegue se recuperar
 
     await tocarEmTentarDeNovo();
 
-    expect(reloadEspiao).toHaveBeenCalledTimes(MAX_RECARGAS_DE_ABA_QUE_FALHOU);
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(replaceEspiao).toHaveBeenCalledTimes(1);
     expect(hospedeiro.textContent).toContain(FRASE_FECHE_E_ABRA);
   });
 
@@ -739,22 +746,22 @@ describe("reservarRecargaDeAbaQueFalhou - a guarda de laco", () => {
     vi.stubGlobal("sessionStorage", criarStorage());
   });
 
-  it("libera o maximo e recusa a seguinte dentro da janela", () => {
+  it("libera os toques 1 e 2 e recusa o seguinte dentro da janela", () => {
     const t0 = 1_000_000;
-    expect(reservarRecargaDeAbaQueFalhou(t0)).toBe(true);
-    expect(reservarRecargaDeAbaQueFalhou(t0 + 1000)).toBe(true);
-    expect(reservarRecargaDeAbaQueFalhou(t0 + 2000)).toBe(false);
+    expect(reservarRecargaDeAbaQueFalhou(t0)).toBe(1);
+    expect(reservarRecargaDeAbaQueFalhou(t0 + 1000)).toBe(2);
+    expect(reservarRecargaDeAbaQueFalhou(t0 + 2000)).toBeNull();
   });
 
-  it("passada a janela, volta a liberar", () => {
+  it("passada a janela, volta a liberar do toque 1", () => {
     const t0 = 1_000_000;
     reservarRecargaDeAbaQueFalhou(t0);
     reservarRecargaDeAbaQueFalhou(t0 + 1);
-    expect(reservarRecargaDeAbaQueFalhou(t0 + 2)).toBe(false);
+    expect(reservarRecargaDeAbaQueFalhou(t0 + 2)).toBeNull();
 
     expect(
       reservarRecargaDeAbaQueFalhou(t0 + JANELA_RECARGAS_DE_ABA_QUE_FALHOU_MS),
-    ).toBe(true);
+    ).toBe(1);
   });
 
   it("storage quebrado falha fechado (sem recarga que nao da para contar)", () => {
@@ -767,6 +774,6 @@ describe("reservarRecargaDeAbaQueFalhou - a guarda de laco", () => {
       },
     });
 
-    expect(reservarRecargaDeAbaQueFalhou(1_000_000)).toBe(false);
+    expect(reservarRecargaDeAbaQueFalhou(1_000_000)).toBeNull();
   });
 });

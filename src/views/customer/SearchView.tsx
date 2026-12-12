@@ -31,6 +31,7 @@ import {
 } from "@/lib/busca-de-produtos";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
 import { soFotosReais } from "@/lib/foto-do-produto";
+import { chaveDaCategoria, mesmaCategoria } from "@/lib/gestao-de-categorias";
 import { cn } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
 import type { Product, View } from "@/types";
@@ -431,24 +432,29 @@ export const SearchView = React.memo(function SearchView({
   // escondeu (a Home só mostra as ativas). Só tira o que sabe estar escondido:
   // se a lista de categorias não chegou, os filtros seguem como eram.
   const escondidas = new Set(
-    categories
-      .filter((c) => !c.isActive)
-      .map((c) => c.name.toLowerCase().trim()),
+    categories.filter((c) => !c.isActive).map((c) => chaveDaCategoria(c.name)),
   );
   // A mesma comparação do filtro em useSearch: mantém a primeira grafia,
   // sem oferecer dois botões que escolheriam exatamente os mesmos produtos.
-  const vistas = new Set<string>();
+  // "Todas" já começa marcada como vista para evitar botão repetido.
+  const vistas = new Set<string>([chaveDaCategoria("Todas")]);
   const categoriesSet = [
     "Todas",
     ...produtosAVenda
       .map((p) => p.category)
       .filter((nome) => {
-        const chave = nome.toLowerCase().trim();
-        if (escondidas.has(chave) || vistas.has(chave)) return false;
+        const chave = chaveDaCategoria(nome);
+        if (!chave || escondidas.has(chave) || vistas.has(chave)) return false;
         vistas.add(chave);
         return true;
       }),
   ];
+  // Se o filtro ativo sumiu dos produtos à venda (ex.: lojista pausou todos),
+  // mantém o botão visível e marcado para a cliente enxergar o filtro ativo.
+  const chaveAtiva = chaveDaCategoria(category);
+  if (chaveAtiva && !vistas.has(chaveAtiva)) {
+    categoriesSet.splice(1, 0, category);
+  }
 
   // Só filtros — categoria, preço e ordenação. É o handler do "Limpar Tudo"
   // do painel "Refinar Busca", e o trabalho dele sempre foi esse: preservar
@@ -601,20 +607,23 @@ export const SearchView = React.memo(function SearchView({
                       Categorias
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {categoriesSet.map((catName) => (
-                        <button
-                          key={catName}
-                          onClick={() => setCategory(catName)}
-                          aria-pressed={category === catName}
-                          className={`min-h-11 rounded-2xl border px-5 py-2.5 text-[11px] font-bold transition-all ${
-                            category === catName
-                              ? "scale-105 border-primary bg-primary text-primary-foreground shadow-lg shadow-black/10"
-                              : "border-zinc-100 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-border dark:bg-muted dark:text-muted-foreground"
-                          }`}
-                        >
-                          {catName}
-                        </button>
-                      ))}
+                      {categoriesSet.map((catName) => {
+                        const selecionada = mesmaCategoria(category, catName);
+                        return (
+                          <button
+                            key={catName}
+                            onClick={() => setCategory(catName)}
+                            aria-pressed={selecionada}
+                            className={`min-h-11 rounded-2xl border px-5 py-2.5 text-[11px] font-bold transition-all ${
+                              selecionada
+                                ? "scale-105 border-primary bg-primary text-primary-foreground shadow-lg shadow-black/10"
+                                : "border-zinc-100 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-border dark:bg-muted dark:text-muted-foreground"
+                            }`}
+                          >
+                            {catName}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -662,20 +671,23 @@ export const SearchView = React.memo(function SearchView({
 
             <div className="mx-2 h-4 w-px bg-zinc-100" />
 
-            {categoriesSet.slice(0, 6).map((catName) => (
-              <button
-                key={catName}
-                onClick={() => setCategory(catName)}
-                aria-pressed={category === catName}
-                className={`min-h-11 whitespace-nowrap rounded-full border px-4 py-2 text-[10px] font-bold uppercase tracking-widest transition-all ${
-                  category === catName
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-zinc-100 bg-zinc-50 text-zinc-500 hover:border-primary hover:text-primary"
-                }`}
-              >
-                {catName}
-              </button>
-            ))}
+            {categoriesSet.slice(0, 6).map((catName) => {
+              const selecionada = mesmaCategoria(category, catName);
+              return (
+                <button
+                  key={catName}
+                  onClick={() => setCategory(catName)}
+                  aria-pressed={selecionada}
+                  className={`min-h-11 whitespace-nowrap rounded-full border px-4 py-2 text-[10px] font-bold uppercase tracking-widest transition-all ${
+                    selecionada
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-zinc-100 bg-zinc-50 text-zinc-500 hover:border-primary hover:text-primary"
+                  }`}
+                >
+                  {catName}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

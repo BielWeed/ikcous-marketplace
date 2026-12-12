@@ -278,7 +278,9 @@ describe("o que está em uso", () => {
 describe("a régua de 'é a mesma categoria' é a da vitrine", () => {
   it("ignora maiúscula e espaço nas pontas, e NÃO ignora acento", () => {
     expect(chaveDaCategoria("  Brinquedos ")).toBe("brinquedos");
+    expect(chaveDaCategoria("   ")).toBe("");
     expect(mesmaCategoria("BRINQUEDOS", " brinquedos")).toBe(true);
+    expect(mesmaCategoria("   ", "")).toBe(true);
     expect(mesmaCategoria("Íntimos", "Intimos")).toBe(false);
     expect(mesmaCategoria("", "Brinquedos")).toBe(false);
   });

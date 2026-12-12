@@ -42,14 +42,13 @@ const VALOR_MINIMO = 0.01;
 // ANOTADO do laudo 08/09: "1.500,00" (pt-BR com separador de milhar) virava
 // NaN — `Number("1.500,00".replace(",", "."))` = `Number("1.500.00")`. Regra:
 // só remove os pontos de milhar e troca a vírgula por ponto quando o texto
-// CASA o padrão pt-BR completo; fora disso, mantém o comportamento simples
-// (vírgula única -> ponto), o que já aceitava "1500,50" e "1500.50". Texto
-// com letra ("1e2") ou qualquer outro formato cai em `NaN` — o campo é
-// SEMPRE um valor em reais, nunca notação científica.
+// CASA o padrão pt-BR completo; fora disso, aceita formato simples com no
+// máximo 2 casas decimais ("1500,50", "1500.50", "1,2"). Mais de 2 casas
+// ("1,234", "0,001"), letra ("1e2") ou qualquer outro formato cai em `NaN`.
 // eslint-disable-next-line security/detect-unsafe-regex -- medido linear (<2 ms em 200 mil chars, laudo Opus 08/09 rodada 2): \d{3} de tamanho fixo dentro de (...)* não é ambíguo
 const RE_VALOR_MILHAR_PT_BR = /^\d{1,3}(\.\d{3})*(,\d{1,2})?$/;
-// eslint-disable-next-line security/detect-unsafe-regex -- medido linear (<2 ms em 200 mil chars, laudo Opus 08/09 rodada 2): \d{3} de tamanho fixo dentro de (...)* não é ambíguo
-const RE_VALOR_SIMPLES = /^\d+([.,]\d+)?$/;
+// eslint-disable-next-line security/detect-unsafe-regex -- medido linear: \d{1,2} de tamanho fixo dentro de (...)? não é ambíguo
+const RE_VALOR_SIMPLES = /^\d+([.,]\d{1,2})?$/;
 
 // O "R$" da frente (com ou sem espaço), como `parseValorBR` aceita nos outros
 // campos de dinheiro: colar "R$ 50" virava NaN e a tela falava de faixa. Só o

@@ -112,6 +112,9 @@ const FORMAS_QUE_PEDEM_CONFERENCIA: readonly FormaDePagamentoDoBalcao[] = [
 
 const ROTULO_DA_CONFERENCIA = "Conferi o pagamento no app do banco";
 
+const validarDesconto = (valor: string): string | null =>
+  Number.isFinite(Number(valor)) ? null : "Valor inválido. Ex.: 10,50";
+
 export function FechamentoDaVenda({
   estado,
   despachar,
@@ -253,7 +256,11 @@ export function FechamentoDaVenda({
     }
   }, [caixaFechouAoRegistrar, mostraCaixaFechado]);
   const ocupado = estado.enviando || conferindoCaixa;
+  // "10,555" ou "10,5," chegam do campo como "NaN": o desconto cai para zero
+  // e o texto segue na tela como se valesse. Não registra até corrigir.
+  const descontoIlegivel = !Number.isFinite(Number(descontoStr));
   const desabilitado =
+    descontoIlegivel ||
     !validacao.ok ||
     ocupado ||
     isOffline ||
@@ -510,6 +517,8 @@ export function FechamentoDaVenda({
                 disabled={ocupado}
                 value={descontoStr}
                 mask="currency"
+                decimalNaDigitacao
+                validate={validarDesconto}
                 delay={0}
                 placeholder="0,00"
                 onFlush={(valor) => {
@@ -605,6 +614,7 @@ export function FechamentoDaVenda({
                     disabled={ocupado}
                     value={recebidoTexto}
                     mask="currency"
+                    decimalNaDigitacao
                     zeroVazio
                     delay={0}
                     placeholder="0,00"

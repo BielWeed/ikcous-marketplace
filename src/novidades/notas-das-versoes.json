@@ -1,4 +1,19 @@
 {
+  "1.5.314": {
+    "titulo": "Busca, cartão, balcão e carrinho mais certos",
+    "novidades": [],
+    "correcoes": [
+      "Na busca, nos favoritos e na página inicial, a mesma categoria escrita com maiúsculas ou espaços diferentes conta como uma só, sem botão repetido, e a categoria escolhida na busca continua marcada.",
+      "No checkout, se a loja muda as opções de cartão com a tela aberta, o app confere antes de criar o pedido, e o aviso diz quantas parcelas valem agora ou que o crédito ou o débito foi desligado.",
+      "Na venda de balcão, desconto e valor recebido aceitam vírgula (10,5 vale R$ 10,50); um desconto que o app não entende trava o botão de registrar até a correção; e a venda em andamento é guardada quando a tela sai da frente.",
+      "Produto sem foto mostra o desenho de \"sem foto\" em vez de ficar carregando, a capa de perfil que não abre dá lugar à capa padrão, e a falha na troca de cargo de uma conta é explicada em português simples.",
+      "Quando uma tela não carrega, o segundo toque em \"Tentar de novo\" também tenta consertar o app trocando os arquivos antigos, sem apagar o carrinho nem a entrada na conta. Com pedido ou gravação em andamento, nada é apagado.",
+      "Com o login fora do ar, um carrinho salvo que não pôde ser lido deixa de ser tratado como vazio; e o aviso de que os produtos não carregaram some quando eles chegam.",
+      "No painel, o valor de estorno com mais de duas casas depois da vírgula é recusado, e concluir uma devolução usa o valor e a observação que estão digitados na tela.",
+      "Na lista de pedidos do painel, quando a última página esvazia, o app volta para a anterior e não para a primeira. Em \"Meus pedidos\", as abas mostram \"+\" quando há mais pedidos do que os carregados."
+    ],
+    "melhorias": []
+  },
   "1.5.313": {
     "titulo": "Cupom, retirada, avisos e telas mais firmes",
     "novidades": [],

@@ -148,7 +148,9 @@ describe("EstornoCard — 'Valor a devolver' aceita o R$ e o espaço", () => {
     { quando: "antes", digitado: "1.234,56", amount: 1234.56 },
     { quando: "antes", digitado: "1500.50", amount: 1500.5 },
     { quando: "antes", digitado: "1.500", amount: 1500 },
-    { quando: "antes", digitado: "1,234", amount: 1.234 },
+    { quando: "antes", digitado: "1.234", amount: 1234 },
+    { quando: "antes", digitado: "1,23", amount: 1.23 },
+    { quando: "antes", digitado: "1,2", amount: 1.2 },
     { quando: "antes", digitado: "0050", amount: 50 },
     // Novos: o R$ da frente, com ou sem espaço, maiúsculo ou não.
     { quando: "novo", digitado: "R$ 50", amount: 50 },
@@ -193,6 +195,9 @@ describe("EstornoCard — 'Valor a devolver' aceita o R$ e o espaço", () => {
     "50R$",
     "R$ R$ 50",
     "US$ 50",
+    "1,234",
+    "0,001",
+    "1500.123",
   ])(
     "%s continua recusado e diz como escrever, sem falar de faixa",
     async (digitado) => {
@@ -209,7 +214,7 @@ describe("EstornoCard — 'Valor a devolver' aceita o R$ e o espaço", () => {
   it.each([
     { digitado: "R$ 100", rotulo: "Devolver R$ 100,00" },
     { digitado: "100", rotulo: "Devolver R$ 100,00" },
-    { digitado: "0,001", rotulo: "Devolver R$ 0,00" },
+    { digitado: "0,00", rotulo: "Devolver R$ 0,00" },
   ])(
     "número fora da faixa ($digitado) segue com a frase da faixa",
     async ({ digitado, rotulo }) => {

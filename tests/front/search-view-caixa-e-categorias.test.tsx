@@ -20,6 +20,7 @@ import type { ReactElement, ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { FiltrosDaBusca } from "@/hooks/useSearch";
 import type { Category, Product } from "@/types";
 import { SearchView } from "@/views/customer/SearchView";
 
@@ -113,7 +114,13 @@ describe("SearchView — caixa da página e categorias dos filtros", () => {
   const onQueryChange = vi.fn();
 
   /** Faz o papel do App: guarda o termo e o devolve como `initialQuery`. */
-  function Pai({ inicial }: { inicial: string }) {
+  function Pai({
+    inicial,
+    filtrosIniciais,
+  }: {
+    inicial: string;
+    filtrosIniciais?: FiltrosDaBusca;
+  }) {
     const [termo, setTermo] = useState(inicial);
     useEffect(() => {
       mudarTermoDeFora = setTermo;
@@ -123,6 +130,7 @@ describe("SearchView — caixa da página e categorias dos filtros", () => {
         onNavigate={() => {}}
         onBack={() => {}}
         initialQuery={termo}
+        filtrosIniciais={filtrosIniciais}
         onQueryChange={(t) => {
           onQueryChange(t);
           setTermo(t);
@@ -149,9 +157,9 @@ describe("SearchView — caixa da página e categorias dos filtros", () => {
     hospedeiro.remove();
   });
 
-  async function abrir(inicial = "") {
+  async function abrir(inicial = "", filtrosIniciais?: FiltrosDaBusca) {
     await act(async () => {
-      raiz.render(<Pai inicial={inicial} />);
+      raiz.render(<Pai inicial={inicial} filtrosIniciais={filtrosIniciais} />);
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
@@ -306,6 +314,104 @@ describe("SearchView — caixa da página e categorias dos filtros", () => {
       await abrir();
       await abrirFiltros();
       expect(categoriasNoPainel()).toEqual(["Todas", "Vestidos", "Sandálias"]);
+    });
+
+    it("categoria Todas no produto não repete o botão Todas", async () => {
+      const id1 = "11111111-1111-4111-8111-111111111101";
+      const id2 = "11111111-1111-4111-8111-111111111102";
+      const id3 = "11111111-1111-4111-8111-111111111103";
+      mockedProducts = [
+        produto(id1, "Item Um", "Todas"),
+        produto(id2, "Item Dois", " todas "),
+        produto(id3, "Vestido Floral", "Vestidos"),
+      ];
+      await abrir();
+      const pilulas = botoes()
+        .filter((b) => b.hasAttribute("aria-pressed"))
+        .map((b) => b.textContent);
+      expect(pilulas).toEqual(["Todas", "Vestidos"]);
+
+      await abrirFiltros();
+      const todasNoDom = botoes().filter(
+        (b) => b.hasAttribute("aria-pressed") && b.textContent === "Todas",
+      );
+      expect(todasNoDom).toHaveLength(2);
+    });
+
+    it("marca o botão com o filtro em outra caixa ou espaços", async () => {
+      const id1 = "22222222-2222-4222-8222-222222222201";
+      const id2 = "22222222-2222-4222-8222-222222222202";
+      mockedProducts = [
+        produto(id1, "Vestido Floral", "Vestidos"),
+        produto(id2, "Sandália Rasa", "Sandálias"),
+      ];
+      await abrir("", {
+        category: " vestidos ",
+        minPrice: "",
+        maxPrice: "",
+        sort: "newest",
+      });
+
+      const pilula = botaoDaCategoria("Vestidos");
+      expect(pilula.getAttribute("aria-pressed")).toBe("true");
+      expect(pilula.className).toContain("bg-primary");
+      expect(botaoDaCategoria("Todas").getAttribute("aria-pressed")).toBe(
+        "false",
+      );
+
+      await abrirFiltros();
+      const botoesVestidos = botoes().filter(
+        (b) => b.textContent === "Vestidos",
+      );
+      expect(botoesVestidos).toHaveLength(2);
+      for (const botao of botoesVestidos) {
+        expect(botao.getAttribute("aria-pressed")).toBe("true");
+        expect(botao.className).toContain("bg-primary");
+      }
+    });
+
+    it("mostra marcada a categoria ativa sem produto à venda", async () => {
+      const nomes = [
+        "Vestidos",
+        "Sandálias",
+        "Bolsas",
+        "Blusas",
+        "Saias",
+        "Calças",
+      ];
+      mockedProducts = nomes.map((nome, i) =>
+        produto(
+          `33333333-3333-4333-8333-33333333330${i + 1}`,
+          `Item ${nome}`,
+          nome,
+        ),
+      );
+      mockedCategories = [
+        {
+          id: "44444444-4444-4444-8444-444444444401",
+          name: "Capas",
+          slug: "capas",
+          isActive: true,
+        } as Category,
+      ];
+      await abrir("", {
+        category: "Capas",
+        minPrice: "",
+        maxPrice: "",
+        sort: "newest",
+      });
+
+      const pilulaCapas = botaoDaCategoria("Capas");
+      expect(pilulaCapas).toBeDefined();
+      expect(pilulaCapas.getAttribute("aria-pressed")).toBe("true");
+      expect(pilulaCapas.className).toContain("bg-primary");
+
+      await abrirFiltros();
+      const botoesCapas = botoes().filter((b) => b.textContent === "Capas");
+      expect(botoesCapas).toHaveLength(2);
+      for (const botao of botoesCapas) {
+        expect(botao.getAttribute("aria-pressed")).toBe("true");
+      }
     });
   });
 });

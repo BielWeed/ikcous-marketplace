@@ -142,7 +142,10 @@ describe("HomeView — categoria que não existe cai em Todas", () => {
     vi.restoreAllMocks();
   });
 
-  async function montar(selectedCategory: string) {
+  async function montar(
+    selectedCategory: string,
+    onCategoryChange: (cat: string) => void = vi.fn(),
+  ) {
     const { HomeView } = await import("@/views/customer/HomeView");
     await act(async () => {
       raiz.render(
@@ -154,7 +157,7 @@ describe("HomeView — categoria que não existe cai em Todas", () => {
           onNavigate={vi.fn()}
           searchQuery=""
           selectedCategory={selectedCategory}
-          onCategoryChange={vi.fn()}
+          onCategoryChange={onCategoryChange}
           sortBy="default"
           onSortByChange={vi.fn()}
         />,
@@ -253,5 +256,39 @@ describe("HomeView — categoria que não existe cai em Todas", () => {
     cenario.categories = [];
     await montar("Cama & Banho");
     expect(nomesNaLista()).toBe("Toalha");
+  });
+
+  it("avisa o App uma vez quando Geral cai em Todas", async () => {
+    const avisar = vi.fn();
+    await montar("Geral", avisar);
+    expect(avisar).toHaveBeenCalledTimes(1);
+    expect(avisar).toHaveBeenCalledWith("Todas");
+
+    // Re-render com a mesma prop não cria laço de chamadas.
+    await montar("Geral", avisar);
+    expect(avisar).toHaveBeenCalledTimes(1);
+
+    // Após o App acatar "Todas", continua em silêncio.
+    await montar("Todas", avisar);
+    expect(avisar).toHaveBeenCalledTimes(1);
+  });
+
+  it("não avisa o App enquanto as categorias ainda carregam", async () => {
+    const avisar = vi.fn();
+    cenario.isLoading = true;
+    await montar("Geral", avisar);
+    expect(avisar).not.toHaveBeenCalled();
+
+    cenario.isLoading = false;
+    await montar("Geral", avisar);
+    expect(avisar).toHaveBeenCalledTimes(1);
+    expect(avisar).toHaveBeenCalledWith("Todas");
+  });
+
+  it("normaliza a grafia pedida avisando o App com o nome ativo", async () => {
+    const avisar = vi.fn();
+    await montar("cama & banho", avisar);
+    expect(avisar).toHaveBeenCalledTimes(1);
+    expect(avisar).toHaveBeenCalledWith("Cama & Banho");
   });
 });

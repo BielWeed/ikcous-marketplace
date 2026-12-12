@@ -11,6 +11,7 @@ import { useFavorites } from "@/hooks/useFavorites";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { compararNomes } from "@/lib/comparar-nomes";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
+import { chaveDaCategoria } from "@/lib/gestao-de-categorias";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn } from "@/lib/utils";
 import "./FavoritesView.css";
@@ -158,6 +159,7 @@ function AvisoDeFavoritosIndisponiveis({
 }
 
 interface Secao {
+  chave: string;
   nome: string;
   itens: Product[];
 }
@@ -283,17 +285,24 @@ export const FavoritesView = React.memo(function FavoritesView({
     }
     // As seções seguem a ordem em que cada categoria aparece na lista SALVA
     // (não pulam de lugar ao trocar a ordem); a ordem escolhida vale dentro
-    // de cada uma.
-    const porCategoria = new Map<string, Product[]>();
+    // de cada uma. Nomes equivalentes (caixa/espaços) ficam juntos na primeira
+    // grafia; nome vazio ou só de espaços cai em "Outros".
+    const porCategoria = new Map<string, Secao>();
+    const chaveDaSecao = (categoria?: string) =>
+      chaveDaCategoria(categoria ?? "") || chaveDaCategoria(SEM_CATEGORIA);
     for (const produto of favorites) {
-      porCategoria.set(produto.category || SEM_CATEGORIA, []);
+      const chave = chaveDaSecao(produto.category);
+      if (!porCategoria.has(chave)) {
+        const nome = (produto.category ?? "").trim() || SEM_CATEGORIA;
+        porCategoria.set(chave, { chave, nome, itens: [] });
+      }
     }
     for (const produto of visiveis) {
-      porCategoria.get(produto.category || SEM_CATEGORIA)?.push(produto);
+      porCategoria.get(chaveDaSecao(produto.category))?.itens.push(produto);
     }
     const secoes: Secao[] = [];
-    for (const [nome, itens] of porCategoria) {
-      if (itens.length > 0) secoes.push({ nome, itens });
+    for (const secao of porCategoria.values()) {
+      if (secao.itens.length > 0) secoes.push(secao);
     }
     return { descontos: promocionais.size, secoes, total: visiveis.length };
   }, [favorites, comDesconto, ordem]);
@@ -749,7 +758,7 @@ export const FavoritesView = React.memo(function FavoritesView({
 
       <div ref={listaRef} className="px-4 lg:px-0">
         {secoes.map((secao, indice) => {
-          const aberta = expandidas.has(secao.nome);
+          const aberta = expandidas.has(secao.chave);
           const temMais = secao.itens.length > ITENS_POR_CATEGORIA;
           const itens =
             aberta || !temMais
@@ -759,7 +768,7 @@ export const FavoritesView = React.memo(function FavoritesView({
           const idLista = `${idDaSecao(indice)}-lista`;
           return (
             <section
-              key={secao.nome}
+              key={secao.chave}
               data-secao={secao.nome}
               aria-labelledby={idTitulo}
               className="pt-5"
@@ -813,7 +822,7 @@ export const FavoritesView = React.memo(function FavoritesView({
                     className="favorites-chip"
                     aria-expanded={aberta}
                     aria-controls={idLista}
-                    onClick={() => alternarSecao(secao.nome)}
+                    onClick={() => alternarSecao(secao.chave)}
                   >
                     {aberta
                       ? "Mostrar menos"

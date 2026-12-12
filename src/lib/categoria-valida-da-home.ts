@@ -1,6 +1,5 @@
+import { mesmaCategoria } from "@/lib/gestao-de-categorias";
 import type { Category } from "@/types";
-
-const comparavel = (nome: string) => nome.toLowerCase().trim();
 
 /**
  * A categoria que a Home deve usar de fato. O endereço (`/?category=...`)
@@ -22,7 +21,7 @@ export function categoriaValidaDaHome(
   if (carregando || categorias.length === 0) return selecionada;
 
   const achada = categorias.find(
-    (c) => c.isActive && comparavel(c.name) === comparavel(selecionada),
+    (c) => c.isActive && mesmaCategoria(c.name, selecionada),
   );
   return achada ? achada.name : "Todas";
 }

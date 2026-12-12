@@ -35,6 +35,7 @@ import {
   MAX_ITEM_QUANTITY,
   MAX_LINHAS_DO_CARRINHO,
 } from "@/lib/limite-de-quantidade";
+import { confirmarListaVaziaDaConta } from "@/lib/lista-vazia-da-conta";
 import { mapProductFromDB } from "@/lib/mappers";
 import {
   PRAZO_DE_GRAVAR_O_CARRINHO_MS,
@@ -1229,6 +1230,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         if (error) throw error;
         if (userIdAtualRef.current !== (uidDaLeitura ?? null) || superada()) {
           return;
+        }
+        // Lista vazia sem a sessão da dona (token vencido + login fora do ar:
+        // a consulta sai com a chave pública e a RLS devolve `[]` sem erro):
+        // falha como qualquer erro de leitura, mantendo a gravação travada e
+        // o aviso de carrinho salvo não lido até a sessão voltar.
+        if (dbItems && dbItems.length === 0) {
+          await confirmarListaVaziaDaConta(uidDaLeitura);
+          if (userIdAtualRef.current !== (uidDaLeitura ?? null) || superada()) {
+            return;
+          }
         }
         const endTime = Date.now();
         console.log(

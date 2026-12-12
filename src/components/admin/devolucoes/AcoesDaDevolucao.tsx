@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
-  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -27,7 +26,10 @@ import {
   PecaEntregueNaTroca,
   type PecaEscolhidaNaTroca,
 } from "@/components/admin/devolucoes/PecaEntregueNaTroca";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -300,8 +302,19 @@ export function AcoesDaDevolucao({
   // O valor digitado não pode subir sozinho, mesmo se era igual à sugestão.
   const editouValor = useRef(false);
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
+  const valorDigitadoRef = useRef<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  const observacaoRef = useRef("");
+  const atualizarValorDigitado = (proximo: string) => {
+    if (!editouValor.current) return;
+    valorDigitadoRef.current = proximo;
+    setValorDigitado(proximo);
+  };
+  const atualizarObservacao = (proxima: string) => {
+    observacaoRef.current = proxima;
+    setObservacao(proxima);
+  };
   const [conclusaoPorFora, setConclusaoPorFora] = useState<
     Parameters<FichaDaDevolucao["concluir"]>[0] | null
   >(null);
@@ -332,18 +345,11 @@ export function AcoesDaDevolucao({
   const marcarRecebidaRef = useRef<HTMLButtonElement>(null);
   const devolverFoco = useRef<"etiqueta" | "recebida" | null>(null);
   const [rodadaDoFoco, setRodadaDoFoco] = useState(0);
-  const camposBufferizadosRef = useRef(new Set<string>());
-  const [temRascunhoBufferizado, setTemRascunhoBufferizado] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposBufferizadosRef.current;
-    const havia = campos.size > 0;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    const agora = campos.size > 0;
-    if (havia !== agora) {
-      setTemRascunhoBufferizado(agora);
-    }
-  }, []);
+  const {
+    registro: registroDeRascunhos,
+    temRascunhoPendente: temRascunhoBufferizado,
+    descarregarRascunhos,
+  } = useRascunhosBufferizados({ propagarAoPai: true });
   const ocupado = ficha.emVoo !== null;
 
   function cancelarConfirmacao() {
@@ -540,6 +546,7 @@ export function AcoesDaDevolucao({
   }
 
   async function concluir() {
+    descarregarRascunhos();
     const itens = detalhe.itens.map((item) => {
       const i = inspecao.get(item.id);
       return {
@@ -552,7 +559,8 @@ export function AcoesDaDevolucao({
       setErro("Informe a condição de cada item recebido.");
       return;
     }
-    const valorNumero = Number(valor);
+    const valorAtual = valorDigitadoRef.current ?? valorPadrao;
+    const valorNumero = Number(valorAtual);
     if (
       resolucao === "reembolso" &&
       (!Number.isFinite(valorNumero) || valorNumero <= 0)
@@ -579,7 +587,7 @@ export function AcoesDaDevolucao({
         reestocar: i.reestocar,
       })),
       valorReembolso: resolucao === "reembolso" ? valorNumero : null,
-      observacao,
+      observacao: observacaoRef.current,
       // Todas as peças, na ordem escolhida (o servidor aceita até 20 e soma
       // as do mesmo produto e tamanho; a tela já não repete o par).
       ...(resolucao === "troca"
@@ -626,7 +634,7 @@ export function AcoesDaDevolucao({
     ficha.emVoo === qual ? <Loader2 className="size-4 animate-spin" /> : null;
 
   return (
-    <RascunhosBufferizados.Provider value={informarRascunho}>
+    <RascunhosBufferizados.Provider value={registroDeRascunhos}>
       <section
         data-testid="acoes-devolucao"
         className="space-y-4 rounded-2xl border border-admin-gold/20 bg-zinc-950/40 p-4 shadow-2xl backdrop-blur-2xl sm:p-6"
@@ -1133,9 +1141,7 @@ export function AcoesDaDevolucao({
                       onInput={() => {
                         editouValor.current = true;
                       }}
-                      onFlush={(v) => {
-                        if (editouValor.current) setValorDigitado(v);
-                      }}
+                      onFlush={atualizarValorDigitado}
                       normalizarAoSair={(texto) => {
                         if (editouValor.current) return texto;
                         // O saldo pode chegar enquanto o campo está em foco.
@@ -1169,7 +1175,7 @@ export function AcoesDaDevolucao({
                   <LocalBufferedTextarea
                     id="devolucao-observacao"
                     value={observacao}
-                    onFlush={setObservacao}
+                    onFlush={atualizarObservacao}
                     maxLength={1000}
                     rows={2}
                     className={CAMPO}

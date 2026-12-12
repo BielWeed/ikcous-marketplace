@@ -72,6 +72,7 @@ const produtos = [
     "Eletrônicos",
     "Capacidade de 10.000 mAh",
   ),
+  produto("88888888-8888-4888-8888-888888888801", "Item Geral Avulso", "Geral"),
 ];
 
 let raiz: Root;
@@ -193,4 +194,28 @@ it("Ver todos os resultados remove a categoria da faixa sem apagar o termo", asy
   expect(
     hospedeiro.querySelector('[data-produto="carregador"]'),
   ).not.toBeNull();
+});
+
+it("não oferece chip Geral fora das categorias ativas da loja", async () => {
+  await act(async () => raiz.render(<Vitrine />));
+  const campo = hospedeiro.querySelector<HTMLInputElement>(
+    'input[name="search"]',
+  )!;
+  await act(async () => {
+    campo.focus();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(campo, "geral");
+    campo.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const titulo = Array.from(hospedeiro.querySelectorAll("span")).find(
+    (s) => s.textContent === "Categorias Encontradas",
+  );
+  expect(titulo).toBeUndefined();
+  expect(hospedeiro.textContent).toContain("Item Geral Avulso");
 });

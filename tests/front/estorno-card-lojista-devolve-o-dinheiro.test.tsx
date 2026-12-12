@@ -1107,14 +1107,14 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     expect(botaoComTexto("Devolver R$ 100,00")).toBeUndefined();
   });
 
-  it("campo 'outro valor': '0,001' abaixo do piso desabilita, aria-invalid e a RPC nunca é chamada", async () => {
+  it("campo 'outro valor': '0,00' abaixo do piso desabilita, aria-invalid e a RPC nunca é chamada", async () => {
     useEstornosDoPedidoMock.mockReturnValue(
       hookPadrao({ pago: 45.77, devolvido: 0, disponivel: 45.77 }),
     );
 
     await montar();
     const input = await abrirCampoDeOutroValor();
-    await digitar(input, "0,001");
+    await digitar(input, "0,00");
 
     const botao = botaoComTexto("Devolver R$ 0,00");
     expect(botao?.disabled).toBe(true);

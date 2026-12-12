@@ -175,6 +175,25 @@ const AVISO_LIMITE_DE_PARCELAS =
   "A loja mudou o número de parcelas. Escolha de novo.";
 
 /**
+ * Frase do aviso quando o servidor recusa as parcelas porque a loja mudou o
+ * limite com a tela aberta. Quando a releitura trouxe o novo limite, diz o
+ * número; sem ele (ou com crédito desligado), cai na frase geral.
+ */
+export function mensagemLimiteDeParcelas(parcelasMax: number | null): string {
+  if (
+    parcelasMax === null ||
+    !Number.isInteger(parcelasMax) ||
+    parcelasMax < 1
+  ) {
+    return AVISO_LIMITE_DE_PARCELAS;
+  }
+  if (parcelasMax === 1) {
+    return "A loja agora aceita só à vista (1 parcela). Escolha de novo.";
+  }
+  return `A loja agora aceita até ${parcelasMax} parcelas. Escolha de novo.`;
+}
+
+/**
  * O que a tela mostra para a forma desligada ENQUANTO ela é tratada como o
  * erro recuperável de antes: a MESMA frase da edge, que era o `err.message`.
  */
@@ -218,6 +237,7 @@ type TipoDeAviso =
   | "autorizacao"
   | "parcelamento"
   | "limite-da-loja"
+  | "tipo-desligado"
   | "desabilitado"
   | "recusa"
   | "carga-falhou";
@@ -261,7 +281,9 @@ function tituloDoAviso(aviso: AvisoDoFormulario): string {
     case "parcelamento":
       return TEXTOS_DO_CARTAO.parcelamento;
     case "limite-da-loja":
-      return AVISO_LIMITE_DE_PARCELAS;
+      return aviso.mensagem ?? AVISO_LIMITE_DE_PARCELAS;
+    case "tipo-desligado":
+      return aviso.mensagem ?? "";
     case "desabilitado":
       return TEXTOS_DO_CARTAO.desabilitado;
     case "carga-falhou":
@@ -1072,6 +1094,7 @@ export function PagamentoComCartao({
   sessaoAtiva = true,
   onEntrarDeNovo,
   cobrancaIncerta = false,
+  avisoDeTipoDesligado = null,
 }: {
   orderId: string;
   valor: number;
@@ -1134,6 +1157,10 @@ export function PagamentoComCartao({
   // era erro do pai, que escondia "Pagar com PIX" nesse caso; agora a falha é
   // nossa, e a guarda veio junto. Ausente = `false`.
   cobrancaIncerta?: boolean;
+  // Lote 376: quando a loja desliga só um dos tipos de cartão (crédito ou
+  // débito) com o formulário aberto, o pai passa a frase curta explicando por
+  // que o formulário recomeçou só com o outro tipo.
+  avisoDeTipoDesligado?: string | null;
 }) {
   // Mesma escolha do PIX: só `criarPagamento`, sem realtime — quem vê o
   // pedido virar pago é o CheckoutView.
@@ -1221,8 +1248,33 @@ export function PagamentoComCartao({
   // recusa do banco, o dado errado e a falha de carga. `n` numera os avisos —
   // dois seguidos da mesma categoria são painéis diferentes, e o foco volta ao
   // título de cada um.
-  const [aviso, setAviso] = useState<AvisoDoFormulario | null>(null);
-  const contadorDeAvisosRef = useRef(0);
+  const [aviso, setAviso] = useState<AvisoDoFormulario | null>(() =>
+    avisoDeTipoDesligado
+      ? {
+          n: 1,
+          tipo: "tipo-desligado",
+          mensagem: avisoDeTipoDesligado,
+          semEnvio: true,
+        }
+      : null,
+  );
+  const contadorDeAvisosRef = useRef(avisoDeTipoDesligado ? 1 : 0);
+  const ultimoAvisoDeTipoDesligadoRef = useRef<string | null>(
+    avisoDeTipoDesligado ?? null,
+  );
+  useEffect(() => {
+    const proximo = avisoDeTipoDesligado ?? null;
+    if (proximo === ultimoAvisoDeTipoDesligadoRef.current) return;
+    ultimoAvisoDeTipoDesligadoRef.current = proximo;
+    if (!proximo) return;
+    contadorDeAvisosRef.current += 1;
+    setAviso({
+      n: contadorDeAvisosRef.current,
+      tipo: "tipo-desligado",
+      mensagem: proximo,
+      semEnvio: true,
+    });
+  }, [avisoDeTipoDesligado]);
   const mostrarAviso = useCallback(
     (
       tipo: TipoDeAviso,
@@ -1344,8 +1396,13 @@ export function PagamentoComCartao({
             setFormularioPronto(false);
             setTetoRelido(leitura.config.parcelasMax);
           }
-          mostrarAviso("limite-da-loja");
-          throw new Error(AVISO_LIMITE_DE_PARCELAS);
+          const novoTeto =
+            leitura.ok && leitura.config.credito
+              ? leitura.config.parcelasMax
+              : null;
+          const mensagem = mensagemLimiteDeParcelas(novoTeto);
+          mostrarAviso("limite-da-loja", { mensagem });
+          throw new Error(mensagem);
         }
         if (resultado.tipo === "dados-invalidos") {
           // Nada saiu daqui: o Brick fica como está, com o que a pessoa
@@ -1814,7 +1871,9 @@ export function PagamentoComCartao({
   // que não vieram de POST, a guarda do pai se mantém: com a cobrança do pedido
   // já incerta, nada de PIX (ver `AvisoDoFormulario.semEnvio`).
   const podeOferecerPix = (a: AvisoDoFormulario) =>
-    a.tipo !== "limite-da-loja" && !(a.semEnvio && cobrancaIncerta);
+    a.tipo !== "limite-da-loja" &&
+    a.tipo !== "tipo-desligado" &&
+    !(a.semEnvio && cobrancaIncerta);
   const pagarComPixComCartaoMorto = () => onPagarComPix(false);
   const mostrarPrazo = formularioAtivo && prazoEmMs !== null;
   // Região viva e foco do formulário: ver `AvisoDoFormulario`.
@@ -1894,7 +1953,7 @@ export function PagamentoComCartao({
         {formularioAtivo && aviso && (
           <PainelDoCartao
             key={aviso.n}
-            tom="erro"
+            tom={aviso.tipo === "tipo-desligado" ? "alerta" : "erro"}
             focarNoTitulo
             titulo={tituloDoAviso(aviso)}
           >

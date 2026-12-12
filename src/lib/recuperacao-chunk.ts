@@ -806,6 +806,7 @@ export function navegarPreservandoEndereco(): void {
 export async function executarRecuperacaoChunk(
   decisao: DecisaoDeRecuperacao,
   opcoes?: OpcoesDeVetoDeRecuperacao,
+  signal?: AbortSignal,
 ): Promise<ResultadoDaRecuperacao> {
   if (
     !decisao.dono ||
@@ -835,7 +836,8 @@ export async function executarRecuperacaoChunk(
   if (!(await verificarRedeDeVerdade())) {
     return "sem-rede-verificada";
   }
-  if (!momentoPermiteRecuperacao(opcoes)) return "recusado";
+  // Quem pediu pode ter desistido durante a sonda: nada é apagado.
+  if (signal?.aborted || !momentoPermiteRecuperacao(opcoes)) return "recusado";
   await derrubarServiceWorkers();
   await apagarCachesDoApp();
   return executarRecargaComVeto(() => {

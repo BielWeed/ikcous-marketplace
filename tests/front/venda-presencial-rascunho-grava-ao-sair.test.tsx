@@ -137,6 +137,32 @@ describe("rascunho do balcão — grava o que está pendente ao sair", () => {
     });
   });
 
+  it("esconder a página logo depois de bipar grava na hora", async () => {
+    const armazenamento = armazenamentoEmMemoria();
+    await montarComUmaPeca(armazenamento);
+    expect(itensGravados(armazenamento)).toBe(0);
+
+    const visibilidade = vi.spyOn(document, "visibilityState", "get");
+    try {
+      visibilidade.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(itensGravados(armazenamento)).toBe(0);
+
+      visibilidade.mockReturnValue("hidden");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(itensGravados(armazenamento)).toBe(1);
+    } finally {
+      visibilidade.mockRestore();
+      await act(async () => {
+        raiz.unmount();
+      });
+    }
+  });
+
   it("cupom sem nada (esvaziado antes de sair) não deixa rascunho para trás", async () => {
     const armazenamento = armazenamentoEmMemoria();
     await montarComUmaPeca(armazenamento);

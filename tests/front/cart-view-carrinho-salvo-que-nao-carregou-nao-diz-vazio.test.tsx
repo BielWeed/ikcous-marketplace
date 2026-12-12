@@ -75,7 +75,12 @@ vi.mock("@/lib/supabase", () => ({
     }),
     rpc: () => Promise.resolve({ error: null }),
     auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
+      getSession: () =>
+        Promise.resolve({
+          data: {
+            session: mundo.usuario ? { user: mundo.usuario } : null,
+          },
+        }),
     },
     channel: () => ({ on: () => ({ subscribe: () => ({}) }) }),
     removeChannel: () => Promise.resolve(),

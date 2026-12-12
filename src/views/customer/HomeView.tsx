@@ -17,6 +17,7 @@ import {
 } from "@/lib/busca-de-produtos";
 import { categoriaValidaDaHome } from "@/lib/categoria-valida-da-home";
 import { semMetaDeFreteGratis } from "@/lib/estrategias-de-frete";
+import { mesmaCategoria } from "@/lib/gestao-de-categorias";
 import { identidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
 import {
   type LayoutDeVitrine,
@@ -189,6 +190,18 @@ export const HomeView = React.memo(function HomeView({
     categories,
     isLoadingCategories,
   );
+  // Quando as categorias já carregaram e o filtro aceito difere do pedido
+  // (ex.: "Geral" ou categoria escondida caindo em "Todas"), avisa o App uma
+  // vez para alinhar o estado e o endereço sem criar laço.
+  const aoMudarCategoriaRef = React.useRef(onCategoryChange);
+  React.useEffect(() => {
+    aoMudarCategoriaRef.current = onCategoryChange;
+  });
+  React.useEffect(() => {
+    if (!isActive || isLoadingCategories) return;
+    if (selectedCategory === categoriaPedida) return;
+    aoMudarCategoriaRef.current(selectedCategory);
+  }, [isActive, isLoadingCategories, selectedCategory, categoriaPedida]);
   const {
     getBannersByPosition,
     isLoaded: bannersLoaded,
@@ -314,10 +327,8 @@ export const HomeView = React.memo(function HomeView({
 
     // Filter by category
     if (selectedCategory && selectedCategory !== "Todas") {
-      result = result.filter(
-        (p) =>
-          p.category.toLowerCase().trim() ===
-          selectedCategory.toLowerCase().trim(),
+      result = result.filter((p) =>
+        mesmaCategoria(p.category, selectedCategory),
       );
     }
 

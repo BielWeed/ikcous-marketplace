@@ -1958,9 +1958,14 @@ export function useVendaPresencial(
   // indisponível. O que já foi gravado ou apagado não é tocado.
   useEffect(() => {
     const gravarAgora = () => gravacaoPendenteRef.current?.();
+    const aoMudarVisibilidade = () => {
+      if (document.visibilityState === "hidden") gravarAgora();
+    };
     window.addEventListener("pagehide", gravarAgora);
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
     return () => {
       window.removeEventListener("pagehide", gravarAgora);
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
       gravarAgora();
     };
   }, []);

@@ -344,4 +344,45 @@ describe("FavoritesView — bordas do catálogo, da ordem e dos retidos", () => 
     });
     expect(loja.refresh).toHaveBeenCalledTimes(1);
   });
+
+  it("junta categorias iguais e manda só espaços para Outros", async () => {
+    const itens = [
+      produto("99999999-9999-4999-8999-999999999901", "Camisa", 40, "Roupas"),
+      produto("99999999-9999-4999-8999-999999999902", "Blusa", 30, "roupas"),
+      produto("99999999-9999-4999-8999-999999999903", "Calça", 50, " ROUPAS "),
+      produto("99999999-9999-4999-8999-999999999904", "Chaveiro", 10, "   "),
+      produto("99999999-9999-4999-8999-999999999905", "Adesivo", 5, ""),
+      produto("99999999-9999-4999-8999-999999999906", "Calça A", 60, "Calças"),
+      produto("99999999-9999-4999-8999-999999999907", "Calça B", 70, "Calcas"),
+    ];
+    await montar(itens);
+
+    const secoes = [...container.querySelectorAll("section")].map((sec) => ({
+      titulo: sec.querySelector("h2")?.textContent,
+      contagem: sec.querySelector("h2")?.nextElementSibling?.textContent,
+      itens: [...sec.querySelectorAll("h3")].map((el) => el.textContent),
+    }));
+    expect(secoes).toEqual([
+      {
+        titulo: "Roupas",
+        contagem: "3 produtos",
+        itens: ["Camisa", "Blusa", "Calça"],
+      },
+      {
+        titulo: "Outros",
+        contagem: "2 produtos",
+        itens: ["Chaveiro", "Adesivo"],
+      },
+      {
+        titulo: "Calças",
+        contagem: "1 produto",
+        itens: ["Calça A"],
+      },
+      {
+        titulo: "Calcas",
+        contagem: "1 produto",
+        itens: ["Calça B"],
+      },
+    ]);
+  });
 });

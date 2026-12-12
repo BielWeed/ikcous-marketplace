@@ -41,7 +41,27 @@ vi.mock("@/hooks/useAuth", () => ({
     fetchProfile: vi.fn(),
     updateProfile: vi.fn(),
     updatePassword: vi.fn(),
+    logout: vi.fn(),
+    isAdmin: false,
+    loading: false,
   }),
+}));
+vi.mock("@/hooks/useAddresses", () => ({
+  useAddresses: () => ({
+    addresses: [],
+    fetchAddresses: vi.fn(),
+    deleteAddress: vi.fn(),
+    loading: false,
+  }),
+}));
+vi.mock("@/hooks/useOrders", () => ({
+  useOrders: () => ({ orders: [], fetchUserOrders: vi.fn() }),
+}));
+vi.mock("@/components/ui/custom/AddressList", () => ({
+  AddressList: () => null,
+}));
+vi.mock("@/components/ui/custom/OrderList", () => ({
+  OrderList: () => null,
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
@@ -78,7 +98,12 @@ vi.mock("@/components/account/PrivacidadeEMeusDados", () => ({
   PrivacidadeEMeusDados: () => null,
 }));
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
 }));
 vi.mock("framer-motion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("framer-motion")>()),
@@ -179,6 +204,16 @@ describe("Fallback de foto e capa quebradas em Minha Conta e Perfil Público", (
     );
     await act(async () => {
       raiz.render(<UserProfileView userId="perfil-1" onNavigate={() => {}} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+  }
+
+  async function montarPerfil() {
+    const { ProfileView } = await import("@/views/customer/ProfileView");
+    await act(async () => {
+      raiz.render(<ProfileView onNavigate={vi.fn()} />);
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -347,6 +382,69 @@ describe("Fallback de foto e capa quebradas em Minha Conta e Perfil Público", (
       expect(hospedeiro.querySelector("div.select-none")?.textContent).toBe(
         "AS",
       );
+    });
+  });
+
+  describe("ProfileView", () => {
+    it("capa e prévia quebradas caem para a capa padrão", async () => {
+      await montarPerfil();
+
+      const moldura = hospedeiro.querySelector<HTMLElement>(
+        '[data-perfil-peca="capa"]',
+      )!;
+      const capa = moldura.querySelector<HTMLImageElement>(
+        'img[alt="Capa de Perfil"]',
+      );
+      expect(capa?.getAttribute("src")).toBe(
+        "https://cdn.exemplo.test/capa-quebrada.jpg",
+      );
+
+      dispararErro(capa);
+      expect(
+        moldura
+          .querySelector<HTMLImageElement>('img[alt="Capa de Perfil"]')
+          ?.getAttribute("src"),
+      ).toBe(CAPA_PADRAO_URL);
+
+      await act(async () => {
+        hospedeiro
+          .querySelector<HTMLElement>('[title="Alterar capa de fundo"]')!
+          .click();
+      });
+
+      const previa = document.querySelector<HTMLElement>(
+        '[data-perfil-peca="previa-da-capa"]',
+      )!;
+      const capaPrevia = previa.querySelector<HTMLImageElement>(
+        'img[alt="Capa de Perfil"]',
+      );
+      expect(capaPrevia?.getAttribute("src")).toBe(
+        "https://cdn.exemplo.test/capa-quebrada.jpg",
+      );
+
+      dispararErro(capaPrevia);
+      expect(
+        previa
+          .querySelector<HTMLImageElement>('img[alt="Capa de Perfil"]')
+          ?.getAttribute("src"),
+      ).toBe(CAPA_PADRAO_URL);
+    });
+
+    it("falha da capa padrão cai para fundo neutro", async () => {
+      estado.profile = { ...estado.profile, cover_url: null };
+      await montarPerfil();
+
+      const moldura = hospedeiro.querySelector<HTMLElement>(
+        '[data-perfil-peca="capa"]',
+      )!;
+      const capa = moldura.querySelector<HTMLImageElement>(
+        'img[alt="Capa de Perfil"]',
+      );
+      expect(capa?.getAttribute("src")).toBe(CAPA_PADRAO_URL);
+
+      dispararErro(capa);
+      expect(moldura.querySelector("img")).toBeNull();
+      expect(moldura.querySelector('div[aria-hidden="true"]')).not.toBeNull();
     });
   });
 });

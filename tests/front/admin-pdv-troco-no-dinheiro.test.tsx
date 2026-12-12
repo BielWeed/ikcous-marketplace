@@ -99,6 +99,24 @@ function digitarInput(id: string, valor: string): void {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function digitarTecla(id: string, tecla: string): void {
+  const el = document.getElementById(id) as HTMLInputElement;
+  const valor = el.value + tecla;
+  const setter = Object.getOwnPropertyDescriptor(
+    globalThis.HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  setter.call(el, valor);
+  el.setSelectionRange(valor.length, valor.length);
+  el.dispatchEvent(
+    new InputEvent("input", {
+      bubbles: true,
+      inputType: "insertText",
+      data: tecla,
+    }),
+  );
+}
+
 const despacharRef: { atual: ((acao: AcaoDaVenda) => void) | null } = {
   atual: null,
 };
@@ -271,6 +289,26 @@ describe("FechamentoDaVenda — troco na tela quando o pagamento é em dinheiro"
     expect(resultado()).toBe("Faltam R$ 69,80");
     await digitar("10000");
     expect(resultado()).toBe("Troco: R$ 20,20");
+  });
+
+  it('digitar "10,5" com vírgula vale R$ 10,50 (não R$ 1,05)', async () => {
+    await montar("cash");
+    const campo = document.getElementById(ID_DO_CAMPO) as HTMLInputElement;
+    await act(async () => {
+      campo.focus();
+    });
+    for (const tecla of "10,5") {
+      await act(async () => {
+        digitarTecla(ID_DO_CAMPO, tecla);
+      });
+    }
+    await act(async () => {
+      campo.blur();
+    });
+    await avancar();
+
+    expect(campo.value).toBe("10,50");
+    expect(resultado()).toBe("Faltam R$ 69,30");
   });
 
   it("valor igual ao total: Troco R$ 0,00 (pagou certinho)", async () => {
