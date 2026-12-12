@@ -3081,6 +3081,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           </button>
           <div className="[&_.text-amber-500]:text-orange-300 [&_.text-zinc-500]:text-zinc-400 [&_.tracking-widest]:tracking-normal [&_.truncate]:overflow-visible [&_.truncate]:text-clip [&_.truncate]:whitespace-normal [&_.uppercase]:normal-case [&_[data-testid=alertas-cancelados-alavanca]]:size-11 [&_[data-testid=alertas-cancelados-alavanca]]:rounded-2xl [&_[data-testid=alertas-cancelados-alavanca]]:border-admin-border-strong [&_[data-testid=alertas-cancelados-alavanca]]:bg-admin-raised [&_[data-testid=alertas-cancelados-alavanca]]:text-red-300 [&_[data-testid=alertas-cancelados-badge]]:bg-red-300 [&_[id=alertas-cancelados-conteudo]]:rounded-[24px] [&_[id=alertas-cancelados-conteudo]]:bg-admin-raised [&_button]:min-h-11">
             <AlertasCancelados
+              active={active}
               pagoCanceladoCount={paidOnCancelledCount ?? 0}
               avisoPagoAposCancelado={avisoPagoAposCancelado}
               onTentarConferirAlertas={

@@ -256,8 +256,9 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
         >
           <SearchBar
             value={query}
-            onChange={(termo) => {
-              onSearch(termo);
+            onChange={(...args) => {
+              const [termo] = args;
+              onSearch(...args);
               setQuery(termo);
             }}
           />
@@ -275,7 +276,7 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
       );
     });
-    expect(onSearch).toHaveBeenCalledWith("camis");
+    expect(onSearch).toHaveBeenCalledWith("camis", true);
 
     await digitar("camiseta azul");
     await act(async () => {
@@ -296,8 +297,9 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
         <SearchBar
           telaAtual={view}
           value={query}
-          onChange={(termo) => {
-            onSearch(termo);
+          onChange={(...args) => {
+            const [termo] = args;
+            onSearch(...args);
             setQuery(termo);
           }}
         />
@@ -316,7 +318,7 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
     await act(async () => {
       chipSugestao?.click();
     });
-    expect(onSearch).toHaveBeenCalledWith("Camiseta");
+    expect(onSearch).toHaveBeenCalledWith("Camiseta", true);
 
     await digitar("Camiseta A");
     await act(async () => {
@@ -336,7 +338,7 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
     await act(async () => {
       botaoVerTodos?.click();
     });
-    expect(onSearch).toHaveBeenCalledWith("camis");
+    expect(onSearch).toHaveBeenCalledWith("camis", true);
 
     await digitar("camiseta");
     await act(async () => {

@@ -8,14 +8,31 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/hooks/useProducts", () => ({
-  useProducts: () => ({ products: [] }),
-}));
+vi.mock("@/hooks/useProducts", () => {
+  const products = [
+    {
+      id: "p1",
+      name: "Bolsa Preta",
+      description: "",
+      price: 120,
+      images: [],
+      category: "Bolsas",
+      stock: 5,
+      sold: 0,
+      isActive: true,
+      isBestseller: false,
+      freeShipping: false,
+      createdAt: new Date(0).toISOString(),
+    },
+  ];
+  return { useProducts: () => ({ products }) };
+});
 // A caixinha agora lê o estado do catálogo (carregando/falha) do StoreContext.
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
     loadingProducts: false,
     catalogoErro: false,
+    catalogoParcial: false,
     fetchProducts: vi.fn(),
   }),
 }));
