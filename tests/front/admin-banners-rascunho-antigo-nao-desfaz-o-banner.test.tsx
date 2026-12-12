@@ -6,7 +6,6 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { descartarNaPergunta } from "./helpers/editor-de-banner";
 
 const addBanner = vi.fn();
 const updateBanner = vi.fn();
@@ -215,15 +214,19 @@ describe(
     const titulo = () =>
       (document.getElementById("banner-title") as HTMLInputElement).value;
 
-    /** Edita o título, espera o salvamento automático e fecha sem salvar. */
+    /** Edita o título, espera o salvamento automático e simula a aba fechada sem salvar. */
     async function deixarRascunhoComTituloEditado() {
       await editarPrimeiroBanner();
       await digitarTitulo("Título do rascunho");
       // O salvamento automático espera 1 s parado.
       await act(async () => esperar(1100));
       expect(armazem.get(CHAVE)).toBeDefined();
-      await clicar("Cancelar");
-      await descartarNaPergunta();
+      // Simula recarregar/fechar a aba sem salvar ("Descartar" na pergunta
+      // agora apaga o rascunho de propósito).
+      act(() => {
+        raiz.unmount();
+      });
+      raiz = createRoot(hospedeiro);
       expect(document.getElementById("banner-title")).toBeNull();
     }
 

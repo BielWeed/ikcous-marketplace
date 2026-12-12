@@ -12,6 +12,7 @@
 //
 // 2. O RASCUNHO VENCE. Passados 7 dias, o rascunho é descartado ao abrir: não é
 //    "onde ela parou", é um formulário de outra época.
+import { chaveDoUsuario } from "@/lib/fila-offline-por-usuario";
 import type { Banner } from "@/types";
 
 /** Validade do rascunho: 7 dias, contados do ÚLTIMO salvamento automático. */
@@ -170,4 +171,21 @@ export function bannerMudouDepoisDoRascunho(
 ): boolean {
   if (!ehObjeto(base) || !bannerAtual) return false;
   return camposDiferentes(base, bannerAtual).length > 0;
+}
+
+/**
+ * Apaga o rascunho de banner da conta ("Descartar" no editor ou "Descartar e
+ * Sair" ao deixar a tela). Nunca lança: navegador com "bloquear dados de
+ * sites" faz o próprio acesso ao `localStorage` lançar.
+ */
+export function descartarRascunhoDoBanner(
+  userId: string | null | undefined,
+): void {
+  if (!userId) return;
+  const chave = chaveDoUsuario("admin_banner_form_draft", userId);
+  try {
+    localStorage.removeItem(chave);
+  } catch (erro) {
+    console.warn("[rascunho-do-banner] Não consegui apagar o rascunho:", erro);
+  }
 }

@@ -30,7 +30,17 @@ const gravarRecsNaMemoria = (productId: string, lista: Product[]) => {
   }
 };
 
-const getRecsCache = (productId: string): Product[] | null => {
+const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
+  typeof valor === "object" && valor !== null && !Array.isArray(valor);
+
+// O que veio do disco é de quem escreveu antes (versão velha, extensão,
+// edição à mão): só é cache se for lista cujos itens são objetos com `id`
+// string (ProductView.tsx acessa `recomendado.id` no render).
+const ehListaDeRecomendacoes = (valor: unknown): valor is Product[] =>
+  Array.isArray(valor) &&
+  valor.every((item) => ehObjeto(item) && typeof item.id === "string");
+
+export const getRecsCache = (productId: string): Product[] | null => {
   if (memoryRecsCache.has(productId)) {
     const lista = memoryRecsCache.get(productId) as Product[];
     memoryRecsCache.delete(productId);
@@ -38,17 +48,29 @@ const getRecsCache = (productId: string): Product[] | null => {
     return lista;
   }
   if (typeof window !== "undefined") {
+    const chave = `${RECS_CACHE_KEY_PREFIX}${productId}`;
     try {
-      const stored = localStorage.getItem(
-        `${RECS_CACHE_KEY_PREFIX}${productId}`,
-      );
+      const stored = localStorage.getItem(chave);
       if (stored) {
-        const parsed = JSON.parse(stored);
-        gravarRecsNaMemoria(productId, parsed);
-        return parsed;
+        const parsed: unknown = JSON.parse(stored);
+        if (ehListaDeRecomendacoes(parsed)) {
+          gravarRecsNaMemoria(productId, parsed);
+          return parsed;
+        }
+        // Formato ruim (`{}`, texto, número, `[null]`, item sem `id` string):
+        // vale como "sem cache" e apaga a chave — a recuperação do app
+        // preserva o prefixo `ikcous_`.
+        memoryRecsCache.delete(productId);
+        localStorage.removeItem(chave);
       }
     } catch (e) {
       console.error("Failed to parse recommendations cache", e);
+      memoryRecsCache.delete(productId);
+      try {
+        localStorage.removeItem(chave);
+      } catch {
+        // localStorage indisponível: nada a apagar que se possa alcançar.
+      }
     }
   }
   return null;
