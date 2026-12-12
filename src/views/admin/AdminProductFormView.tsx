@@ -5564,6 +5564,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
   const priceVal = Number.parseFloat(formData.price) || 0;
   const costPriceVal = Number.parseFloat(formData.costPrice) || 0;
+  const temCustoInformado =
+    String(formData.costPrice ?? "").trim() !== "" &&
+    Number.isFinite(Number.parseFloat(String(formData.costPrice ?? ""))) &&
+    costPriceVal >= 0;
   const originalPriceVal = Number.parseFloat(formData.originalPrice) || 0;
   // A prévia da promoção sai da MESMA função da loja (`precoDeVitrine`): o
   // preço anunciado é o menor entre as variações ativas com estoque, e o "De"
@@ -7890,7 +7894,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                     titulo="Custo e lucro"
                     aviso={avisoDeCusto}
                     resumo={
-                      priceVal > 0 && costPriceVal > 0
+                      priceVal > 0 && temCustoInformado
                         ? `${rotuloDoLucro} ${formatCurrency(lucroUnit)} · margem ${percentualComUmaCasa(marginPct)}`
                         : "opcional"
                     }
@@ -8033,7 +8037,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         </div>
                       </div>
 
-                      {priceVal > 0 && costPriceVal > 0 && (
+                      {priceVal > 0 && temCustoInformado && (
                         <div className="space-y-4 rounded-[20px] border border-admin-border bg-admin-raised p-4">
                           <div
                             className={cn(

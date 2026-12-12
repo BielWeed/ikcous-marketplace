@@ -623,20 +623,48 @@ export const AdminProductsView = memo(function AdminProductsView({
     if (active) void loadData(currentPage);
   });
 
-  const simulatorMetrics = useMemo(() => {
-    const cost = Number.parseFloat(simCost) || 0;
-    const price = Number.parseFloat(simPrice) || 0;
-    const stock = Number.parseInt(simStock) || 0;
+  const limparEstoqueDoSimulador = useCallback((valor: string): string => {
+    const texto = valor.trim();
+    if (texto === "" || texto.startsWith("-") || texto.startsWith("−")) {
+      return "";
+    }
+    const [parteInteira = ""] = texto.split(/[.,]/);
+    return parteInteira.replace(/\D/g, "");
+  }, []);
 
-    const unitProfit = price - cost;
-    const temBase = price > 0 && cost > 0;
+  const simulatorMetrics = useMemo(() => {
+    const lerValorNaoNegativo = (texto: string): number | null => {
+      const limpo = texto.trim();
+      if (limpo === "" || limpo.startsWith("-") || limpo.startsWith("−")) {
+        return null;
+      }
+      const valor = parseValorBR(limpo);
+      return valor !== null && valor >= 0 ? valor : null;
+    };
+
+    const costValido = lerValorNaoNegativo(simCost);
+    const priceValido = lerValorNaoNegativo(simPrice);
+    const cost = costValido ?? 0;
+    const price = priceValido ?? 0;
+    const estoqueTexto = limparEstoqueDoSimulador(simStock);
+    const stockBruto =
+      estoqueTexto === "" ? 0 : Number.parseInt(estoqueTexto, 10);
+    const stock = Number.isFinite(stockBruto) ? stockBruto : 0;
+
+    const unitProfit = Math.round((price - cost) * 100) / 100;
+    const temBase =
+      priceValido !== null && priceValido > 0 && costValido !== null;
     const margin = temBase
       ? Math.round((unitProfit / price) * 10000) / 100
       : null;
-    const roi = temBase ? (unitProfit / cost) * 100 : null;
-    const totalCost = cost * stock;
-    const totalRevenue = price * stock;
-    const totalProfit = totalRevenue - totalCost;
+    const roi = temBase && cost > 0 ? (unitProfit / cost) * 100 : null;
+    const totalCostBruto = Math.round(cost * stock * 100) / 100;
+    const totalRevenueBruto = Math.round(price * stock * 100) / 100;
+    const totalCost = Number.isFinite(totalCostBruto) ? totalCostBruto : 0;
+    const totalRevenue = Number.isFinite(totalRevenueBruto)
+      ? totalRevenueBruto
+      : 0;
+    const totalProfit = Math.round((totalRevenue - totalCost) * 100) / 100;
 
     let health: "excellent" | "good" | "low" | "danger" | "indefinida";
     let healthLabel: string;
@@ -667,7 +695,7 @@ export const AdminProductsView = memo(function AdminProductsView({
       health,
       healthLabel,
     };
-  }, [simCost, simPrice, simStock]);
+  }, [simCost, simPrice, simStock, limparEstoqueDoSimulador]);
 
   const toggleHelp = (key: string) => {
     setExpandedHelp((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -2355,14 +2383,13 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-cost"
                           name="cost"
-                          type="number"
-                          step="0.01"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           autoComplete="off"
                           value={simCost}
                           onChange={(e) => setSimCost(e.target.value)}
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
-                          placeholder="0.00"
+                          placeholder="0,00"
                         />
                       </div>
                     </div>
@@ -2379,14 +2406,13 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-price"
                           name="price"
-                          type="number"
-                          step="0.01"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           autoComplete="off"
                           value={simPrice}
                           onChange={(e) => setSimPrice(e.target.value)}
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
-                          placeholder="0.00"
+                          placeholder="0,00"
                         />
                       </div>
                     </div>
@@ -2403,11 +2429,15 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-stock"
                           name="stock"
-                          type="number"
-                          min="0"
+                          type="text"
+                          inputMode="numeric"
                           autoComplete="off"
                           value={simStock}
-                          onChange={(e) => setSimStock(e.target.value)}
+                          onChange={(e) =>
+                            setSimStock(
+                              limparEstoqueDoSimulador(e.target.value),
+                            )
+                          }
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
                           placeholder="0"
                         />
@@ -2527,7 +2557,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                       {
                         rotulo: "Capital de Lote (Custo)",
                         cor: "text-white",
-                        valor: `R$ ${simulatorMetrics.totalCost.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+                        valor: `R$ ${simulatorMetrics.totalCost.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                       },
                     ].map(({ rotulo, valor, cor }) => (
                       <div
@@ -2568,6 +2598,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                         Faturamento Potencial: R${" "}
                         {simulatorMetrics.totalRevenue.toLocaleString("pt-BR", {
                           minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
                         })}
                       </p>
                     </div>
