@@ -1629,16 +1629,20 @@ export function PagamentoComCartao({
         // resposta" e a cadência segue (a próxima espera a pendente).
         agendar();
       }, TEMPO_LIMITE_DA_CONSULTA_DO_CARTAO_MS);
-      const chamada = criarPagamento({ orderId, metodo: "verificar" }).then(
-        (resposta) => ({ ok: true as const, resposta }),
+      type ResultadoDaConsulta =
+        | { ok: true; resposta: RespostaCriarPagamento }
+        | { ok: false; erro: unknown; sessao?: SituacaoDaSessao };
+      const chamada = criarPagamento({
+        orderId,
+        metodo: "verificar",
+      }).then<ResultadoDaConsulta, ResultadoDaConsulta>(
+        (resposta) => ({ ok: true, resposta }),
         (erro: unknown) =>
           erroDe404Terminal(erro)
-            ? situacaoDaSessao().then((sessao) => ({
-                ok: false as const,
-                erro,
-                sessao,
-              }))
-            : { ok: false as const, erro, sessao: undefined },
+            ? situacaoDaSessao().then(
+                (sessao): ResultadoDaConsulta => ({ ok: false, erro, sessao }),
+              )
+            : { ok: false, erro, sessao: undefined },
       );
       consultaPendenteRef.current = chamada;
       chamada.then((resultado) => {

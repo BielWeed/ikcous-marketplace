@@ -70,7 +70,7 @@ const confirmacao = () =>
 describe("AdminFornecedoresView — Voltar físico fecha só a confirmação de exclusão", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
-  let guardaDoApp: ReturnType<typeof vi.fn>;
+  let guardaDoApp: ReturnType<typeof vi.fn<() => void>>;
   let ouvirApp: (evento: PopStateEvent) => void;
 
   beforeEach(async () => {
@@ -90,7 +90,7 @@ describe("AdminFornecedoresView — Voltar físico fecha só a confirmação de 
       "/admin-fornecedores",
     );
 
-    guardaDoApp = vi.fn();
+    guardaDoApp = vi.fn<() => void>();
     ouvirApp = (evento: PopStateEvent) => {
       if (consumirVoltarDaFolhaAntesDaGuarda(evento)) return;
       guardaDoApp();

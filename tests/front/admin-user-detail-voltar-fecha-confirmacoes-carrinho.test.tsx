@@ -137,7 +137,7 @@ function criarFicha(userId: string): Resultado {
 describe("AdminUserDetailView — Voltar físico fecha só Remover Item? e Limpar Carrinho?", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
-  let guardaDoApp: ReturnType<typeof vi.fn>;
+  let guardaDoApp: ReturnType<typeof vi.fn<() => void>>;
   let ouvirApp: (evento: PopStateEvent) => void;
 
   beforeEach(async () => {
@@ -161,14 +161,18 @@ describe("AdminUserDetailView — Voltar físico fecha só Remover Item? e Limpa
     );
     mocks.apagar.mockResolvedValue({ data: [{ id: LINHA_UUID }], error: null });
 
-    globalThis.history.replaceState({ view: "admin-customers" }, "", "/admin-customers");
+    globalThis.history.replaceState(
+      { view: "admin-customers" },
+      "",
+      "/admin-customers",
+    );
     globalThis.history.pushState(
       { view: "admin-user-detail", id: CLIENTE_UUID },
       "",
       `/admin-user-detail?id=${CLIENTE_UUID}`,
     );
 
-    guardaDoApp = vi.fn();
+    guardaDoApp = vi.fn<() => void>();
     ouvirApp = (evento: PopStateEvent) => {
       if (consumirVoltarDaFolhaAntesDaGuarda(evento)) return;
       guardaDoApp();
@@ -234,9 +238,9 @@ describe("AdminUserDetailView — Voltar físico fecha só Remover Item? e Limpa
   }
 
   async function abrirLimparCarrinho() {
-    const gatilho = [...hospedeiro.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "Limpar Carrinho",
-    );
+    const gatilho = [
+      ...hospedeiro.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent?.trim() === "Limpar Carrinho");
     expect(gatilho).toBeDefined();
     await act(async () => {
       gatilho!.click();

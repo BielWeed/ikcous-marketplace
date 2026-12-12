@@ -98,7 +98,7 @@ async function apertarVoltar() {
 describe("AdminCarouselsView — Voltar físico fecha só as confirmações", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
-  let guardaDoApp: ReturnType<typeof vi.fn>;
+  let guardaDoApp: ReturnType<typeof vi.fn<() => void>>;
   let ouvirApp: (evento: PopStateEvent) => void;
 
   beforeEach(async () => {
@@ -118,7 +118,7 @@ describe("AdminCarouselsView — Voltar físico fecha só as confirmações", ()
       "/admin/carousels",
     );
 
-    guardaDoApp = vi.fn();
+    guardaDoApp = vi.fn<() => void>();
     ouvirApp = (evento: PopStateEvent) => {
       if (consumirVoltarDaFolhaAntesDaGuarda(evento)) return;
       guardaDoApp();
@@ -177,7 +177,9 @@ describe("AdminCarouselsView — Voltar físico fecha só as confirmações", ()
     await act(async () => {
       await esperar(80);
     });
-    expect(confirmacao()?.textContent).toContain('Excluir a vitrine "Presentes"?');
+    expect(confirmacao()?.textContent).toContain(
+      'Excluir a vitrine "Presentes"?',
+    );
     expect(folha()).toBeNull();
     expect(globalThis.history.state?.folhaDePolitica).toBe(true);
 
@@ -195,7 +197,9 @@ describe("AdminCarouselsView — Voltar físico fecha só as confirmações", ()
     await act(async () => {
       await esperar(80);
     });
-    expect(confirmacao()?.textContent).toContain('Excluir a vitrine "Presentes"?');
+    expect(confirmacao()?.textContent).toContain(
+      'Excluir a vitrine "Presentes"?',
+    );
 
     await apertarVoltar();
     expect(confirmacao()).toBeNull();
