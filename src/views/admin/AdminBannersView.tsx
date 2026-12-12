@@ -2677,18 +2677,30 @@ export const AdminBannersView = memo(function AdminBannersView({
           salvo = null;
         }
         if (salvo) {
+          let apagar = true;
           try {
-            if (
+            const rascunhoGuardado: unknown = JSON.parse(salvo);
+            // Um banner NOVO ganha id no meio do caminho (queda sem resposta,
+            // edição durante o envio): o rascunho gravado antes disso ainda não
+            // traz id. Por isso vale o id do banner de AGORA e também o de
+            // quando o editor abriu.
+            const idAoAbrir = formularioAoAbrir.current?.id || undefined;
+            const ehRascunho =
+              typeof rascunhoGuardado === "object" &&
+              rascunhoGuardado !== null &&
+              !Array.isArray(rascunhoGuardado);
+            apagar =
+              !ehRascunho ||
               situacaoDoRascunhoDoBanner(
-                JSON.parse(salvo),
+                rascunhoGuardado,
                 editingBanner?.id || undefined,
-              ) !== "ignorar"
-            ) {
-              apagarRascunhoDoBanner(chaveDoRascunho);
-            }
+              ) !== "ignorar" ||
+              situacaoDoRascunhoDoBanner(rascunhoGuardado, idAoAbrir) !==
+                "ignorar";
           } catch {
-            // Rascunho ilegível: `situacaoDoRascunhoDoBanner` o ignora e não apaga.
+            // Rascunho ilegível não é de outro banner: sai, como sempre saiu.
           }
+          if (apagar) apagarRascunhoDoBanner(chaveDoRascunho);
         }
       }
       setIsDialogOpen(false);
