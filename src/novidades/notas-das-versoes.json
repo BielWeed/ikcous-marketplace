@@ -1,4 +1,17 @@
 {
+  "1.5.307": {
+    "titulo": "Planilhas e acesso mais certos",
+    "novidades": [],
+    "correcoes": [
+      "Na planilha de Clientes, as datas de cadastro e do último pedido saem como data de verdade, e ordenar por data na planilha funciona.",
+      "Na planilha de Produtos, o \"Preço original\" fica vazio quando não é maior que o preço da linha, como na vitrine.",
+      "Ao baixar a planilha de clientes ou de produtos, o aviso diz que ela traz todos, sem o filtro da tela.",
+      "Depois de criar a conta, os botões da tela \"Verifique seu e-mail\" (e da tela de recuperar senha) não ficam mais cortados nem atrás da barra de baixo no celular.",
+      "Depois de criar a conta, o botão \"Reenviar link\" mostra a contagem de 60 segundos em vez de deixar tocar cedo demais.",
+      "Ao consultar um pedido sem conta, uma atualização do app não recarrega a tela enquanto você pega o código no e-mail."
+    ],
+    "melhorias": []
+  },
   "1.5.306": {
     "titulo": "Banners e telas mais certos",
     "novidades": [],

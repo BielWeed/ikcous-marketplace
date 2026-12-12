@@ -69,7 +69,7 @@ it("só gera no clique, mostra progresso e impede um segundo clique", async () =
   await montar();
   expect(exportar).not.toHaveBeenCalled();
   expect(botao()?.getAttribute("aria-label")).toBe(
-    "Baixar planilha de clientes",
+    "Baixar planilha com todos os clientes (sem o filtro da tela)",
   );
   await clicar();
   expect(botao()?.getAttribute("aria-busy")).toBe("true");
@@ -78,6 +78,9 @@ it("só gera no clique, mostra progresso e impede um segundo clique", async () =
   await act(async () => concluir("xlsx"));
   expect(botao()?.disabled).toBe(false);
   expect(sucesso).toHaveBeenCalledTimes(1);
+  expect(sucesso).toHaveBeenCalledWith(
+    "Planilha gerada com todos os clientes (sem o filtro da tela). Confira os downloads do seu aparelho.",
+  );
 });
 
 it("avisa quando não há clientes e distingue esse caso de erro", async () => {

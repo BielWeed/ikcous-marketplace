@@ -1,5 +1,6 @@
 import { dataLocal } from "@/lib/data-local-csv";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
+import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import type { Product } from "@/types";
 
 export type CelulaDoProduto = string | number;
@@ -232,6 +233,11 @@ export function linhasDosProdutos(
       const variantes = mostrarBase ? [undefined, ...grade] : grade;
       return variantes.map((v) => {
         const preco = numeroFinito(v?.priceOverride ?? p.price);
+        const precoOriginal =
+          preco !== undefined
+            ? precoDeVitrine({ price: preco, originalPrice: p.originalPrice })
+                .precoOriginal
+            : null;
         const custo = numeroFinito(p.costPrice);
         const lucro =
           preco !== undefined && custo !== undefined
@@ -252,7 +258,7 @@ export function linhasDosProdutos(
               ? "Em Operação"
               : "Esgotado",
           preco ?? "",
-          numeroFinito(p.originalPrice) ?? "",
+          precoOriginal ?? "",
           ...(comCustos ? [custo ?? "", lucro ?? "", margem ?? ""] : []),
           estoqueLinha ?? "",
           v ? `${v.name}: ${v.value}` : "",

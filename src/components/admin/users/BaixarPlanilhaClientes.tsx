@@ -41,7 +41,9 @@ export function BaixarPlanilhaClientes({
       if (formato === "vazio")
         toast.warning("Nenhum cliente cadastrado para exportar.");
       else
-        toast.success("Planilha gerada. Confira os downloads do seu aparelho.");
+        toast.success(
+          "Planilha gerada com todos os clientes (sem o filtro da tela). Confira os downloads do seu aparelho.",
+        );
     } catch {
       if (podeContinuar())
         toast.error("Não foi possível baixar a planilha. Tente novamente.");
@@ -58,7 +60,9 @@ export function BaixarPlanilhaClientes({
     <button
       type="button"
       aria-label={
-        carregando ? "Gerando planilha" : "Baixar planilha de clientes"
+        carregando
+          ? "Gerando planilha"
+          : "Baixar planilha com todos os clientes (sem o filtro da tela)"
       }
       aria-busy={carregando}
       title={

@@ -68,7 +68,9 @@ describe("botão de planilha", () => {
   it("mostra nome acessível, catálogo inteiro e estado gerando sem clique duplicado", async () => {
     await montar();
     const botao = host.querySelector("button")!;
-    expect(botao.getAttribute("aria-label")).toBe("Baixar planilha");
+    expect(botao.getAttribute("aria-label")).toBe(
+      "Baixar planilha com todos os produtos (sem o filtro da tela)",
+    );
     expect(botao.title).toContain("catálogo completo");
     expect(exportar).not.toHaveBeenCalled();
     await clicar();
@@ -86,7 +88,7 @@ describe("botão de planilha", () => {
     await act(async () => resolver());
     expect(botao.disabled).toBe(false);
     expect(sucesso).toHaveBeenCalledWith(
-      "Planilha gerada. Confira os downloads do seu aparelho.",
+      "Planilha gerada com todos os produtos (sem o filtro da tela). Confira os downloads do seu aparelho.",
     );
   });
   it("avisa que não há produtos cadastrados sem anunciar download", async () => {

@@ -250,9 +250,9 @@ describe("AuthView — botão de reenvio de confirmação no erro de login (issu
     });
 
     // Sucesso sai do carregamento, mas inicia a mesma espera da confirmação.
-    expect(botaoReenviar.textContent).toBe("Reenviar em 30s");
+    expect(botaoReenviar.textContent).toBe("Reenviar em 60s");
     expect(botaoReenviar.disabled).toBe(true);
-    await act(async () => vi.advanceTimersByTime(30_000));
+    await act(async () => vi.advanceTimersByTime(60_000));
     expect(botaoReenviar.textContent).toBe("Reenviar link de confirmação");
     expect(botaoReenviar.disabled).toBe(false);
   });
@@ -303,7 +303,9 @@ describe("AuthView — botão de reenvio de confirmação no erro de login (issu
     });
   });
 
-  it("quando o reenvio falha (promise rejeitada), o botão sai do estado de carregando em vez de ficar preso (não engole o erro em silêncio)", async () => {
+  it("quando o reenvio falha (promise rejeitada), o botão sai do estado de carregando e libera após a espera (não engole o erro em silêncio)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
     login.mockResolvedValue({
       success: false,
       // O Supabase Auth devolve status 400 tanto para credenciais inválidas
@@ -330,8 +332,13 @@ describe("AuthView — botão de reenvio de confirmação no erro de login (issu
     });
 
     expect(resendConfirmationEmail).toHaveBeenCalledTimes(1);
+    // Saiu de "Reenviando..." e armou a espera de 60s (igual à recuperação).
+    expect(botaoReenviar.textContent).toBe("Reenviar em 60s");
+    expect(botaoReenviar.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(60_000));
     // Critério de aceite: mesmo com a promise rejeitada, o botão não fica
     // preso em "carregando" para sempre — a pessoa consegue tentar de novo.
+    expect(botaoReenviar.textContent).toBe("Reenviar link de confirmação");
     expect(botaoReenviar.disabled).toBe(false);
   });
 
