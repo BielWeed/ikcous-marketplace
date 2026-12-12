@@ -3,7 +3,7 @@
     "titulo": "App mais firme logo depois de uma atualização",
     "novidades": [],
     "correcoes": [
-      "Quem estava com o app aberto quando saiu uma versão nova não vê mais a mensagem \"Não conseguimos carregar esta tela\" ao abrir uma parte do app que ainda não tinha aberto."
+      "Na loja, quem está com o app aberto quando sai uma versão nova deixa de ver a mensagem \"Não conseguimos carregar esta tela\" ao abrir uma parte que ainda não tinha aberto. A proteção começa a valer na atualização seguinte a esta."
     ],
     "melhorias": []
   },
