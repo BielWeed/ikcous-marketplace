@@ -13,24 +13,31 @@
  * devolveria o mesmo HTML velho do cache e a mesma tela falharia de novo. Sem
  * versão nova a recarga seca segue como sempre.
  *
- * Por que NÃO usa `recuperacao-chunk`: aquele orçamento é por VERSÃO (ciclo
- * do SW, depois purge seletivo) e existe para o caso "app velho pedindo
- * chunk que o deploy apagou". Um soluço de 3G não pode gastá-lo — gastar
- * deixa a cliente sem a recuperação de verdade quando ela for necessária.
- * Este caminho só recarrega; nunca desregistra SW nem apaga cache.
+ * Em 2 toques dentro da janela de 5 min:
+ *   · 1º toque · ciclo natural do SW (update + SKIP_WAITING); sem versão nova,
+ *     reload seco (sem desregistrar SW nem apagar cache — um soluço de 3G não
+ *     limpa o cache nem gasta o orçamento por versão de `recuperacao-chunk`).
+ *   · 2º toque · ciclo natural do SW; se a versão nova ainda não assumiu, rede
+ *     provada e sem operação sensível nem trabalho não salvo, executa a purga
+ *     seletiva de `recuperacao-chunk` (desliga SW antigo, apaga SÓ
+ *     `app-cache-*` e reabre o mesmo endereço, preservando carrinho, PIX
+ *     pendente, rascunho do checkout, sessão, IndexedDB, `ikcous-identidade` e
+ *     fotos). Ainda NÃO consome a chave por versão de `recuperacao-chunk`.
+ *   · 3º toque · "esgotado": recarregar mais não conserta (sem laço); a tela
+ *     pede para fechar e abrir o app, sem prometer rede.
  *
  * Três saídas, nesta ordem:
  *   · rede NÃO verificada (lê /version.json por CONTEÚDO) → "sem-rede": não
  *     recarrega; a tela segue pedindo para verificar a conexão;
- *   · rede boa e a guarda de laço ainda tem recargas → recarrega;
- *   · rede boa, mas as recargas da janela acabaram → "esgotado": recarregar
- *     mais não conserta (e o laço seria pior); a tela pede para fechar e
- *     abrir o app, sem prometer rede.
+ *   · rede boa e a guarda de laço ainda tem recargas → recarrega (ou purga
+ *     seletivamente no 2º toque sem versão nova);
+ *   · rede boa, mas as recargas da janela acabaram → "esgotado".
  */
 import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { haTrabalhoNaoSalvoAgora } from "@/lib/atualizacao/veto-de-recarga";
 import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
+  executarRecuperacaoChunk,
   recuperarPorCicloDoSW,
   verificarRedeDeVerdade,
 } from "@/lib/recuperacao-chunk";
@@ -51,11 +58,12 @@ interface EstadoDaGuarda {
 }
 
 /** Reserva UMA recarga na guarda (check-and-set síncrono, sessionStorage:
- * é da aba e sobrevive à recarga). Storage indisponível = não dá para provar
- * que não há laço → recusa (falha fechado). */
+ * é da aba e sobrevive à recarga) e devolve o número do toque na janela
+ * (1 ou 2), ou `null` quando a cota acabou. Storage indisponível = não dá para
+ * provar que não há laço → recusa (`null`, falha fechado). */
 export function reservarRecargaDeAbaQueFalhou(
   agora: number = Date.now(),
-): boolean {
+): number | null {
   try {
     let estado: EstadoDaGuarda = { inicio: agora, count: 0 };
     const cru = sessionStorage.getItem(CHAVE_RECARGAS_DE_ABA_QUE_FALHOU);
@@ -64,20 +72,24 @@ export function reservarRecargaDeAbaQueFalhou(
       if (
         lido &&
         typeof lido.inicio === "number" &&
+        Number.isFinite(lido.inicio) &&
         typeof lido.count === "number" &&
+        Number.isInteger(lido.count) &&
+        lido.count >= 0 &&
         agora - lido.inicio < JANELA_RECARGAS_DE_ABA_QUE_FALHOU_MS
       ) {
         estado = { inicio: lido.inicio, count: lido.count };
       }
     }
-    if (estado.count >= MAX_RECARGAS_DE_ABA_QUE_FALHOU) return false;
+    if (estado.count >= MAX_RECARGAS_DE_ABA_QUE_FALHOU) return null;
+    const tentativa = estado.count + 1;
     sessionStorage.setItem(
       CHAVE_RECARGAS_DE_ABA_QUE_FALHOU,
-      JSON.stringify({ inicio: estado.inicio, count: estado.count + 1 }),
+      JSON.stringify({ inicio: estado.inicio, count: tentativa }),
     );
-    return true;
+    return tentativa;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -95,11 +107,14 @@ export const PRAZO_DA_PAGINA_SAIR_MS = 3500;
 /** A reserva da guarda nasce ANTES de qualquer recarga (check-and-set; segura
  * mesmo que a página morra na hora) e fica gasta. Primeiro tenta ativar o
  * service worker novo via ciclo compartilhado (`update()` com teto + espera de
- * `installing` → `installed` + `SKIP_WAITING` + `controllerchange`, sem nunca
- * desregistrar SW nem apagar cache); sem ele, `reload()` seco. Se a recarga
- * acontece, a página some antes e a promessa nunca resolve (de propósito); se
- * a página continua viva passado o prazo, resolve "pagina-ficou" só para o
- * botão voltar. */
+ * `installing` → `installed` + `SKIP_WAITING` + `controllerchange`). Se não
+ * assumiu: no 1º toque faz `reload()` seco (sem tocar SW nem cache); no 2º
+ * toque da janela, com rede provada e sem operação sensível nem trabalho não
+ * salvo, chama a purga seletiva de `recuperacao-chunk` (desliga SW antigo,
+ * apaga SÓ `app-cache-*` e reabre o mesmo endereço). Se a navegação acontece,
+ * a página some antes e a promessa nunca resolve (de propósito); se a página
+ * continua viva passado o prazo, resolve "pagina-ficou" só para o botão
+ * voltar. */
 export async function tentarDeNovoAbaQueNaoBaixou(
   signal?: AbortSignal,
 ): Promise<ResultadoDoTentarDeNovo> {
@@ -112,7 +127,8 @@ export async function tentarDeNovoAbaQueNaoBaixou(
   // formulário sujo no painel não podem ser interrompidos pela recarga — nem
   // consomem a guarda de laço.
   if (impedidoAgora()) return "pagina-ficou";
-  if (!reservarRecargaDeAbaQueFalhou()) return "esgotado";
+  const tentativa = reservarRecargaDeAbaQueFalhou();
+  if (tentativa === null) return "esgotado";
   // A própria aba falhou ao montar e a cliente pediu explicitamente "Tentar de
   // novo": ignora o veto passivo de tela (TELAS_DE_COMPRA / PIX pendente), mas
   // preserva `haOperacaoSensivel()` e trabalho não salvo (`adminDirty`).
@@ -123,11 +139,25 @@ export async function tentarDeNovoAbaQueNaoBaixou(
   if (signal?.aborted) return "pagina-ficou";
   if (!assumiu) {
     // Se uma operação sensível ou trabalho sujo começou durante o ciclo do SW,
-    // não recarrega e destrava o botão imediatamente (sem esperar
+    // não recarrega nem purga e destrava o botão imediatamente (sem esperar
     // PRAZO_DA_PAGINA_SAIR_MS).
     if (impedidoAgora()) return "pagina-ficou";
-    gravaMotivoDeRecarga("recuperacao-erro-modulo");
-    window.location.reload();
+    if (tentativa >= MAX_RECARGAS_DE_ABA_QUE_FALHOU) {
+      // 2º toque na janela sem versão nova assumindo: purga seletiva (desliga
+      // SW antigo, apaga SÓ `app-cache-*` e reabre o mesmo endereço), mantendo
+      // as travas de operação sensível e trabalho não salvo.
+      const resultado = await executarRecuperacaoChunk(
+        { dono: true, acao: "purge" },
+        { ignorarVetoDeTela: true, respeitarTrabalhoNaoSalvo: true },
+        signal,
+      );
+      if (signal?.aborted) return "pagina-ficou";
+      if (resultado === "sem-rede-verificada") return "sem-rede";
+      if (resultado === "recusado" || impedidoAgora()) return "pagina-ficou";
+    } else {
+      gravaMotivoDeRecarga("recuperacao-erro-modulo");
+      window.location.reload();
+    }
   } else if (impedidoAgora()) {
     return "pagina-ficou";
   }
