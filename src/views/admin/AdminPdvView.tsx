@@ -42,6 +42,7 @@ import { ReciboDaVenda } from "@/components/admin/pdv/ReciboDaVenda";
 import { branding } from "@/config/branding";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
+import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -1211,6 +1212,13 @@ export function AdminPdvView({
             "Esta venda já foi anulada. Comece uma venda nova para registrar de novo.",
         };
       }
+
+      // A venda JÁ está gravada: os números de venda do painel (Relatórios,
+      // Clientes, o topo de Pedidos) guardam resultado em cache de módulo por
+      // 30 s e ficariam sem ela se a lojista voltasse a eles logo depois. Antes
+      // do teste da chave (a venda existe mesmo que a tela já tenha trocado de
+      // venda) — mesmo gesto da anulação (`useAnularVendaDoBalcao`).
+      clearAnalyticsCache();
 
       if (chaveEnviada === chaveDaVendaRef.current) {
         const rotulos = await rotulosDasPecasForaDaTela(resposta.items);

@@ -76,7 +76,9 @@ const VISAO = lerVisaoDoCrm({
   ],
   funil: {},
   pipeline: [],
-  segmentos: [],
+  // Os segmentos contam todo o histórico: os 30 compradores do período estão
+  // nele (sem nenhum cliente identificado o painel mostra "—" no total comprado).
+  segmentos: [{ segmento: "leais", clientes: 30, receita: 5000 }],
 });
 
 describe("Relatórios — rótulos dos segmentos (infoDoSegmento)", () => {

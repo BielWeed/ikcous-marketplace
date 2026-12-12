@@ -23,9 +23,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const { rpcMock, codigoBipadoRef } = vi.hoisted(() => ({
+const { rpcMock, codigoBipadoRef, limparCacheMock } = vi.hoisted(() => ({
   rpcMock: vi.fn(),
   codigoBipadoRef: { atual: "" },
+  limparCacheMock: vi.fn(),
+}));
+
+// Os números de venda do painel ficam em cache de módulo: a venda registrada
+// tem que limpá-lo (senão Relatórios/Clientes servem o número sem ela).
+vi.mock("@/hooks/useAnalytics", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("@/hooks/useAnalytics")>()),
+  clearAnalyticsCache: limparCacheMock,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -283,6 +291,14 @@ describe("AdminPdvView — a venda registrada consome a entrada de histórico (V
     // seria `{}` (a marca some, a entrada fica).
     expect(window.history.state).toEqual(ESTADO_BASE);
     expect(window.location.pathname).toBe("/admin-pdv");
+  });
+
+  it("a venda registrada limpa o cache dos números do painel (Relatórios não serve o número sem ela)", async () => {
+    limparCacheMock.mockClear();
+    await montar();
+    expect(limparCacheMock).not.toHaveBeenCalled();
+    await venderUmaPeca();
+    expect(limparCacheMock).toHaveBeenCalledTimes(1);
   });
 
   it("o popstate dessa devolução é engolido: o diálogo 'alterações não salvas' NÃO abre sobre o recibo", async () => {

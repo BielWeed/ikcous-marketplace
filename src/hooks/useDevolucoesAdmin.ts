@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import {
   AVISO_RESGATE_ETIQUETA,
   corpoDoErroDaEdge,
@@ -955,6 +956,10 @@ export function useDevolucaoAdmin(
             ? TEXTO_CONCLUIDA_EM_OUTRO_APARELHO
             : null,
         async (r, ehAcaoAtual) => {
+          // A devolução concluída muda os números de venda do painel
+          // (Relatórios, Clientes, o topo de Pedidos): sem isto eles serviriam
+          // o resultado guardado em cache de módulo por até 30 s.
+          clearAnalyticsCache();
           // A peça sem tamanho (20261642000000) e a de produto excluído
           // (20261659000000) não estão à venda: cada uma conta à parte.
           const estoque =
@@ -1040,6 +1045,8 @@ export function useDevolucaoAdmin(
         () => erroDeConsultaSemResposta(),
       );
       if (error) throw error;
+      // O reembolso por fora fecha a devolução: mesmo motivo do `concluir`.
+      clearAnalyticsCache();
       return data;
     },
     [id],

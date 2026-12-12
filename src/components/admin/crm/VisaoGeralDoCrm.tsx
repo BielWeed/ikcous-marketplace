@@ -97,7 +97,12 @@ export function VisaoGeralDoCrm({
       <ChipDeVariacao curto pct={pct} comparacao={comparacao} />
     );
   const emRisco = (k?.receitaEmRisco ?? 0) > 0;
-  // "Receita em risco" soma dois grupos; o atalho do cartão só abre o primeiro.
+  // "Receita em risco" soma dois grupos. O atalho do cartão abre "Podem não
+  // voltar"; se esse grupo está vazio e só há "Bons clientes sumindo", abre
+  // o que tem gente (senão a lista chegaria vazia com a receita na tela).
+  const temPodemNaoVoltar = !!visao?.segmentos.some(
+    (s) => s.segmento === "em_risco" && s.clientes > 0,
+  );
   const temBonsClientesSumindo =
     !falha &&
     !!visao?.segmentos.some(
@@ -150,10 +155,18 @@ export function VisaoGeralDoCrm({
       ) : emRisco ? (
         <button
           type="button"
-          onClick={() => aoVerSegmento("em_risco")}
+          onClick={() =>
+            aoVerSegmento(
+              !temPodemNaoVoltar && temBonsClientesSumindo
+                ? "nao_pode_perder"
+                : "em_risco",
+            )
+          }
           className="-my-2 inline-flex min-h-11 items-center gap-1 text-left font-bold text-amber-300"
         >
-          Ver quem pode não voltar{" "}
+          {!temPodemNaoVoltar && temBonsClientesSumindo
+            ? "Ver bons clientes sumindo"
+            : "Ver quem pode não voltar"}{" "}
           <ArrowRight aria-hidden="true" className="size-3 shrink-0" />
         </button>
       ) : k?.receitaEmRisco === 0 ? (
@@ -190,8 +203,12 @@ export function VisaoGeralDoCrm({
     },
     {
       label: "Total já comprado por cliente (média)",
-      value: formatarMoeda(k?.ltvMedio),
-      compactValue: formatarMoedaCompacta(k?.ltvMedio),
+      // Sem nenhum cliente identificado no histórico não há média a medir
+      // (a "Taxa de recompra" ao lado já mostra "—" pelo mesmo motivo).
+      value: formatarMoeda(compradoresNoHistorico === 0 ? null : k?.ltvMedio),
+      compactValue: formatarMoedaCompacta(
+        compradoresNoHistorico === 0 ? null : k?.ltvMedio,
+      ),
       icon: Crown,
       footer: falha
         ? "Sem dado agora"
@@ -327,7 +344,7 @@ export function VisaoGeralDoCrm({
           )}
         />
       )}
-      {temBonsClientesSumindo && !lojaSemVenda && (
+      {temBonsClientesSumindo && temPodemNaoVoltar && !lojaSemVenda && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 text-xs text-amber-300">
           <p className="py-2">
             A receita em risco soma os últimos 24 meses de dois grupos: Podem

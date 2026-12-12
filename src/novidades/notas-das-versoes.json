@@ -1,4 +1,15 @@
 {
+  "1.5.305": {
+    "titulo": "Números do painel mais certos",
+    "novidades": [],
+    "correcoes": [
+      "Depois de uma venda no balcão ou de uma devolução concluída, os Relatórios e Clientes já mostram o número atualizado, sem esperar meio minuto.",
+      "Nos Relatórios, \"Total já comprado por cliente\" mostra \"—\" quando não há nenhum cliente identificado, em vez de R$ 0,00.",
+      "Na \"Receita em risco\", o atalho abre o grupo que tem clientes (Bons clientes sumindo) quando \"Podem não voltar\" está vazio, em vez de uma lista vazia.",
+      "Tocar numa etapa de \"Pedidos em aberto agora\" abre Pedidos já limpo, sem o filtro ou a busca da última visita."
+    ],
+    "melhorias": []
+  },
   "1.5.304": {
     "titulo": "Pagamento pausado e avisos da loja mais claros",
     "novidades": [],
