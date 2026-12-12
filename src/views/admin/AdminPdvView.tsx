@@ -105,6 +105,21 @@ const PRAZO_DA_CONSULTA_DO_CODIGO_MS = 10_000;
  * venda JÁ está gravada: passado o prazo, o recibo sai sem o rótulo. */
 const PRAZO_DO_ROTULO_DA_VARIACAO_MS = 4_000;
 
+/** Quanto tempo o recibo na tela segura a atualização do app sem nenhum toque
+ * ou interação no app (decisão do sócio, 12/12/2026). Passado esse prazo sem
+ * toque, a proteção solta sozinha — o recibo continua na tela, mas deixa de
+ * adiar atualizações num caixa parado. */
+const PRAZO_DA_PROTECAO_DO_RECIBO_MS = 15 * 60_000;
+
+const EVENTOS_DE_INTERACAO_DO_RECIBO = [
+  "pointerdown",
+  "keydown",
+  "touchstart",
+  "click",
+  "scroll",
+  "wheel",
+] as const;
+
 export interface AdminPdvViewProps {
   readonly onNavigate: (view: View, id?: string) => void;
   readonly active?: boolean;
@@ -390,19 +405,88 @@ export function AdminPdvView({
 
   // O recibo vive SÓ em memória (useVendaPresencial não o grava no rascunho
   // de propósito) e a marca da venda em andamento cai quando ele aparece —
-  // então, sozinho, nada
-  // segurava uma atualização esperando: a lojista toca em "Enviar por
-  // WhatsApp", o app vai para segundo plano (ponto de parada do momento
-  // seguro), a atualização instala e o recibo some antes de ser enviado.
-  // Enquanto o recibo está na tela, marca operação sensível: a instalação e o
-  // veto de recarga esperam até "Nova venda" (ou até a tela ser fechada — o
-  // cleanup solta a marca nos dois casos). Dep booleana: só marca/solta na
-  // mudança de "há recibo", não a cada render.
-  const haRecibo = estado.recibo !== null;
+  // então, sozinho, nada segurava uma atualização esperando: a lojista toca em
+  // "Enviar por WhatsApp", o app vai para segundo plano (ponto de parada do
+  // momento seguro), a atualização instala e o recibo some antes de ser
+  // enviado.
+  //
+  // Enquanto o recibo está na tela, marca operação sensível por até 15 minutos
+  // sem nenhum toque ou interação no app (contado pela hora do último toque,
+  // nunca só pelo cronômetro que o navegador pode congelar em segundo plano).
+  // Passados 15 min sem toque, a proteção solta sozinha e toques posteriores
+  // não a re-armam enquanto o mesmo recibo estiver na tela — o recibo continua
+  // visível, mas deixa de segurar a atualização. "Nova venda", sair da tela ou
+  // um recibo novo soltam/re-armam pela identidade do pedido (`orderId`).
+  const reciboProtegidoId =
+    estado.recibo === null ? null : estado.recibo.orderId;
   useEffect(() => {
-    if (!haRecibo) return;
-    return marcarOperacaoSensivel("recibo-do-pdv");
-  }, [haRecibo]);
+    if (reciboProtegidoId === null) return;
+
+    const desmarcar = marcarOperacaoSensivel("recibo-do-pdv");
+    let solta = false;
+    let ultimoToqueEm = Date.now();
+    let temporizador: ReturnType<typeof setTimeout> | undefined;
+
+    function soltarProtecao(): void {
+      if (solta) return;
+      solta = true;
+      clearTimeout(temporizador);
+      temporizador = undefined;
+      for (const evento of EVENTOS_DE_INTERACAO_DO_RECIBO) {
+        window.removeEventListener(evento, aoInteragir, true);
+      }
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
+      desmarcar();
+    }
+
+    function recalcularPrazo(agora: number): void {
+      if (solta) return;
+      clearTimeout(temporizador);
+      const decorrido = agora - ultimoToqueEm;
+      if (decorrido >= PRAZO_DA_PROTECAO_DO_RECIBO_MS) {
+        soltarProtecao();
+        return;
+      }
+      // Se o relógio do aparelho recuou (ajuste de hora/NTP), reancora em
+      // `agora` para o prazo nunca passar de 15 min.
+      if (decorrido < 0) {
+        ultimoToqueEm = agora;
+      }
+      const restante =
+        decorrido < 0
+          ? PRAZO_DA_PROTECAO_DO_RECIBO_MS
+          : PRAZO_DA_PROTECAO_DO_RECIBO_MS - decorrido;
+      temporizador = setTimeout(() => {
+        recalcularPrazo(Date.now());
+      }, restante);
+    }
+
+    function aoInteragir(): void {
+      if (solta) return;
+      const agora = Date.now();
+      if (agora - ultimoToqueEm >= PRAZO_DA_PROTECAO_DO_RECIBO_MS) {
+        soltarProtecao();
+        return;
+      }
+      ultimoToqueEm = agora;
+      recalcularPrazo(agora);
+    }
+
+    function aoMudarVisibilidade(): void {
+      recalcularPrazo(Date.now());
+    }
+
+    for (const evento of EVENTOS_DE_INTERACAO_DO_RECIBO) {
+      window.addEventListener(evento, aoInteragir, {
+        capture: true,
+        passive: true,
+      });
+    }
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
+    recalcularPrazo(ultimoToqueEm);
+
+    return soltarProtecao;
+  }, [reciboProtegidoId]);
 
   const [modoDeProduto, setModoDeProduto] = useState<
     "bipar" | "digitar" | "buscar"
