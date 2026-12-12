@@ -1,3 +1,4 @@
+import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
 import { normalizeText } from "@/lib/utils";
 import type { OpcaoDaLista } from "./tipos";
 
@@ -13,19 +14,19 @@ export function buscaLigada(
 }
 
 /**
- * As opções que batem com o termo, na ordem original. Ignora acento e caixa
- * (`normalizeText`) e procura no rótulo, na sigla ("RJ") e nos `termos`
- * escondidos. Termo vazio devolve todas.
+ * As opções que batem com o termo, na ordem original. Ignora acento, caixa e
+ * espaços extras (`normalizarParaBusca`) e procura no rótulo, na sigla ("RJ") e
+ * nos `termos` escondidos. Termo vazio devolve todas.
  */
 export function filtrarOpcoes<O extends OpcaoDaLista>(
   opcoes: readonly O[],
   termo: string,
 ): readonly O[] {
-  const chave = normalizeText(termo);
+  const chave = normalizarParaBusca(termo);
   if (!chave) return opcoes;
   return opcoes.filter((o) =>
     [o.rotulo, o.sigla, o.termos].some((texto) =>
-      normalizeText(texto).includes(chave),
+      normalizarParaBusca(texto).includes(chave),
     ),
   );
 }

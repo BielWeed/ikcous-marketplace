@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Wallet,
 } from "lucide-react";
+import { useState } from "react";
 import {
   CARTAO_LISTA_INICIO,
   LINHA_INICIO,
@@ -70,6 +71,7 @@ export function ParaFazer({
   catalogoFalhou?: boolean;
   aoRecarregarCatalogo?: () => void;
 }>) {
+  const [esgotadasExpandidas, setEsgotadasExpandidas] = useState(false);
   const esgotadas = variacoesEsgotadas(produtos);
   const catalogoPendente = catalogoCarregando || catalogoFalhou;
   const pend = painel?.pendencias;
@@ -334,22 +336,43 @@ export function ParaFazer({
                 </button>
               </li>
             ))}
-            {esgotadas.slice(0, 3).map((aviso) => (
-              <li key={aviso.id}>
+            {(esgotadasExpandidas ? esgotadas : esgotadas.slice(0, 3)).map(
+              (aviso) => (
+                <li key={aviso.id}>
+                  <button
+                    type="button"
+                    className={`${LINHA_INICIO} text-sm text-zinc-400`}
+                    onClick={() =>
+                      onNavigate("admin-product-form", aviso.produtoId)
+                    }
+                  >
+                    {aviso.texto} ({aviso.detalhe})
+                  </button>
+                </li>
+              ),
+            )}
+            {esgotadas.length > 3 ? (
+              <li>
                 <button
                   type="button"
-                  className={`${LINHA_INICIO} text-sm text-zinc-400`}
-                  onClick={() =>
-                    onNavigate("admin-product-form", aviso.produtoId)
-                  }
+                  aria-expanded={esgotadasExpandidas}
+                  onClick={() => setEsgotadasExpandidas((aberta) => !aberta)}
+                  className={cn(
+                    LINHA_INICIO,
+                    "justify-between text-sm font-medium text-zinc-300",
+                  )}
                 >
-                  {aviso.texto} ({aviso.detalhe})
+                  {esgotadasExpandidas ? (
+                    <span>Mostrar menos</span>
+                  ) : (
+                    <>
+                      <span>{`e mais ${esgotadas.length - 3}`}</span>
+                      <span className="shrink-0 text-xs font-semibold text-white">
+                        Ver todas
+                      </span>
+                    </>
+                  )}
                 </button>
-              </li>
-            ))}
-            {esgotadas.length > 3 ? (
-              <li className="py-3 text-sm text-zinc-400">
-                e mais {esgotadas.length - 3}
               </li>
             ) : null}
           </ul>

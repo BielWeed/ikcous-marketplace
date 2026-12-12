@@ -87,6 +87,7 @@ import {
   lerModoDoEditor,
   modoAoAbrirOBanner,
 } from "@/lib/modo-do-editor-de-banner";
+import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
 import {
   EVENTO_NOVO_BANNER,
   consumirPedidoDeNovoBanner,
@@ -117,12 +118,7 @@ import {
   recusaDeFoto,
 } from "@/lib/recusa-de-foto";
 import { distanciaCurta } from "@/lib/tempo-relativo";
-import {
-  cn,
-  formatCurrency,
-  normalizeText,
-  reaisComEspacoComum,
-} from "@/lib/utils";
+import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import type { Banner, View } from "@/types";
 import { camposQueMudaram } from "@/utils/campos-mexidos-do-produto";
@@ -1429,14 +1425,13 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [isPreviewCollapsed, setIsPreviewCollapsed] = useState(false);
 
   const filteredProducts = useMemo(() => {
-    if (!productSearch) return products;
-    // Busca sem acento acha produto acentuado ("maquina" acha "Máquina") —
-    // mesma regra (normalizeText) da busca da loja.
-    const q = normalizeText(productSearch);
-    return products.filter(
-      (p) => p.id === formData.productId || normalizeText(p.name).includes(q),
-    );
-  }, [products, productSearch, formData.productId]);
+    // Busca sem acento e sem sensibilidade a espaços extras ("camiseta  azul"
+    // acha "Camiseta Azul"). Com termo digitado, não força o produto atual na
+    // lista para que "Nenhum produto correspondente" apareça quando nada bate.
+    const q = normalizarParaBusca(productSearch);
+    if (!q) return products;
+    return products.filter((p) => normalizarParaBusca(p.name).includes(q));
+  }, [products, productSearch]);
 
   const selectedProduct = useMemo(() => {
     return products.find((p) => p.id === formData.productId);
@@ -1531,16 +1526,15 @@ export const AdminBannersView = memo(function AdminBannersView({
     void viradaDaAgenda;
     void active;
     const now = new Date();
+    // Busca sem acento e sem sensibilidade a espaços extras.
+    const q = normalizarParaBusca(searchQueryList);
     const lista = banners.filter((b) => {
-      // Busca sem acento acha banner acentuado — mesma regra (normalizeText)
-      // da busca da loja.
-      const q = normalizeText(searchQueryList);
       const matchesSearch =
-        !searchQueryList ||
-        normalizeText(b.title).includes(q) ||
-        normalizeText(b.subtitle).includes(q) ||
-        normalizeText(b.badgeText).includes(q) ||
-        normalizeText(b.link).includes(q);
+        !q ||
+        normalizarParaBusca(b.title).includes(q) ||
+        normalizarParaBusca(b.subtitle).includes(q) ||
+        normalizarParaBusca(b.badgeText).includes(q) ||
+        normalizarParaBusca(b.link).includes(q);
 
       const matchesStatus =
         statusFilter === "all" ||

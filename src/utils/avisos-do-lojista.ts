@@ -413,8 +413,9 @@ export interface EntradaDeAvisos {
 
 /**
  * `?? LIMIAR_PADRAO_DE_ESTOQUE`, nunca `||`: um produto com `estoque_minimo`
- * ZERO e' um produto que o lojista marcou como "nao me avise", e `|| 5`
- * transformaria essa escolha em 5.
+ * ZERO significa avisar só quando o estoque chegar a zero (`estoque <= 0`,
+ * como no rótulo "Avisar quando o estoque chegar a"), e `|| 5` transformaria
+ * essa escolha em 5.
  */
 export function precisaDeReposicao(
   estoque: number,
