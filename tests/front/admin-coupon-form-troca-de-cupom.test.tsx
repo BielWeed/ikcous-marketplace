@@ -6,6 +6,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let cupons: Coupon[] = [];
+let carregando = false;
 const atualizar = vi.fn();
 const listarClientes = vi.fn();
 const marcarSujo = vi.fn();
@@ -14,7 +15,8 @@ const navegar = vi.fn();
 vi.mock("@/hooks/useCoupons", () => ({
   useCoupons: () => ({
     coupons: cupons,
-    loading: false,
+    loading: carregando,
+    erroDaListagem: null,
     addCoupon: vi.fn(),
     updateCoupon: atualizar,
     alcanceSuportado: true,
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   cupons = [cupomA, cupomB];
+  carregando = false;
   atualizar.mockResolvedValue(undefined);
   listarClientes.mockResolvedValue([]);
   tela = document.createElement("div");
@@ -147,6 +150,7 @@ describe("formulário de cupom — troca de identidade sem desmontar a tela", ()
     cupons = [cupomA];
     await mostrar(cupomA.id);
 
+    carregando = true;
     await mostrar(cupomB.id);
     for (const id of [
       "code",
@@ -165,6 +169,7 @@ describe("formulário de cupom — troca de identidade sem desmontar a tela", ()
     expect(campo("code").value).toBe("");
     expect(campo("value").value).toBe("");
 
+    carregando = false;
     cupons = [cupomB];
     await mostrar(cupomB.id);
     conferirB();

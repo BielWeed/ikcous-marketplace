@@ -149,7 +149,11 @@ describe("ProductView — a etiqueta de estoque acompanha a escolha PARCIAL", ()
   const etiquetaDeEstoque = () =>
     [...hospedeiro.querySelectorAll("span")]
       .map((el) => el.textContent ?? "")
-      .find((texto) => texto.startsWith("Em estoque:"));
+      .find(
+        (texto) =>
+          texto.startsWith("Em estoque:") ||
+          /^Restam? apenas \d+!$/.test(texto),
+      );
 
   it("sem escolha nenhuma, a etiqueta mostra o total do produto", async () => {
     await montar(camiseta);
@@ -159,7 +163,7 @@ describe("ProductView — a etiqueta de estoque acompanha a escolha PARCIAL", ()
   it("só o tamanho P escolhido: a etiqueta mostra as 4 unidades de P, não as 32 do produto", async () => {
     await montar(camiseta);
     await tocarChip("P");
-    expect(etiquetaDeEstoque()).toBe("Em estoque: 4");
+    expect(etiquetaDeEstoque()).toBe("Restam apenas 4!");
   });
 
   it("só o tamanho M escolhido: a etiqueta soma as cores de M (28)", async () => {

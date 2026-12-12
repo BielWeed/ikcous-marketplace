@@ -146,7 +146,7 @@ async function emitir(evento: string, id: string) {
   });
 }
 
-/** Aparelho com a A usando: CEP, pedidos, cache de frete, carrinho e coisas por usuário. */
+/** Aparelho com a A usando: CEP, pedidos, cache de frete, carrinho, rastro de navegação e coisas por usuário. */
 function semearDadosDaA() {
   localStorage.setItem("ikcous_last_shipping_cep", "01310-100");
   localStorage.setItem("ikcous_shipping_cache_01310-100", "{}");
@@ -159,34 +159,70 @@ function semearDadosDaA() {
   // As lápides do carrinho (linhas que a A tirou) também são dela, não da B.
   localStorage.setItem("marketplace_cart_account_tombstones_v1", "[]");
   localStorage.setItem("marketplace_cart_confirmado_v1", "{}");
-  // Escrita pendente legítima e rascunho por usuário NÃO são apagados (nem no
-  // Sair): são trabalho em curso do dono da conta, que os reencontra ao voltar.
+  // Rastro de navegação da A (últimos produtos abertos e telas visitadas).
+  localStorage.setItem(
+    "ikcous_recs_v2_cache_abc",
+    JSON.stringify([{ id: "rec-1" }]),
+  );
+  localStorage.setItem(
+    "ikcous_lru:ikcous_recs_v2_cache_",
+    JSON.stringify(["ikcous_recs_v2_cache_abc"]),
+  );
+  localStorage.setItem(
+    "ikcous_lru:ikcous_reviews_cache_",
+    JSON.stringify(["ikcous_reviews_cache_abc"]),
+  );
+  localStorage.setItem("pwa_nav_history", JSON.stringify(["/", "/cart"]));
+  localStorage.setItem("markov_/cart", JSON.stringify({ "/checkout": 2 }));
+  // Preferência de UI, escrita pendente legítima e rascunho por usuário NÃO são
+  // apagados (nem no Sair): são do aparelho ou trabalho em curso do dono.
+  localStorage.setItem("ikcous_theme", "dark");
+  // A lista branca `pwa_` segue protegendo o resto do PWA; o apagamento do
+  // rastro é por chave/prefixo exato. Favoritos não entram nesta limpeza.
+  localStorage.setItem("pwa_last_update_check_at", "123");
+  localStorage.setItem("xmarkov_/cart", "{}");
+  localStorage.setItem("ikcous_favorites", '["p1"]');
   localStorage.setItem("orders_offline_updates_queue:A", "[]");
   localStorage.setItem("admin_banner_form_draft:A", "{}");
 }
 
-const dadosDaAAindaExistem = () =>
-  [
-    "ikcous_last_shipping_cep",
-    "ikcous_shipping_cache_01310-100",
-    "ikcous_orders_cache_A",
-    "ikcous_addresses_cache_A",
-    "marketplace_cart_v1",
-    "marketplace_cart_account_tombstones_v1",
-    "marketplace_cart_confirmado_v1",
-  ].filter((chave) => localStorage.getItem(chave) !== null);
+const CHAVES_DA_A = [
+  "ikcous_last_shipping_cep",
+  "ikcous_shipping_cache_01310-100",
+  "ikcous_orders_cache_A",
+  "ikcous_addresses_cache_A",
+  "marketplace_cart_v1",
+  "marketplace_cart_account_tombstones_v1",
+  "marketplace_cart_confirmado_v1",
+  "ikcous_recs_v2_cache_abc",
+  "ikcous_lru:ikcous_recs_v2_cache_",
+  "ikcous_lru:ikcous_reviews_cache_",
+  "pwa_nav_history",
+  "markov_/cart",
+] as const;
 
-it("troca direta A -> B apaga o CEP e os pedidos guardados da A (a mesma limpeza do Sair)", async () => {
+const dadosDaAAindaExistem = () =>
+  CHAVES_DA_A.filter((chave) => localStorage.getItem(chave) !== null);
+
+it("troca direta A -> B apaga o CEP, os pedidos e o rastro de navegação da A (a mesma limpeza do Sair)", async () => {
   await montar();
+  const { getRecsCache } = await import("@/hooks/useRecomendacoesDeProduto");
   await emitir("SIGNED_IN", "A");
   semearDadosDaA();
-  expect(dadosDaAAindaExistem()).toHaveLength(7);
+  // Hidrata o mapa em memória (`memoryRecsCache`) antes da troca direta.
+  expect(getRecsCache("abc")).toEqual([{ id: "rec-1" }]);
+  expect(dadosDaAAindaExistem()).toHaveLength(CHAVES_DA_A.length);
 
   await emitir("SIGNED_IN", "B");
 
   expect(atual().userId).toBe("B");
   expect(dadosDaAAindaExistem()).toEqual([]);
-  // O que é por usuário e é trabalho pendente fica, como no Sair.
+  expect(getRecsCache("abc")).toBeNull();
+  // Preferência de UI e trabalho pendente por usuário ficam, como no Sair.
+  expect(localStorage.getItem("ikcous_theme")).toBe("dark");
+  expect(localStorage.getItem("pwa_last_update_check_at")).toBe("123");
+  expect(localStorage.getItem("xmarkov_/cart")).toBe("{}");
+  expect(localStorage.getItem("ikcous_favorites")).toBe('["p1"]');
   expect(localStorage.getItem("orders_offline_updates_queue:A")).not.toBeNull();
   expect(localStorage.getItem("admin_banner_form_draft:A")).not.toBeNull();
 });
@@ -219,7 +255,7 @@ it("limite: a MESMA conta reemitindo SIGNED_IN / TOKEN_REFRESHED não apaga nada
   await emitir("SIGNED_IN", "A");
   await emitir("TOKEN_REFRESHED", "A");
 
-  expect(dadosDaAAindaExistem()).toHaveLength(7);
+  expect(dadosDaAAindaExistem()).toHaveLength(CHAVES_DA_A.length);
 });
 
 it("limite: visitante -> conta (sem conta anterior) não apaga o que o visitante guardou", async () => {

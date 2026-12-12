@@ -1,4 +1,4 @@
-import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -40,5 +40,26 @@ describe("gerador UUID v4 compartilhado", () => {
       },
     });
     expect(() => gerarUuidV4()).toThrow(falha);
+  });
+});
+
+describe("lerUuidValido", () => {
+  it("aceita UUID bem formado em minúsculas ou maiúsculas", () => {
+    expect(lerUuidValido("11111111-2222-4333-8444-555555555555")).toBe(
+      "11111111-2222-4333-8444-555555555555",
+    );
+    expect(lerUuidValido("AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE")).toBe(
+      "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+    );
+  });
+
+  it("recusa rascunhos antigos sem chave ou com valor inválido", () => {
+    expect(lerUuidValido(undefined)).toBeNull();
+    expect(lerUuidValido(null)).toBeNull();
+    expect(lerUuidValido("")).toBeNull();
+    expect(lerUuidValido("nao-e-uuid")).toBeNull();
+    expect(lerUuidValido(" 11111111-2222-4333-8444-555555555555 ")).toBeNull();
+    expect(lerUuidValido(123)).toBeNull();
+    expect(lerUuidValido({})).toBeNull();
   });
 });

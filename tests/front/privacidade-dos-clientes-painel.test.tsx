@@ -204,7 +204,7 @@ describe("prazo de resposta do pedido de privacidade", () => {
     );
   });
 
-  it("só vence depois do último milissegundo do prazo", () => {
+  it("só vence na virada para o dia seguinte ao fim no fuso de Brasília", () => {
     expect(
       prazoVencido(
         "2026-10-14T12:00:00Z",
@@ -215,6 +215,18 @@ describe("prazo de resposta do pedido de privacidade", () => {
       prazoVencido(
         "2026-10-14T12:00:00Z",
         new Date("2026-10-29T12:00:00.001Z"),
+      ),
+    ).toBe(false);
+    expect(
+      prazoVencido(
+        "2026-10-14T12:00:00Z",
+        new Date("2026-10-30T02:59:59.999Z"),
+      ),
+    ).toBe(false);
+    expect(
+      prazoVencido(
+        "2026-10-14T12:00:00Z",
+        new Date("2026-10-30T03:00:00.000Z"),
       ),
     ).toBe(true);
   });

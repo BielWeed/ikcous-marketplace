@@ -1,5 +1,5 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
-import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
+import { dataNoFusoDaLoja, diaNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { Database } from "@/types/database.types";
 
 /**
@@ -152,10 +152,16 @@ export function prazoFinalDoPedido(criadoEm: string): Date | null {
   );
 }
 
-/** O prazo de resposta já passou? (Só vale para pedido aberto.) */
+/**
+ * O prazo de resposta já passou? (Só vale para pedido aberto.)
+ * A tela promete "Responder até DD/MM/AAAA", então o dia inteiro dessa data
+ * no calendário da loja (Brasília) ainda está no prazo — vence na virada
+ * para o dia seguinte.
+ */
 export function prazoVencido(criadoEm: string, agora: Date): boolean {
   const fim = prazoFinalDoPedido(criadoEm);
-  return fim !== null && agora.getTime() > fim.getTime();
+  if (fim === null || Number.isNaN(agora.getTime())) return false;
+  return diaNoFusoDaLoja(agora) > diaNoFusoDaLoja(fim);
 }
 
 /** 14/10/2026, no fuso da loja (Brasília); data ilegível vira texto vazio. */

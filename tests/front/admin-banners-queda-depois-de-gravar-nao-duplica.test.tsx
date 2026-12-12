@@ -8,6 +8,7 @@
 // novo. O dublê do `addBanner` faz o papel do banco: guarda a linha mesmo
 // quando a resposta se perde, e trata id repetido como "já gravado" (o hook
 // real faz isso pelo 23505 `banners_pkey`, provado no teste do hook).
+import { chaveDoUsuario } from "@/lib/fila-offline-por-usuario";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,8 @@ const h = vi.hoisted(() => ({
   respostaDoAdd: "normal" as "normal" | "queda" | "recusa",
   // Se a releitura da lista depois da queda traz o banner gravado.
   releituraTrazOBanner: true,
+  // Simula remontagem (F5) em que a lista ainda não trouxe o banner gravado.
+  listaAoMontarSoExistente: false,
   addBanner: vi.fn(),
   updateBanner: vi.fn(),
   uploadBannerImage: vi.fn(),
@@ -55,7 +58,9 @@ vi.mock("@/hooks/useBanners", async () => {
   const { useState } = await import("react");
   return {
     useBanners: () => {
-      const [lista, setLista] = useState<unknown[]>(() => [...h.banco]);
+      const [lista, setLista] = useState<unknown[]>(() =>
+        h.listaAoMontarSoExistente ? [{ ...existente }] : [...h.banco],
+      );
       h.definirLista = setLista;
       return {
         banners: lista,
@@ -153,12 +158,17 @@ function addBannerQueGrava(
 describe("AdminBannersView — a conexão cai depois de o banner novo gravar", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
+  let armazem: Map<string, string>;
+  const CHAVE_RASCUNHO = chaveDoUsuario("admin_banner_form_draft", "lojista-1");
+  const UUID_V4 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
   beforeEach(() => {
     vi.clearAllMocks();
     h.banco = [{ ...existente }];
     h.respostaDoAdd = "normal";
     h.releituraTrazOBanner = true;
+    h.listaAoMontarSoExistente = false;
     h.addBanner.mockImplementation(addBannerQueGrava);
     h.updateBanner.mockResolvedValue(undefined);
     h.uploadBannerImage.mockResolvedValue(urlNova);
@@ -174,7 +184,7 @@ describe("AdminBannersView — a conexão cai depois de o banner novo gravar", (
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
     }));
-    const armazem = new Map<string, string>();
+    armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
       setItem: (chave: string, valor: string) => {
@@ -199,7 +209,7 @@ describe("AdminBannersView — a conexão cai depois de o banner novo gravar", (
     vi.restoreAllMocks();
   });
 
-  async function montarEAbrirNovoComImagem() {
+  async function renderizar() {
     const { AdminBannersView } = await import("@/views/admin/AdminBannersView");
     await act(async () => {
       raiz.render(
@@ -213,15 +223,45 @@ describe("AdminBannersView — a conexão cai depois de o banner novo gravar", (
     await act(async () => {
       await esperar();
     });
-    await abrirNovoBannerPelaBarra();
+  }
+
+  async function remontar() {
+    act(() => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    await renderizar();
+  }
+
+  async function escolherEEnviarImagem(nomeArquivo = "novo.jpg") {
     await escolherImagemPropria();
     const campo = document.getElementById("banner-upload") as HTMLInputElement;
     Object.defineProperty(campo, "files", {
-      value: [new File(["x"], "novo.jpg", { type: "image/jpeg" })],
+      value: [new File(["x"], nomeArquivo, { type: "image/jpeg" })],
       configurable: true,
     });
     await act(async () => {
       campo.dispatchEvent(new Event("change", { bubbles: true }));
+      await esperar();
+      await esperar();
+    });
+  }
+
+  async function montarEAbrirNovoComImagem() {
+    await renderizar();
+    await abrirNovoBannerPelaBarra();
+    await escolherEEnviarImagem("novo.jpg");
+  }
+
+  async function clicarNoAviso(texto: string) {
+    const aviso = hospedeiro.querySelector("aside");
+    if (!aviso) throw new Error("Aviso de rascunho ausente");
+    const botao = [...aviso.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes(texto),
+    ) as HTMLButtonElement | undefined;
+    if (!botao) throw new Error(`Botão ${texto} ausente no aviso`);
+    await act(async () => botao.click());
+    await act(async () => {
       await esperar();
       await esperar();
     });
@@ -311,5 +351,144 @@ describe("AdminBannersView — a conexão cai depois de o banner novo gravar", (
     const [, segunda] = h.addBanner.mock.calls[1];
     expect(segunda?.idDoFormulario).not.toBe(primeira?.idDoFormulario);
     expect(novosNoBanco()).toHaveLength(2);
+  });
+
+  it("gravou, caiu, F5 + Recuperar (lista ainda sem o banner): 2º Salvar envia o MESMO UUID e não duplica", async () => {
+    await montarEAbrirNovoComImagem();
+    h.respostaDoAdd = "queda";
+    h.releituraTrazOBanner = false;
+    h.listaAoMontarSoExistente = true;
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(1);
+    const id1 = h.addBanner.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(JSON.parse(armazem.get(CHAVE_RASCUNHO)!).idDoFormulario).toBe(id1);
+
+    await remontar();
+    await abrirNovoBannerPelaBarra();
+    await clicarNoAviso("Recuperar");
+    expect(tituloDoEditor()).toBe("Novo Banner");
+
+    h.respostaDoAdd = "normal";
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(2);
+    expect(h.addBanner.mock.calls[1][1]?.idDoFormulario).toBe(id1);
+    expect(novosNoBanco()).toHaveLength(1);
+    expect(armazem.has(CHAVE_RASCUNHO)).toBe(false);
+    esperarEditorFechadoPorSalvar();
+  });
+
+  it("gravou, caiu, F5 + Recuperar (lista já traz o banner): troca para Editar Banner sem duplicar", async () => {
+    await montarEAbrirNovoComImagem();
+    h.respostaDoAdd = "queda";
+    h.releituraTrazOBanner = false;
+    h.listaAoMontarSoExistente = false;
+    await tocarSalvar();
+
+    const id1 = h.addBanner.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(JSON.parse(armazem.get(CHAVE_RASCUNHO)!).idDoFormulario).toBe(id1);
+
+    await remontar();
+    await abrirNovoBannerPelaBarra();
+    await clicarNoAviso("Recuperar");
+
+    expect(tituloDoEditor()).toBe("Editar Banner");
+    expect(h.toastInfo).toHaveBeenCalledWith(
+      "O banner foi salvo. Agora você está na edição dele.",
+    );
+
+    h.respostaDoAdd = "normal";
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(1);
+    expect(novosNoBanco()).toHaveLength(1);
+    expect(armazem.has(CHAVE_RASCUNHO)).toBe(false);
+    esperarEditorFechadoPorSalvar();
+  });
+
+  it("após sucesso confirmado, limpa rascunho/UUID e novo banner após F5 usa UUID diferente", async () => {
+    await montarEAbrirNovoComImagem();
+    await tocarSalvar();
+    esperarEditorFechadoPorSalvar();
+
+    const id1 = h.addBanner.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(armazem.has(CHAVE_RASCUNHO)).toBe(false);
+
+    await remontar();
+    await abrirNovoBannerPelaBarra();
+    expect(hospedeiro.querySelector("aside")).toBeNull();
+    await escolherEEnviarImagem("outro.jpg");
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(2);
+    const id2 = h.addBanner.mock.calls[1][1]?.idDoFormulario as string;
+    expect(id2).toMatch(UUID_V4);
+    expect(id2).not.toBe(id1);
+    expect(novosNoBanco()).toHaveLength(2);
+    expect(armazem.has(CHAVE_RASCUNHO)).toBe(false);
+  });
+
+  it("clicar em Descartar no aviso de rascunho limpa o UUID e novo banner usa outro", async () => {
+    const idAntigo = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    armazem.set(
+      CHAVE_RASCUNHO,
+      JSON.stringify({
+        formData: {
+          imageUrl: urlNova,
+          title: "Rascunho antigo",
+          position: "home_top",
+          active: true,
+          order: 2,
+        },
+        idDoFormulario: idAntigo,
+        savedAt: new Date().toISOString(),
+      }),
+    );
+
+    await renderizar();
+    await abrirNovoBannerPelaBarra();
+    await clicarNoAviso("Descartar");
+    expect(hospedeiro.querySelector("aside")).toBeNull();
+    expect(armazem.has(CHAVE_RASCUNHO)).toBe(false);
+
+    await escolherEEnviarImagem("fresco.jpg");
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(1);
+    const idNovo = h.addBanner.mock.calls[0][1]?.idDoFormulario as string;
+    expect(idNovo).toMatch(UUID_V4);
+    expect(idNovo).not.toBe(idAntigo);
+  });
+
+  it("rascunho antigo de banner novo com idDoFormulario inválido recupera normalmente e gera UUID v4", async () => {
+    armazem.set(
+      CHAVE_RASCUNHO,
+      JSON.stringify({
+        formData: {
+          imageUrl: urlNova,
+          title: "Banner legado",
+          position: "home_top",
+          active: true,
+          order: 2,
+        },
+        idDoFormulario: "invalido",
+        savedAt: new Date().toISOString(),
+      }),
+    );
+
+    await renderizar();
+    await abrirNovoBannerPelaBarra();
+    await clicarNoAviso("Recuperar");
+    await tocarSalvar();
+
+    expect(h.addBanner).toHaveBeenCalledTimes(1);
+    const idEnviado = h.addBanner.mock.calls[0][1]?.idDoFormulario as string;
+    expect(idEnviado).toMatch(UUID_V4);
+    expect(idEnviado).not.toBe("invalido");
+    esperarEditorFechadoPorSalvar();
   });
 });

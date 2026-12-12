@@ -269,6 +269,25 @@ const OPCAO_PEDIDOS = `${BOTAO_PEDIDOS} w-full rounded-full text-left`;
 const SELECIONADO_PEDIDOS =
   "border-solid border-foreground bg-admin-hover ring-1 ring-foreground";
 
+/** Nome acessível do botão "Devoluções" no cabeçalho de Pedidos. */
+export function rotuloBotaoDevolucoes(
+  abertas: number | null | undefined,
+  desistencias: number | null | undefined,
+): string {
+  const emAndamento = Math.max(0, abertas ?? 0);
+  const aConferir = Math.max(0, desistencias ?? 0);
+  const partes: string[] = [];
+  if (emAndamento > 0) {
+    partes.push(`${emAndamento} em andamento`);
+  }
+  if (aConferir > 0) {
+    partes.push(
+      `${aConferir} ${aConferir === 1 ? "desistência por contato a conferir" : "desistências por contato a conferir"}`,
+    );
+  }
+  return partes.length > 0 ? `Devoluções, ${partes.join(" e ")}` : "Devoluções";
+}
+
 /**
  * Subtítulo do cartão "Para preparar" — achado 10 da auditoria de
  * 20/08/2026. O cartão antigo ("Ações Pendentes") alternava entre "Urgente"
@@ -627,7 +646,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       : `${abertosComPagamentoAConferir} ${
           abertosComPagamentoAConferir === 1 ? "pedido" : "pedidos"
         } em aberto com pagamento recusado ou estornado — confira no filtro Status de Pagamento.`;
-  const { abertas: devolucoesAbertas } = useDevolucoesAbertas(active);
+  const { abertas: devolucoesAbertas, desistencias: desistenciasPorContato } =
+    useDevolucoesAbertas(active);
+  const totalSeloDevolucoes =
+    Math.max(0, devolucoesAbertas ?? 0) +
+    Math.max(0, desistenciasPorContato ?? 0);
 
   const [searchQuery, setSearchQuery] = useLocalStorage<string>(
     "admin_orders_search_query",
@@ -1165,11 +1188,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     if (!salvo) return pedido;
     const atual = pedido.trackingCode || undefined;
     const codigo = salvo.codigo || undefined;
-    if (atual !== salvo.baseDaLista && atual !== codigo) {
+    if (atual === codigo || atual !== salvo.baseDaLista) {
       rastreioSalvoNaFichaRef.current.delete(pedido.id);
       return pedido;
     }
-    return atual === codigo ? pedido : { ...pedido, trackingCode: codigo };
+    return { ...pedido, trackingCode: codigo };
   }, []);
   const aoSalvarRastreioNaFicha = useCallback(
     (orderId: string, trackingCode: string) => {
@@ -3063,7 +3086,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           <button
             type="button"
             ref={devolucoesBotaoRef}
-            aria-label={`Devoluções${devolucoesAbertas ? `, ${devolucoesAbertas} em andamento` : ""}`}
+            aria-label={rotuloBotaoDevolucoes(
+              devolucoesAbertas,
+              desistenciasPorContato,
+            )}
             title="Devoluções"
             onClick={() => abrirDevolucoes()}
             className={cn(
@@ -3073,9 +3099,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           >
             <Undo2 aria-hidden="true" className="size-[18px]" />
             <span>Devoluções</span>
-            {(devolucoesAbertas ?? 0) > 0 && (
+            {totalSeloDevolucoes > 0 && (
               <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-zinc-950">
-                {devolucoesAbertas}
+                {totalSeloDevolucoes}
               </span>
             )}
           </button>

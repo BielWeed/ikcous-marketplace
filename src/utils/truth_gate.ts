@@ -158,6 +158,45 @@ function issueReceipt(
   return receipt;
 }
 
+/**
+ * Menor preço À VENDA de um produto com variações: o preço base ou, se menor,
+ * o `priceOverride` válido (número finito >= 0) de uma variação ATIVA do grupo
+ * principal (o de nome menor, como o servidor escolhe o preço da compra), sem
+ * olhar estoque. É a mesma regra de `precosPossiveis(produto, false)` em
+ * `src/lib/preco-de-vitrine.ts`.
+ *
+ * Cópia de propósito: este arquivo NÃO PODE importar nada. Ele é carregado por
+ * `node` puro (scripts/frota/carregar-catalogo.mjs, via
+ * scripts/catalogo/listaDoCatalogo.ts), que não resolve import sem extensão, e
+ * pelo Deno (tests/truth_gate_test.ts), que não resolve o alias "@/". O módulo
+ * da vitrine, por sua vez, não pode ganhar ".ts" nos imports porque entra no
+ * middleware (tsconfig.middleware.json proíbe). A paridade das duas contas é
+ * travada por tests/front/truth-gate-menor-preco-a-venda-paridade-com-vitrine.test.ts
+ * e a ausência de import por tests/front/truth-gate-nao-importa-nada-de-fora.test.ts.
+ */
+export function menorPrecoAVenda(price: number, variants: unknown[]): number {
+  const ativas = variants.filter(
+    (v: any) => v != null && typeof v === "object" && v.active,
+  ) as any[];
+  const grupos = new Map<unknown, any[]>();
+  for (const variante of ativas) {
+    const grupo = grupos.get(variante.name);
+    if (grupo) grupo.push(variante);
+    else grupos.set(variante.name, [variante]);
+  }
+  const nomePrincipal = Array.from(grupos.keys()).sort((a: any, b: any) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )[0];
+  let menor = price;
+  for (const variante of grupos.get(nomePrincipal) ?? []) {
+    const o = variante.priceOverride;
+    if (typeof o === "number" && Number.isFinite(o) && o >= 0) {
+      menor = Math.min(menor, o === 0 ? 0 : o); // -0 vira 0
+    }
+  }
+  return menor;
+}
+
 export const TruthGate = {
   /**
    * Verifica axiomas fundamentais de um produto.
@@ -269,8 +308,16 @@ export const TruthGate = {
       );
     }
 
-    // Axioma 5: Preço original (De:) deve ser maior que o preço de venda (Por:) se definido
-    if (originalPrice !== null && price !== null && originalPrice <= price) {
+    // Axioma 5: Preço original (De:) deve ser maior que o menor preço à venda (opções ativas, sem olhar estoque)
+    const menorAVenda =
+      price !== null && price > 0 && Array.isArray(product.variants)
+        ? menorPrecoAVenda(price, product.variants)
+        : price;
+    if (
+      originalPrice !== null &&
+      menorAVenda !== null &&
+      originalPrice <= menorAVenda
+    ) {
       violations.push(
         "Axiom violation: original_price_must_be_greater_than_promo_price",
       );

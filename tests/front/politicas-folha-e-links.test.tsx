@@ -9,8 +9,14 @@ import { act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const { configAtual } = vi.hoisted(() => ({
+  configAtual: {
+    valor: { storeName: "Loja da Ana" } as Record<string, unknown>,
+  },
+}));
+
 vi.mock("@/contexts/StoreContext", () => ({
-  useStore: () => ({ config: { storeName: "Loja da Ana" } }),
+  useStore: () => ({ config: configAtual.valor }),
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -39,6 +45,7 @@ describe("folha e links das políticas", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
+    configAtual.valor = { storeName: "Loja da Ana" };
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -374,5 +381,95 @@ describe("folha e links das políticas", () => {
       "returns-policy",
       "about-store",
     ]);
+  });
+
+  it("href de e-mail do rodapé e das políticas continua igual para e-mail normal e codifica a parte local", async () => {
+    const { RodapeDasPoliticas } = await import(
+      "@/components/politicas/RodapeDasPoliticas"
+    );
+    await renderizar(
+      <RodapeDasPoliticas
+        onNavigate={vi.fn()}
+        identidade={{
+          razaoSocial: null,
+          tipoDoDocumento: null,
+          documento: null,
+          email: "maria@gmail.com",
+        }}
+      />,
+    );
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:maria@gmail.com");
+
+    await renderizar(
+      <RodapeDasPoliticas
+        onNavigate={vi.fn()}
+        identidade={{
+          razaoSocial: null,
+          tipoDoDocumento: null,
+          documento: null,
+          email: "a+b%c@gmail.com",
+        }}
+      />,
+    );
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:a%2Bb%25c@gmail.com");
+
+    const { ConteudoDaPolitica } = await import(
+      "@/components/politicas/ConteudoDaPolitica"
+    );
+    configAtual.valor = {
+      storeName: "Loja da Ana",
+      storeSupportEmail: "maria@gmail.com",
+    };
+    await renderizar(<ConteudoDaPolitica tipo="termos" />);
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:maria@gmail.com");
+
+    configAtual.valor = {
+      storeName: "Loja da Ana",
+      storeSupportEmail: "a+b%c@gmail.com",
+    };
+    await renderizar(<ConteudoDaPolitica tipo="termos" />);
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:a%2Bb%25c@gmail.com");
+
+    // O domínio também é codificado, como na tela "Sobre a loja".
+    configAtual.valor = {
+      storeName: "Loja da Ana",
+      storeSupportEmail: "contato@café.com.br",
+    };
+    await renderizar(<ConteudoDaPolitica tipo="termos" />);
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:contato@caf%C3%A9.com.br");
+
+    await renderizar(
+      <RodapeDasPoliticas
+        onNavigate={vi.fn()}
+        identidade={{
+          razaoSocial: null,
+          tipoDoDocumento: null,
+          documento: null,
+          email: "contato@café.com.br",
+        }}
+      />,
+    );
+    expect(
+      hospedeiro.querySelector('a[href^="mailto:"]')?.getAttribute("href"),
+    ).toBe("mailto:contato@caf%C3%A9.com.br");
+
+    for (const invalido of ["maria,silva@gmail.com", "a;b@x.com"]) {
+      configAtual.valor = {
+        storeName: "Loja da Ana",
+        storeSupportEmail: invalido,
+      };
+      await renderizar(<ConteudoDaPolitica tipo="termos" />);
+      expect(hospedeiro.querySelector('a[href^="mailto:"]')).toBeNull();
+    }
   });
 });

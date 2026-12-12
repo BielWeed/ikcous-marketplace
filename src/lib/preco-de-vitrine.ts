@@ -6,11 +6,11 @@
 // `ProductVariant` do app cabem neles por estrutura.
 import { percentualDeDesconto } from "./percentual-de-desconto";
 
-interface VarianteDeVitrine {
+export interface VarianteDeVitrine {
   name: string;
   active: boolean;
   stockIncrement?: number;
-  priceOverride?: number;
+  priceOverride?: number | null;
 }
 
 interface ProdutoDeVitrine {
@@ -49,13 +49,61 @@ export interface PrecoDeVitrine {
 
 const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-function ehPrecoValido(valor: unknown): valor is number {
+export function ehPrecoValido(valor: unknown): valor is number {
   return typeof valor === "number" && Number.isFinite(valor) && valor >= 0;
+}
+
+/** Critério único da vitrine para considerar uma variação com estoque à venda. */
+export function varianteTemEstoque(
+  variante: Pick<VarianteDeVitrine, "stockIncrement">,
+): boolean {
+  return (variante.stockIncrement ?? 0) > 0;
+}
+
+/**
+ * Algum grupo ativo sem nenhuma opção com estoque: o produto está esgotado e a
+ * vitrine deixa de filtrar por estoque ao escolher o preço (`precoDeVitrine`).
+ */
+export function algumGrupoSemEstoque(
+  grupos: Map<string, Pick<VarianteDeVitrine, "stockIncrement">[]>,
+): boolean {
+  return Array.from(grupos.values()).some(
+    (grupo) => !grupo.some(varianteTemEstoque),
+  );
+}
+
+/** Preço cobrado pela opção: `priceOverride` válido (>= 0) ou o preço base. */
+export function precoEfetivoDaVariante(
+  variante: Pick<VarianteDeVitrine, "priceOverride">,
+  precoBase: number,
+): number {
+  return ehPrecoValido(variante.priceOverride)
+    ? variante.priceOverride
+    : precoBase;
 }
 
 /** O primeiro grupo na mesma ordem usada para escolher o preço da compra. */
 export function nomeDoGrupoPrincipal(nomes: Iterable<string>): string {
   return Array.from(nomes).sort(comparar)[0];
+}
+
+/**
+ * Agrupa as variações ativas por nome e devolve os grupos e as opções do grupo
+ * principal (na mesma ordem que `precosPossiveis` usa para precificar).
+ */
+export function opcoesAtivasDoGrupoPrincipal<T extends VarianteDeVitrine>(
+  variantes: readonly T[] | undefined,
+): { grupos: Map<string, T[]>; principais: T[] } {
+  const ativas = (variantes ?? []).filter((variante) => variante.active);
+  const grupos = new Map<string, T[]>();
+  for (const variante of ativas) {
+    const grupo = grupos.get(variante.name);
+    if (grupo) grupo.push(variante);
+    else grupos.set(variante.name, [variante]);
+  }
+  if (grupos.size === 0) return { grupos, principais: [] };
+  const nomePrincipal = nomeDoGrupoPrincipal(grupos.keys());
+  return { grupos, principais: grupos.get(nomePrincipal) ?? [] };
 }
 
 /**
@@ -68,39 +116,20 @@ export function precosPossiveis(
   produto: ProdutoDeVitrine,
   apenasComEstoque: boolean,
 ): number[] {
-  const ativas: VarianteDeVitrine[] = (produto.variants ?? []).filter(
-    (variante) => variante.active,
-  );
-  if (ativas.length === 0) {
+  const { grupos, principais } = opcoesAtivasDoGrupoPrincipal(produto.variants);
+  if (grupos.size === 0) {
     return ehPrecoValido(produto.price)
       ? [produto.price === 0 ? 0 : produto.price]
       : [];
   }
 
-  const grupos = new Map<string, VarianteDeVitrine[]>();
-  for (const variante of ativas) {
-    const grupo = grupos.get(variante.name);
-    if (grupo) grupo.push(variante);
-    else grupos.set(variante.name, [variante]);
-  }
-  const temEstoque = (variante: VarianteDeVitrine) =>
-    (variante.stockIncrement ?? 0) > 0;
-  if (
-    apenasComEstoque &&
-    Array.from(grupos.values()).some((grupo) => !grupo.some(temEstoque))
-  ) {
+  if (apenasComEstoque && algumGrupoSemEstoque(grupos)) {
     return [];
   }
 
-  const nomePrincipal = nomeDoGrupoPrincipal(grupos.keys());
-  const principais = grupos.get(nomePrincipal) ?? [];
   return principais
-    .filter((variante) => !apenasComEstoque || temEstoque(variante))
-    .map((variante) =>
-      ehPrecoValido(variante.priceOverride)
-        ? variante.priceOverride
-        : produto.price,
-    )
+    .filter((variante) => !apenasComEstoque || varianteTemEstoque(variante))
+    .map((variante) => precoEfetivoDaVariante(variante, produto.price))
     .filter(ehPrecoValido)
     .map((valor) => (valor === 0 ? 0 : valor));
 }

@@ -490,9 +490,10 @@ describe("AdminProductsView — achado 8: produto sem custo não afirma margem/R
     expect(roiTexto).not.toBe("—");
   });
 
+  // Custo "0" digitado de propósito (brinde) NÃO entra aqui: calcula margem
+  // 100% e fica coberto em admin-products-simulador-valores-e-custo-zero.
   it.each([
     ["sim-cost", ""],
-    ["sim-cost", "0"],
     ["sim-price", ""],
     ["sim-price", "0"],
   ])(

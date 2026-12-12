@@ -251,8 +251,10 @@ vi.mock("@/lib/supabase", () => ({
 
 import App from "@/App";
 
+const DEV_1 = "00000000-0000-4000-8000-000000000001";
+
 const LINHA = {
-  id: "d-1",
+  id: DEV_1,
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -453,7 +455,7 @@ describe("AdminDevolucoesView + App — fechar ficha pelo X não empilha histór
     ]);
 
     const cartao = container?.querySelector<HTMLElement>(
-      '[data-devolucao="d-1"]',
+      `[data-devolucao="${DEV_1}"]`,
     );
     expect(cartao).not.toBeNull();
     await act(async () => {
@@ -463,7 +465,7 @@ describe("AdminDevolucoesView + App — fechar ficha pelo X não empilha histór
 
     expect(ficha()).not.toBeNull();
     expect(globalThis.location.pathname + globalThis.location.search).toBe(
-      "/admin-devolucoes?id=d-1",
+      `/admin-devolucoes?id=${DEV_1}`,
     );
 
     const fechar = botaoFecharFicha();
@@ -494,10 +496,10 @@ describe("AdminDevolucoesView + App — fechar ficha pelo X não empilha histór
         estado: { view: "admin-orders", id: "o-1" },
       },
       {
-        caminho: "/admin-devolucoes?id=d-1",
+        caminho: `/admin-devolucoes?id=${DEV_1}`,
         estado: {
           view: "admin-devolucoes",
-          id: "d-1",
+          id: DEV_1,
           from: "admin-orders",
         },
       },

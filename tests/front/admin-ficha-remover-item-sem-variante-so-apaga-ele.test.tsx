@@ -63,7 +63,7 @@ vi.mock("@/lib/supabase", () => ({
       Promise.resolve({
         data: {
           profile: {
-            id: "cliente-1",
+            id: "00000000-0000-4000-8000-000000000001",
             full_name: "Cliente de Prova",
             role: "customer",
             created_at: "2026-02-07T00:00:00Z",
@@ -169,14 +169,14 @@ describe("Ficha da cliente — remoção preserva a outra linha do mesmo produto
     banco.linhas = [
       {
         id: "linha-sem-variante",
-        user_id: "cliente-1",
+        user_id: "00000000-0000-4000-8000-000000000001",
         product_id: "produto-1",
         quantity: 1,
         variant_id: null,
       },
       {
         id: "linha-com-variante",
-        user_id: "cliente-1",
+        user_id: "00000000-0000-4000-8000-000000000001",
         product_id: "produto-1",
         quantity: 2,
         variant_id: "variante-azul",
@@ -195,7 +195,11 @@ describe("Ficha da cliente — remoção preserva a outra linha do mesmo produto
   async function abrirAbaCarrinho() {
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {
@@ -301,7 +305,7 @@ describe("Ficha da cliente — remoção preserva a outra linha do mesmo produto
       banco.linhas.push(
         ...removidas.slice(0, quantidade).map((variant_id, i) => ({
           id: `linha-indisponivel-${i}`,
-          user_id: "cliente-1",
+          user_id: "00000000-0000-4000-8000-000000000001",
           product_id: "produto-1",
           quantity: 3,
           variant_id,

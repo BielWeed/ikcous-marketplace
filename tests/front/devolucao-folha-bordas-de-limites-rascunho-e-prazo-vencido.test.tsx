@@ -156,6 +156,7 @@ afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 async function montar(
@@ -273,6 +274,8 @@ describe("quantidade: os botões travam nos limites", () => {
 
 describe("prazos mostrados no primeiro passo", () => {
   it("desistência encerrada continua na lista, marcada como encerrada; troca aberta não", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-05T15:00:00Z"));
     await montar({
       ...ELEGIBILIDADE,
       janelas: { arrependimento: false, troca: true, vicio: true },

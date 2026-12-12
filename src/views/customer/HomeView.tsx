@@ -173,7 +173,15 @@ export const HomeView = React.memo(function HomeView({
       listboxOrdenarRef.current?.focus();
     }
   }, [showSortMenu]);
-  const { categories, isLoading: isLoadingCategories } = useCategories();
+  const {
+    categories,
+    isLoading: isLoadingCategories,
+    erro: erroCategorias,
+    fetchCategories,
+  } = useCategories();
+  const tentarCategoriasDeNovo = useCallback(() => {
+    void fetchCategories();
+  }, [fetchCategories]);
   // O endereço pode pedir uma categoria que a loja não tem (link velho de
   // banner): nesse caso a vitrine mostra "Todas" em vez de ficar vazia.
   const selectedCategory = categoriaValidaDaHome(
@@ -912,6 +920,8 @@ export const HomeView = React.memo(function HomeView({
                 onCategoryChange={onCategoryChange}
                 isLoading={(isLoading && !listaParcial) || isLoadingCategories}
                 vertical={computador}
+                erro={erroCategorias}
+                onTentarDeNovo={tentarCategoriasDeNovo}
               />
             </div>
             <div

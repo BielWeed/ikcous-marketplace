@@ -122,6 +122,7 @@ export function esquecerAvaliacoesGuardadas() {
         localStorage.removeItem(key);
       }
     }
+    localStorage.removeItem(`ikcous_lru:${REVIEWS_CACHE_KEY_PREFIX}`);
   } catch {
     // localStorage indisponível: nada a apagar que se possa alcançar.
   }

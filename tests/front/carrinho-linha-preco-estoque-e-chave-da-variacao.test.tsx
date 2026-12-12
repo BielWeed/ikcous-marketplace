@@ -156,7 +156,8 @@ describe("CartItemsList: limite de quantidade da linha", () => {
       'button[aria-label^="Aumentar quantidade"]',
     );
     expect(mais?.getAttribute("aria-disabled")).toBe("true");
-    expect(texto()).toContain("Máximo disponível: 5");
+    expect(texto()).toContain("Só 5 restantes");
+    expect(texto()).not.toContain("Máximo disponível");
   });
 
   it("uma linha com a MESMA variação em outra linha do produto divide o estoque", async () => {
@@ -184,8 +185,8 @@ describe("CartItemsList: limite de quantidade da linha", () => {
       },
     ]);
     const frases = texto().match(/Só \d+ restantes?/g);
-    // A linha "Azul + M" tem 5 - 3 = 2; a "Azul + P" tem 5 - 1 = 4 (sem aviso).
-    expect(frases).toEqual(["Só 2 restantes"]);
+    // A linha "Azul + P" tem 5 - 1 = 4 e a "Azul + M" tem 5 - 3 = 2 (ambas <= 5).
+    expect(frases).toEqual(["Só 4 restantes", "Só 2 restantes"]);
   });
 });
 

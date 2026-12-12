@@ -6,6 +6,7 @@ import {
   fotoDoItemDoCarrinho,
 } from "@/lib/foto-do-item-do-carrinho";
 import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { miniaturaDeCompra } from "@/lib/miniatura-de-compra";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { pluralizar } from "@/lib/pluralizar";
@@ -295,22 +296,24 @@ const CartItemCard = memo(function CartItemCard({
                 </>
               )}
             </span>
-            {/* Estoque de 4 ou mais todo no carrinho: o "+" trava e, sem esta
-                frase, a cliente não sabe por quê (até 3, o "Só N restantes"
-                ao lado já conta). */}
-            {estoqueDaEscolha > 3 && item.quantity >= estoqueDaEscolha && (
-              <span className="inline-flex min-w-0 items-center gap-1.5 break-words font-semibold text-amber-700 dark:text-amber-400">
-                <span className="size-1.5 rounded-full bg-amber-500" />
-                Máximo disponível: {estoqueDaEscolha}
-              </span>
-            )}
-            {estoqueDaEscolha <= 3 && estoqueDaEscolha > 0 && (
-              <span className="inline-flex min-w-0 items-center gap-1.5 break-words font-semibold text-amber-700 dark:text-amber-400">
-                <span className="size-1.5 rounded-full bg-amber-500" />
-                Só {estoqueDaEscolha}{" "}
-                {estoqueDaEscolha === 1 ? "restante" : "restantes"}
-              </span>
-            )}
+            {/* Estoque acima do limiar todo no carrinho: o "+" trava e, sem
+                esta frase, a cliente não sabe por quê (até o limiar, o "Só N
+                restantes" ao lado já conta). */}
+            {estoqueDaEscolha > LIMIAR_PADRAO_DE_ESTOQUE &&
+              item.quantity >= estoqueDaEscolha && (
+                <span className="inline-flex min-w-0 items-center gap-1.5 break-words font-semibold text-amber-700 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  Máximo disponível: {estoqueDaEscolha}
+                </span>
+              )}
+            {estoqueDaEscolha <= LIMIAR_PADRAO_DE_ESTOQUE &&
+              estoqueDaEscolha > 0 && (
+                <span className="inline-flex min-w-0 items-center gap-1.5 break-words font-semibold text-amber-700 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  Só {estoqueDaEscolha}{" "}
+                  {estoqueDaEscolha === 1 ? "restante" : "restantes"}
+                </span>
+              )}
           </p>
 
           <div

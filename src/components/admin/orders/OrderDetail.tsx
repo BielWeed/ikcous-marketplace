@@ -11,6 +11,10 @@ import {
   avisoDePixVencido,
 } from "@/components/admin/orders/aviso-de-pix-vencido";
 import { avisoDeRastreio } from "@/components/admin/orders/aviso-de-rastreio";
+import {
+  corpoFinalizarPedido,
+  tituloFinalizarPedido,
+} from "@/components/admin/orders/texto-de-finalizar-pedido";
 import { AnularVendaDoBalcao } from "@/components/admin/pdv/AnularVendaDoBalcao";
 import { IconeWhatsapp } from "@/components/icons/IconeWhatsapp";
 import {
@@ -44,6 +48,7 @@ import {
 } from "@/lib/anulacao-do-balcao";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
+import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { formaDeEntregaDaNota } from "@/lib/forma-de-entrega-da-nota";
 import {
   ROTULO_SEM_VALOR_A_PAGAR,
@@ -142,6 +147,7 @@ const statusFlow: OrderStatus[] = [
   "shipping",
   "delivered",
 ];
+const TRAVA_CONFIRMAR_FINALIZAR_MS = 500;
 
 function adicionarId(
   atual: ReadonlySet<string>,
@@ -424,6 +430,10 @@ const versoesDasNotas = new Map<string, string | null>();
 // já existe (um aparelho criou depois que o outro leu "sem anotação").
 const CODIGO_LINHA_JA_EXISTE = "23505";
 
+// Teto do código de rastreio (o banco não tem trava); a devolução usa o mesmo
+// 60 no banco. Vale para o código JÁ sem espaços.
+const LIMITE_CODIGO_RASTREIO = 60;
+
 const MENSAGEM_RASTREIO_NAO_GRAVADO =
   "O código de rastreio não foi salvo. Tente de novo ou recarregue a página: sua sessão pode ter expirado.";
 
@@ -683,6 +693,7 @@ function OrderHeader({
           }
           className="size-11 shrink-0 rounded-[12px] border border-solid border-admin-border bg-white/5 p-0 text-zinc-200 transition-colors hover:bg-white/10 active:scale-95"
           title="Imprimir Pedido"
+          aria-label="Imprimir Pedido"
         >
           <Printer className="size-5" />
         </Button>
@@ -1361,6 +1372,24 @@ interface OrderFinanceCardProps {
   registrandoPagamento?: boolean;
 }
 
+/**
+ * Data do recebimento no calendário da loja (Brasília): sem ano quando é o ano
+ * atual ("20 de dez."), com ano quando é outro ("20 de dez. de 2025"). Mesmo
+ * critério do cartão da lista (`AdminOrderCard`).
+ */
+function formatarDataDeRecebimento(iso: string, agora: Date = new Date()) {
+  const data = new Date(iso);
+  // `Intl.format` lança em data ilegível; `toLocaleDateString` só devolve texto.
+  const outroAno =
+    !Number.isNaN(data.getTime()) &&
+    anoNoFusoDaLoja(data) !== anoNoFusoDaLoja(agora);
+  return dataNoFusoDaLoja(data, {
+    day: "2-digit",
+    month: "short",
+    ...(outroAno ? { year: "numeric" } : {}),
+  });
+}
+
 // Bloco do dinheiro ("Pagamento"), logo depois da trilha: a forma de pagamento
 // num chip ao lado do título, o total grande, UMA frase com a situação (e o
 // selo, uma vez só) numa caixa com o valor à direita, e, por último, o botão
@@ -1519,14 +1548,7 @@ function OrderFinanceCard({
             <>
               <span className="text-sm font-medium text-emerald-400">
                 Recebido em{" "}
-                {new Date(order.pagamentoRecebidoEm).toLocaleDateString(
-                  "pt-BR",
-                  {
-                    timeZone: "America/Sao_Paulo",
-                    day: "2-digit",
-                    month: "short",
-                  },
-                )}
+                {formatarDataDeRecebimento(order.pagamentoRecebidoEm)}
               </span>
               <DesfazerRecebimento
                 key={order.id}
@@ -1742,6 +1764,7 @@ function OrderLogisticsCard({
           onClick={onCopyTracking}
           className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
           title="Copiar Código"
+          aria-label="Copiar Código"
         >
           {copiedTracking ? (
             <Check className="size-4 text-emerald-400" />
@@ -1756,6 +1779,7 @@ function OrderLogisticsCard({
             rel="noopener noreferrer"
             className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
             title="Rastrear o pacote"
+            aria-label="Rastrear o pacote"
           >
             <ExternalLink className="size-4" />
           </a>
@@ -1765,6 +1789,7 @@ function OrderLogisticsCard({
           disabled={isOffline}
           className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
           title="Editar Código"
+          aria-label="Editar Código"
         >
           <Edit3 className="size-4" />
         </button>
@@ -2125,8 +2150,22 @@ export const OrderDetail = memo(function OrderDetail({
     status: OrderStatus;
     statusOrigem: OrderStatus;
     pagamentoOrigem: Order["paymentStatus"];
-    motivo: "naoPago" | "foraDoFluxo" | "recebimento";
+    motivo: "naoPago" | "foraDoFluxo" | "recebimento" | "finalizar";
+    receberAntes?: boolean;
   } | null>(null);
+  const [finalizarLiberado, setFinalizarLiberado] = useState(false);
+  const finalizarAbertoEmRef = useRef(0);
+
+  useEffect(() => {
+    if (pendingAdvance?.motivo !== "finalizar") {
+      setFinalizarLiberado(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setFinalizarLiberado(true);
+    }, TRAVA_CONFIRMAR_FINALIZAR_MS);
+    return () => clearTimeout(timer);
+  }, [pendingAdvance]);
 
   useVoltarFechaAFolha(
     active && pendingAdvance !== null,
@@ -2256,10 +2295,10 @@ export const OrderDetail = memo(function OrderDetail({
     }
 
     // Compra que fechou em R$ 0,00 (cupom de 100%): não há dinheiro a trocar
-    // de mão, então NÃO pergunta "Recebeu R$ 0,00?" — a ficha registra o
-    // "Recebi" sozinha, pelo MESMO caminho do botão "Recebi" (dinheiro
-    // primeiro, status depois), e o pedido segue como pago para devolução e
-    // troca. Mesmas condições da pergunta abaixo; só muda quem responde.
+    // de mão, então NÃO pergunta "Recebeu R$ 0,00?" — pergunta se quer
+    // finalizar e, ao confirmar, registra o "Recebi" pelo MESMO caminho
+    // (dinheiro primeiro, status depois), para o pedido seguir como pago para
+    // devolução e troca.
     if (
       onRegistrarPagamento &&
       nextStatus === "delivered" &&
@@ -2267,7 +2306,16 @@ export const OrderDetail = memo(function OrderDetail({
       podeRegistrarPagamento(order) &&
       pedidoSemValorAPagar(order)
     ) {
-      void registrarRecebimentoEAvancar(orderId, nextStatus);
+      finalizarAbertoEmRef.current = Date.now();
+      setFinalizarLiberado(false);
+      setPendingAdvance({
+        orderId,
+        status: nextStatus,
+        statusOrigem: order.status,
+        pagamentoOrigem: order.paymentStatus,
+        motivo: "finalizar",
+        receberAntes: true,
+      });
       return;
     }
 
@@ -2294,6 +2342,19 @@ export const OrderDetail = memo(function OrderDetail({
       return;
     }
 
+    if (nextStatus === "delivered") {
+      finalizarAbertoEmRef.current = Date.now();
+      setFinalizarLiberado(false);
+      setPendingAdvance({
+        orderId,
+        status: nextStatus,
+        statusOrigem: order.status,
+        pagamentoOrigem: order.paymentStatus,
+        motivo: "finalizar",
+      });
+      return;
+    }
+
     handleStatusChange(orderId, nextStatus);
   };
 
@@ -2313,6 +2374,22 @@ export const OrderDetail = memo(function OrderDetail({
     setPendingAdvance(null);
     if (avancoDesatualizado) return;
     await registrarRecebimentoEAvancar(orderId, status, statusOrigem);
+  };
+
+  const confirmarFinalizacao = (evento?: { preventDefault: () => void }) => {
+    if (!pendingAdvance) return;
+    if (
+      !finalizarLiberado &&
+      Date.now() - finalizarAbertoEmRef.current < TRAVA_CONFIRMAR_FINALIZAR_MS
+    ) {
+      evento?.preventDefault();
+      return;
+    }
+    if (pendingAdvance.receberAntes) {
+      void confirmarRecebimentoEAvancar();
+      return;
+    }
+    confirmPendingAdvance();
   };
 
   // Task 4b — botão "Marcar como recebido"/"Desfazer" DENTRO da ficha
@@ -2814,6 +2891,12 @@ export const OrderDetail = memo(function OrderDetail({
       );
       return;
     }
+    if (codigo.length > LIMITE_CODIGO_RASTREIO) {
+      toast.error(
+        "O código de rastreio passa de 60 caracteres. Cole só o código, sem texto em volta.",
+      );
+      return;
+    }
     const salvamento = ++salvamentoRastreioRef.current;
     salvamentoRastreioEmVooRef.current = { pedidoId, salvamento };
     const vigente = () =>
@@ -2854,9 +2937,12 @@ export const OrderDetail = memo(function OrderDetail({
       // Só o salvamento vigente pode alterar a ficha.
       if (!vigente()) return;
       if (error) throw error;
-      // Zero linhas pode ser conflito ou sessão sem permissão. Relê o salvo,
-      // mas nunca troca o rascunho nem comemora uma gravação que não ocorreu.
+      // Zero linhas pode ser conflito, sessão sem permissão ou repetição de um
+      // envio que já chegou ao servidor (resposta anterior perdida). Relê o
+      // salvo: se já bate com o enviado, conclui como sucesso; caso contrário,
+      // mantém o rascunho e avisa sem comemorar uma gravação que não ocorreu.
       if (!data?.length) {
+        let jaSalvoNoServidor = false;
         let mensagem = MENSAGEM_RASTREIO_NAO_GRAVADO;
         try {
           const atual = await aguardarComPrazo(
@@ -2873,19 +2959,26 @@ export const OrderDetail = memo(function OrderDetail({
           if (!vigente()) return;
           if (!atual.error && atual.data) {
             const salvo = atual.data.tracking_code ?? "";
-            setLocalTrackingCode(salvo);
-            onTrackingSaved?.(pedidoId, salvo);
-            if (salvo !== localTrackingCode) {
-              mensagem =
-                "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido. Confira antes de salvar de novo.";
+            if (normalizarCodigoDeRastreio(salvo) === codigo) {
+              jaSalvoNoServidor = true;
+            } else {
+              setLocalTrackingCode(salvo);
+              onTrackingSaved?.(pedidoId, salvo);
+              if (salvo !== localTrackingCode) {
+                mensagem =
+                  "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido. Confira antes de salvar de novo.";
+              }
             }
           }
         } catch {
           // Sem leitura confiável, mantém o aviso de gravação não confirmada.
         }
-        if (vigente()) toast.error(mensagem);
-        return;
+        if (!jaSalvoNoServidor) {
+          if (vigente()) toast.error(mensagem);
+          return;
+        }
       }
+      codigoDeForaRetidoRef.current = null;
       setLocalTrackingCode(codigo);
       setTrackingValue(codigo);
       setIsEditingTracking(false);
@@ -3079,7 +3172,9 @@ export const OrderDetail = memo(function OrderDetail({
       if (ehConsultaSemResposta(err)) {
         // Sem resposta: a anotação pode ter sido gravada. NUNCA dizer que não
         // foi; a frase manda conferir. A resposta tardia é descartada; a
-        // releitura só troca o texto SALVO, nunca o rascunho.
+        // releitura só troca o texto SALVO, nunca o rascunho, e só atualiza o
+        // carimbo se o texto relido for igual ao enviado (evita conflito falso
+        // sem jamais calar uma edição feita em outro aparelho).
         toast.error(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA);
         void (async () => {
           try {
@@ -3088,7 +3183,12 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
-            if (vigente()) setLocalNotes(gravada.note);
+            if (vigente()) {
+              setLocalNotes(gravada.note);
+              if (gravada.note === note) {
+                versoesDasNotas.set(pedidoId, gravada.updatedAt);
+              }
+            }
           } catch {
             // Releitura em silêncio: a frase acima já mandou conferir.
           }
@@ -3548,10 +3648,14 @@ export const OrderDetail = memo(function OrderDetail({
         <AlertDialogContent
           className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
           onOpenAutoFocus={(event) => {
-            // Na pergunta "Recebeu?", o foco vai para a própria janela (título
-            // e texto lidos), nunca para um botão: um Enter distraído não
-            // grava dinheiro nem status.
-            if (pendingAdvance?.motivo !== "recebimento") return;
+            // Na pergunta "Recebeu?" e "Finalizar?", o foco vai para a própria
+            // janela (título e texto lidos), nunca para um botão: um Enter
+            // distraído não grava dinheiro nem status.
+            if (
+              pendingAdvance?.motivo !== "recebimento" &&
+              pendingAdvance?.motivo !== "finalizar"
+            )
+              return;
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus();
           }}
@@ -3561,6 +3665,15 @@ export const OrderDetail = memo(function OrderDetail({
             if (botao?.isConnected && !botao.disabled) {
               event.preventDefault();
               botao.focus();
+              return;
+            }
+            if (
+              botaoQueAvancouRef.current &&
+              !botaoQueAvancouRef.current.isConnected
+            ) {
+              event.preventDefault();
+              botaoQueAvancouRef.current = null;
+              tituloDaFichaRef.current?.focus({ preventScroll: true });
             }
           }}
         >
@@ -3606,6 +3719,32 @@ export const OrderDetail = memo(function OrderDetail({
                   className="min-h-11 rounded-xl border-0 bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-500/90"
                 >
                   Recebi
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          ) : pendingAdvance?.motivo === "finalizar" ? (
+            <>
+              <AlertDialogHeader className="min-w-0">
+                <AlertDialogTitle className="text-lg font-bold tracking-tight text-white [overflow-wrap:anywhere]">
+                  {tituloFinalizarPedido(
+                    numeroDoPedido(order.id),
+                    order.customer?.name,
+                  )}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-xs text-zinc-400">
+                  {corpoFinalizarPedido(order.retiradaNaLoja)}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter className="mt-4 gap-2">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
+                  Voltar
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  aria-disabled={!finalizarLiberado ? true : undefined}
+                  onClick={confirmarFinalizacao}
+                  className="min-h-11 rounded-xl border-0 bg-foreground px-4 py-2 text-xs font-bold text-background hover:opacity-90 aria-disabled:opacity-60"
+                >
+                  Sim, finalizar
                 </AlertDialogAction>
               </AlertDialogFooter>
             </>

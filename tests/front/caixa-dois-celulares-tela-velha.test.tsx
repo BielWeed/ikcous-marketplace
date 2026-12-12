@@ -235,6 +235,7 @@ describe("Caixa com dois celulares (tela velha)", () => {
     hospedeiro.remove();
     localStorage.clear();
     sessionStorage.clear();
+    vi.useRealTimers();
   });
 
   describe("1. Fechar caixa", () => {
@@ -278,9 +279,19 @@ describe("Caixa com dois celulares (tela velha)", () => {
       expect(normalizar(comparativo?.textContent)).toContain("Quebra");
       expect(normalizar(comparativo?.textContent)).toContain("−R$ 50,00");
 
-      // 2º toque com o esperado estável: agora fecha.
+      // 2º toque com o esperado estável: contado ≠ esperado agora arma a confirmação da falta;
+      // depois de 700 ms o toque no botão de falta fecha.
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       await act(async () => {
         botaoEm(folha()!, "Fechar caixa").click();
+      });
+      await esperar();
+      expect(chamadasDa("fin_caixa_fechar_sessao")).toHaveLength(0);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      await act(async () => {
+        botaoEm(folha()!, "Fechar com falta de R$ 50,00").click();
       });
       await esperar();
 

@@ -145,25 +145,23 @@ const A_PAGAR = [
   },
 ];
 
-rpcFalso.mockImplementation(
-  async (nome: string, args?: Record<string, unknown>) => {
-    switch (nome) {
-      case "fin_contas_listar":
-        return { data: CONTAS, error: null };
-      case "fin_extrato":
-        return { data: EXTRATO, error: null };
-      case "fin_previstos":
-        return { data: args?.p_tipo === "saida" ? A_PAGAR : [], error: null };
-      case "fin_resumo":
-        return { data: { saldo_total: 0 }, error: null };
-      case "fin_lancamento_cancelar":
-      case "fin_lancamento_baixar":
-        return { data: { id: args?.p_id, status: "ok" }, error: null };
-      default:
-        return { data: [], error: null };
-    }
-  },
-);
+async function rpcPadrao(nome: string, args?: Record<string, unknown>) {
+  switch (nome) {
+    case "fin_contas_listar":
+      return { data: CONTAS, error: null };
+    case "fin_extrato":
+      return { data: EXTRATO, error: null };
+    case "fin_previstos":
+      return { data: args?.p_tipo === "saida" ? A_PAGAR : [], error: null };
+    case "fin_resumo":
+      return { data: { saldo_total: 0 }, error: null };
+    case "fin_lancamento_cancelar":
+    case "fin_lancamento_baixar":
+      return { data: { id: args?.p_id, status: "ok" }, error: null };
+    default:
+      return { data: [], error: null };
+  }
+}
 
 const normalizar = (t: string | null | undefined) =>
   (t ?? "").replace(/\s+/g, " ");
@@ -205,7 +203,9 @@ describe("Financeiro — extrato e a pagar", () => {
   };
 
   beforeEach(async () => {
-    rpcFalso.mockClear();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-05T15:00:00Z"));
+    rpcFalso.mockReset().mockImplementation(rpcPadrao);
     onNavigate = vi.fn<(view: View, id?: string) => void>();
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -222,6 +222,7 @@ describe("Financeiro — extrato e a pagar", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
   });
 
   async function irPara(aba: string) {

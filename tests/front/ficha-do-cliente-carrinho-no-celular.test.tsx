@@ -67,7 +67,7 @@ vi.mock("@/lib/supabase", () => ({
       return Promise.resolve({
         data: {
           profile: {
-            id: "cliente-1",
+            id: "00000000-0000-4000-8000-000000000001",
             full_name: "Marina Souza",
             role: "customer",
             created_at: "2026-02-07T00:00:00Z",
@@ -203,7 +203,7 @@ describe("Clientes e ficha do cliente — J2-D", () => {
     await act(async () => {
       raiz.render(
         <AdminUserDetailView
-          userId="cliente-1"
+          userId="00000000-0000-4000-8000-000000000001"
           onBack={vi.fn()}
           onNavigate={vi.fn()}
         />,

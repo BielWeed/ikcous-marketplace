@@ -161,16 +161,32 @@ describe("CartItemsList — aviso de estoque da linha", () => {
     expect(texto()).toContain("Só 3 restantes");
   });
 
-  it("estoque 4 e a cliente ainda longe do teto: nenhum dos dois avisos", () => {
-    montar([{ product: produto("a", { stock: 4 }), quantity: 1 }]);
-    expect(texto()).not.toContain("Só 4");
+  it("estoque 4 levando as 4: o aviso é 'Só 4 restantes', não 'Máximo disponível'", () => {
+    montar([{ product: produto("a", { stock: 4 }), quantity: 4 }]);
+    expect(texto()).toContain("Só 4 restantes");
     expect(texto()).not.toContain("Máximo disponível");
   });
 
-  it("estoque 4 e já levando as 4: 'Máximo disponível: 4' explica o '+' travado", () => {
-    montar([{ product: produto("a", { stock: 4 }), quantity: 4 }]);
-    expect(texto()).toContain("Máximo disponível: 4");
-    expect(texto()).not.toContain("Só 4");
+  it("estoque 5 (no limiar): 'Só 5 restantes' mesmo longe do teto e sem repetir 'Máximo disponível' no teto", () => {
+    montar([{ product: produto("a", { stock: 5 }), quantity: 1 }]);
+    expect(texto()).toContain("Só 5 restantes");
+    expect(texto()).not.toContain("Máximo disponível");
+
+    montar([{ product: produto("a", { stock: 5 }), quantity: 5 }]);
+    expect(texto()).toContain("Só 5 restantes");
+    expect(texto()).not.toContain("Máximo disponível");
+  });
+
+  it("estoque 6 e a cliente ainda longe do teto: nenhum dos dois avisos", () => {
+    montar([{ product: produto("a", { stock: 6 }), quantity: 1 }]);
+    expect(texto()).not.toContain("Só 6");
+    expect(texto()).not.toContain("Máximo disponível");
+  });
+
+  it("estoque 6 e já levando as 6: 'Máximo disponível: 6' explica o '+' travado", () => {
+    montar([{ product: produto("a", { stock: 6 }), quantity: 6 }]);
+    expect(texto()).toContain("Máximo disponível: 6");
+    expect(texto()).not.toContain("Só 6");
   });
 
   it("estoque 3 levando as 3: o aviso é o 'Só 3 restantes', não o 'Máximo disponível'", () => {

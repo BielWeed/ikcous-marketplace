@@ -1187,11 +1187,13 @@ export const AdminShippingView = memo(function AdminShippingView({
     const gravaRegras =
       regrasMudaram && Object.keys(regrasParaGravar).length > 0;
     const confirmacaoEntrega = confirmacaoAoSalvarAEntrega(config);
-    // Loja nova (`entregaConfirmada === false`): a entrega só liga ao salvar as
-    // regras (como antes) ou por toque nos botões "Confirmar". Salvar só o
-    // mototáxi ou as transportadoras não liga nada que a lojista não pediu.
-    // Fora de `gravaRegras`, exige a entrega local apta (CEP válido, modo com
-    // entrega local, faixa válida e sem erro nas regras).
+    // Loja nova (`entregaConfirmada === false`): a entrega só liga com CEP
+    // completo (`!faltaCep`), ao salvar as regras ou por toque nos botões
+    // "Confirmar". Sem CEP, as regras continuam salvando normalmente, mas a
+    // confirmação não é enviada. Salvar só o mototáxi ou as transportadoras não
+    // liga nada que a lojista não pediu. Fora de `gravaRegras`, exige a entrega
+    // local apta (CEP válido, modo com entrega local, faixa válida e sem erro
+    // nas regras).
     const tocouEmConfirmar = confirmouAEntrega === true || !isFormDirty;
     const entregaProntaParaConfirmar =
       !regrasMudaram &&
@@ -1206,6 +1208,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       formData.localDeliveryFee >= 0;
     const confirmarEntregaNoSalvar =
       confirmacaoEntrega.entregaConfirmada === true &&
+      !faltaCep &&
       (gravaRegras || (tocouEmConfirmar && entregaProntaParaConfirmar));
     const payloadConfig: Partial<StoreConfig> = {
       ...(gravaRegras ? regrasParaGravar : {}),

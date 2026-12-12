@@ -9,6 +9,8 @@
 //   não trava e segue ao checkout;
 // - se a releitura esvaziar o carrinho (produto pausado/esgotado), fica na
 //   vitrine sem abrir checkout vazio;
+// - se a releitura tirar a oferta clicada mas outro item continuar no carrinho,
+//   fica na vitrine sem abrir o pagamento só com o item antigo;
 // - com pedido em curso (`haChaveDoPedidoVigente`), não relê para não girar a
 //   chave e vai direto ao checkout;
 // - ignora duplo toque durante a releitura e não arrasta quem já mudou de tela.
@@ -59,6 +61,11 @@ const carrinho = vi.hoisted(() => {
 
 const chaveDoPedido = vi.hoisted(() => ({
   vigente: false,
+}));
+
+const avisos = vi.hoisted(() => ({
+  warning: vi.fn(),
+  dismiss: vi.fn(),
 }));
 
 vi.mock("@/lib/chave-do-pedido", async (importOriginal) => {
@@ -186,10 +193,10 @@ vi.mock("sonner", () => ({
     error: () => {},
     success: () => {},
     info: () => {},
-    warning: () => {},
+    warning: avisos.warning,
     message: () => {},
     loading: () => {},
-    dismiss: () => {},
+    dismiss: avisos.dismiss,
     custom: () => {},
   }),
 }));
@@ -348,6 +355,7 @@ vi.mock("@/lib/supabase", () => {
 
 import App from "@/App";
 import { TETO_DA_RELEITURA_DO_CARRINHO_MS } from "@/lib/reler-o-carrinho-com-teto";
+import { toast } from "sonner";
 
 class ObservadorDeInterseccao {
   observe() {}
@@ -388,6 +396,8 @@ describe("App — botão 'Comprar' das ofertas relê preço e estoque antes do c
     carrinho.addToCart.mockClear();
     carrinho.renovarCarrinhoPeloCatalogo.mockReset();
     carrinho.renovarCarrinhoPeloCatalogo.mockResolvedValue(undefined);
+    avisos.warning.mockClear();
+    avisos.dismiss.mockClear();
     chaveDoPedido.vigente = false;
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -564,6 +574,50 @@ describe("App — botão 'Comprar' das ofertas relê preço e estoque antes do c
     await assentar();
 
     expect(naTelaDoCheckout()).toBe(false);
+  });
+
+  it("se a oferta clicada esgotar na releitura com outro item já no carrinho, não abre o pagamento só com o item antigo", async () => {
+    const itemAntigo = {
+      product: { id: "produto-B", stock: 3, price: 80 },
+      quantity: 1,
+    };
+    const avisoDeSaida = '"Oferta A" esgotou e saiu do seu carrinho.';
+    carrinho.gravar([itemAntigo]);
+
+    let resolverReleitura!: () => void;
+    carrinho.renovarCarrinhoPeloCatalogo.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolverReleitura = () => {
+            // Releitura tira só a oferta clicada e avisa que ela saiu.
+            carrinho.gravar([itemAntigo]);
+            toast.warning(avisoDeSaida, { id: avisoDeSaida, duration: 12000 });
+            resolve();
+          };
+        }),
+    );
+
+    await montarNaHome();
+    avisos.dismiss.mockClear();
+    await clicar("comprar");
+    expect(carrinho.ler().map((i) => i.product.id)).toEqual([
+      "produto-B",
+      "produto-A",
+    ]);
+
+    await act(async () => {
+      resolverReleitura();
+    });
+    await assentar();
+
+    expect(naTelaDoCheckout()).toBe(false);
+    expect(container?.querySelector('[data-testid="home"]')).not.toBeNull();
+    expect(carrinho.ler().map((i) => i.product.id)).toEqual(["produto-B"]);
+    expect(avisos.warning).toHaveBeenCalledWith(avisoDeSaida, {
+      id: avisoDeSaida,
+      duration: 12000,
+    });
+    expect(avisos.dismiss).not.toHaveBeenCalled();
   });
 
   it("com chave de pedido vigente, não relê e vai direto ao checkout", async () => {

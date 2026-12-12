@@ -121,14 +121,18 @@ describe("nome invisível cai no 'Usuário' — cartão e ficha", () => {
 
   async function mostrarFicha(nome: string) {
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: nome,
       role: "customer",
       email: "maria@exemplo.fixture.invalid",
     };
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {

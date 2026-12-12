@@ -48,6 +48,8 @@ export type ResultadoEnvioEmLotes = {
   naoTentados: number;
   tokensRestantes: TokenPush[];
   falhas: FalhaAgrupadaPush[] | null;
+  incertos: number;
+  tokensIncertos: TokenPush[];
   parouPor: "nenhum" | "tempo_esgotado" | "erro_de_lote" | "interrompido";
 };
 
@@ -154,6 +156,10 @@ function mesclarFalhasPush(
  * `mortos` (`removidas`) e `falhas`. Interrompe imediatamente se um lote
  * falhar, se a Edge Function esgotar seu orçamento de tempo (`naoTentados > 0`)
  * ou se `deveParar()` ficar verdadeiro (desmontagem ou troca de conta).
+ *
+ * Em erro de lote, o lote que falhou pode já ter sido entregue no servidor e
+ * segue em `tokensIncertos` (`incertos`); `tokensRestantes` (`naoTentados`)
+ * guarda apenas os lotes seguintes que nunca foram tentados.
  */
 export async function enviarTokensEmLotes({
   mensagem,
@@ -180,6 +186,7 @@ export async function enviarTokensEmLotes({
   let falharam = 0;
   let mortos = 0;
   let naoTentados = 0;
+  let incertos = 0;
   let lotesDisparados = 0;
   let lotesConfirmados = 0;
   let ultimoErro: unknown = null;
@@ -187,6 +194,7 @@ export async function enviarTokensEmLotes({
   let parouPor: ResultadoEnvioEmLotes["parouPor"] = "nenhum";
   let tokensRestantes: TokenPush[] = [];
   const listasDeFalhas: FalhaAgrupadaPush[][] = [];
+  let tokensIncertos: TokenPush[] = [];
 
   for (const [i, lote] of lotes.entries()) {
     if (deveParar?.()) {
@@ -243,10 +251,12 @@ export async function enviarTokensEmLotes({
       } else {
         parouPor = "erro_de_lote";
       }
+      tokensIncertos = [...lote];
+      incertos = lote.length;
       if (lotesConfirmados > 0) {
-        const pendentes = lotes.slice(i).flat();
-        naoTentados += pendentes.length;
-        tokensRestantes = pendentes;
+        const nuncaTentados = lotes.slice(i + 1).flat();
+        naoTentados += nuncaTentados.length;
+        tokensRestantes = nuncaTentados;
       }
       break;
     }
@@ -308,6 +318,8 @@ export async function enviarTokensEmLotes({
     mortos,
     naoTentados,
     tokensRestantes,
+    incertos,
+    tokensIncertos,
     falhas:
       listasDeFalhas.length > 0 ? mesclarFalhasPush(listasDeFalhas) : null,
     parouPor,

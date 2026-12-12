@@ -431,16 +431,19 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
   });
 
-  it("(b) retomada com pagamento online desligado esconde 'Pagar com PIX' e cartão, mostra o aviso e oferece 'Falar com a loja'", async () => {
+  it("(b) retomada com pagamento online desligado mostra 'Pagamento pelo app pausado', esconde formas e oferece 'Falar com a loja' acima de 'Ver meus pedidos'", async () => {
     mockPagamentoOnline = false;
     mockWhatsappNumber = "34999998888";
 
     await montarRetomadaEscolhendoForma();
 
-    expect(hospedeiro.textContent).toContain(
+    expect(hospedeiro.querySelector("h1")?.textContent).toContain(
+      "Pagamento pelo app pausado",
+    );
+    expect(hospedeiro.textContent).not.toContain(
       "Como você quer pagar este pedido?",
     );
-    expect(hospedeiro.textContent).toContain(
+    expect(hospedeiro.textContent).not.toContain(
       "Nada é cobrado até você escolher e confirmar o pagamento.",
     );
     expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toContain(
@@ -450,10 +453,15 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     expect(
       botaoPorTexto(hospedeiro, "Cartão de crédito ou débito"),
     ).toBeUndefined();
-    expect(botaoPorTexto(hospedeiro, "Ver meus pedidos")).toBeUndefined();
 
     const falarComALoja = botaoPorTexto(hospedeiro, "Falar com a loja");
+    const meusPedidos = botaoPorTexto(hospedeiro, "Ver meus pedidos");
     expect(falarComALoja).toBeDefined();
+    expect(meusPedidos).toBeDefined();
+    const botoes = [...hospedeiro.querySelectorAll("button")];
+    expect(botoes.indexOf(falarComALoja!)).toBeLessThan(
+      botoes.indexOf(meusPedidos!),
+    );
 
     const openSpy = vi.fn();
     vi.stubGlobal("open", openSpy);
@@ -469,13 +477,27 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     expect(texto).toContain("o pagamento pelo app está pausado");
     expect(texto).toContain(`#${numeroDoPedido("ped-retomada")}`);
     expect(texto).not.toContain("não está aceitando pedidos");
+
+    await act(async () => {
+      meusPedidos!.click();
+    });
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
   });
 
-  it("(b) retomada com pagamento online desligado e sem WhatsApp mostra o aviso sem 'Falar com a loja' nem 'Pagar com PIX'", async () => {
+  it("(b) retomada com pagamento online desligado e sem WhatsApp mostra o aviso e mantém 'Ver meus pedidos' como saída", async () => {
     mockPagamentoOnline = false;
 
     await montarRetomadaEscolhendoForma();
 
+    expect(hospedeiro.querySelector("h1")?.textContent).toContain(
+      "Pagamento pelo app pausado",
+    );
+    expect(hospedeiro.textContent).not.toContain(
+      "Como você quer pagar este pedido?",
+    );
+    expect(hospedeiro.textContent).not.toContain(
+      "Nada é cobrado até você escolher e confirmar o pagamento.",
+    );
     expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toContain(
       MENSAGEM_PAUSA,
     );
@@ -484,7 +506,13 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
       botaoPorTexto(hospedeiro, "Cartão de crédito ou débito"),
     ).toBeUndefined();
     expect(botaoPorTexto(hospedeiro, "Falar com a loja")).toBeUndefined();
-    expect(botaoPorTexto(hospedeiro, "Ver meus pedidos")).toBeUndefined();
+
+    const meusPedidos = botaoPorTexto(hospedeiro, "Ver meus pedidos");
+    expect(meusPedidos).toBeDefined();
+    await act(async () => {
+      meusPedidos!.click();
+    });
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("orders");
   });
 
   it("(c) retomada com pagamento online ligado continua mostrando 'Pagar com PIX' e cartão", async () => {
@@ -496,6 +524,10 @@ describe("CheckoutView — pagamento pausado oferece falar com a loja e esconde 
     expect(hospedeiro.textContent).toContain(
       "Como você quer pagar este pedido?",
     );
+    expect(hospedeiro.textContent).toContain(
+      "Nada é cobrado até você escolher e confirmar o pagamento.",
+    );
+    expect(hospedeiro.textContent).not.toContain("Pagamento pelo app pausado");
     expect(hospedeiro.textContent).not.toContain(MENSAGEM_PAUSA);
     expect(botaoPorTexto(hospedeiro, "Pagar com PIX")).toBeDefined();
     expect(

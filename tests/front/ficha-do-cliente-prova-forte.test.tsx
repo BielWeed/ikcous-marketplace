@@ -84,7 +84,7 @@ vi.mock("@/lib/supabase", () => ({
         : Promise.resolve({
             data: {
               profile: {
-                id: "cliente-1",
+                id: "00000000-0000-4000-8000-000000000001",
                 full_name: "Cliente de Prova",
                 role: "customer",
                 created_at: "2026-02-07T00:00:00Z",
@@ -145,7 +145,7 @@ const produtoBase = {
 
 const linhaDoCarrinho = (id: string, extra: Linha = {}) => ({
   id,
-  user_id: "cliente-1",
+  user_id: "00000000-0000-4000-8000-000000000001",
   product_id: "produto-1",
   quantity: 2,
   variant_id: null,
@@ -190,7 +190,11 @@ describe("Ficha do cliente — prova forte", () => {
   async function abrirFicha() {
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {
@@ -240,7 +244,7 @@ describe("Ficha do cliente — prova forte", () => {
       expect(
         chamadas.filter((c) => c.metodo === "eq").map((c) => c.args),
         tabela,
-      ).toEqual([["user_id", "cliente-1"]]);
+      ).toEqual([["user_id", "00000000-0000-4000-8000-000000000001"]]);
       expect(
         chamadas.filter((c) => c.metodo === "order").map((c) => c.args),
         tabela,
@@ -355,7 +359,7 @@ describe("Ficha do cliente — prova forte", () => {
       "is",
     ]);
     expect(c.filter((x) => x.metodo === "eq").map((x) => x.args)).toEqual([
-      ["user_id", "cliente-1"],
+      ["user_id", "00000000-0000-4000-8000-000000000001"],
       ["product_id", "produto-1"],
     ]);
     expect(c.find((x) => x.metodo === "is")?.args).toEqual([
@@ -378,7 +382,7 @@ describe("Ficha do cliente — prova forte", () => {
 
     const c = h.cadeias.cart_items;
     expect(c.filter((x) => x.metodo === "eq").map((x) => x.args)).toEqual([
-      ["user_id", "cliente-1"],
+      ["user_id", "00000000-0000-4000-8000-000000000001"],
     ]);
     expect(c.find((x) => x.metodo === "in")?.args).toEqual([
       "id",

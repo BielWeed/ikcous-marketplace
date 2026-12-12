@@ -13,6 +13,7 @@
  */
 import {
   FUSO_DA_LOJA,
+  anoNoFusoDaLoja,
   dataNoFusoDaLoja,
   formatarDataHoraBrasilia,
 } from "@/lib/data-da-loja";
@@ -335,6 +336,22 @@ export function formatarDia(dia: string | null | undefined): string {
 export function formatarDiaCurto(dia: string | null | undefined): string {
   const completo = formatarDia(dia);
   return completo ? completo.slice(0, 5) : "";
+}
+
+/**
+ * `YYYY-MM-DD` (ou ISO) → `dd/mm` no mesmo ano do calendário da loja
+ * (Brasília), ou `dd/mm/aaaa` quando o ano difere do atual.
+ */
+export function formatarDiaDoPrazoCurto(
+  dia: string | null | undefined,
+  agora: Date = new Date(),
+): string {
+  const completo = formatarDia(dia);
+  if (!completo) return "";
+  if (Number.isNaN(agora.getTime())) return completo;
+  return completo.slice(6, 10) === anoNoFusoDaLoja(agora)
+    ? completo.slice(0, 5)
+    : completo;
 }
 
 /** Instante ISO → `dd/mm/aaaa, hh:mm` no relógio do aparelho. */

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 //
 // Painel com variações de preços diferentes:
-// 1. O formulário de produto não recusa "De" válido quando uma variação à venda
+// 1. O formulário de produto não recusa "De" válido quando uma variação ativa
 //    é mais barata que o preço base (ex.: base 100, Mini 70, De 90 → 22% OFF na
-//    loja); continua recusando quando "De" <= menor preço à venda ou quando a
-//    opção mais barata está esgotada.
+//    loja), inclusive quando essa variação está esgotada (sem travar edição);
+//    continua recusando quando "De" <= menor preço ativo ou a opção está
+//    inativa.
 // 2. A prévia da promoção e o cartão resumo (`resumo-do-produto`) usam o mesmo
 //    cálculo da loja (`precoDeVitrine`), com "A partir de" e "até X%".
 // 3. O simulador "Ver app" (`PhoneSimulator`) mostra o mesmo preço e "% OFF" da
@@ -243,22 +244,38 @@ describe("AdminProductFormView — 'De' válido com variação mais barata e res
     expect(botaoSalvar()?.disabled).toBe(true);
   });
 
-  it("variação mais barata esgotada não libera 'De' abaixo do preço à venda", async () => {
+  it("variação mais barata esgotada mantém o 'De' e o Salvar liberados, enquanto o resumo segue sem a esgotada", async () => {
     await montarProduto({
       price: 100,
       originalPrice: 90,
       variants: [variacao("v1", "Mini", 0, 70), variacao("v2", "Normal", 5)],
     });
 
-    expect(texto(document.getElementById("product-original-error"))).toBe(
-      'Preço de antes ("De") deve ser maior que o preço de venda.',
-    );
-    expect(botaoSalvar()?.disabled).toBe(true);
+    // O formulário segue o TruthGate (sem olhar estoque) para não travar a
+    // edição quando a variação barata esgota; o resumo segue a vitrine.
+    expect(document.getElementById("product-original-error")).toBeNull();
+    expect(botaoSalvar()?.disabled).toBe(false);
 
     const resumo = document.querySelector('[data-testid="resumo-do-produto"]');
     expect(texto(resumo)).toContain("100,00");
     expect(texto(resumo)).not.toContain("70,00");
     expect(texto(resumo)).not.toContain("% OFF");
+  });
+
+  it("variação mais barata inativa não libera 'De' abaixo do preço base e desliga o Salvar", async () => {
+    await montarProduto({
+      price: 100,
+      originalPrice: 90,
+      variants: [
+        { ...variacao("v1", "Mini", 5, 70), active: false },
+        variacao("v2", "Normal", 5),
+      ],
+    });
+
+    expect(texto(document.getElementById("product-original-error"))).toBe(
+      'Preço de antes ("De") deve ser maior que o preço de venda.',
+    );
+    expect(botaoSalvar()?.disabled).toBe(true);
   });
 
   it("todas as variações a 90 sobre base 50 sem promoção: resumo mostra R$ 90,00 sem 'A partir de'", async () => {

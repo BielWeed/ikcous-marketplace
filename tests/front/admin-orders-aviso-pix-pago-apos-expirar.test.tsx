@@ -99,6 +99,8 @@ describe("Pedidos — aviso de PIX pago após expirar", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(HORA_DO_SERVIDOR));
     armazem = new Map();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
@@ -130,6 +132,7 @@ describe("Pedidos — aviso de PIX pago após expirar", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 

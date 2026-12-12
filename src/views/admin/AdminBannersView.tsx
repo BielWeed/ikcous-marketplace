@@ -87,6 +87,7 @@ import {
   lerModoDoEditor,
   modoAoAbrirOBanner,
 } from "@/lib/modo-do-editor-de-banner";
+import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
 import {
   EVENTO_NOVO_BANNER,
   consumirPedidoDeNovoBanner,
@@ -117,13 +118,8 @@ import {
   recusaDeFoto,
 } from "@/lib/recusa-de-foto";
 import { distanciaCurta } from "@/lib/tempo-relativo";
-import {
-  cn,
-  formatCurrency,
-  normalizeText,
-  reaisComEspacoComum,
-} from "@/lib/utils";
-import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
+import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import type { Banner, View } from "@/types";
 import { camposQueMudaram } from "@/utils/campos-mexidos-do-produto";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
@@ -382,33 +378,62 @@ interface AdminBannersViewProps {
   onSetBackOverride?: (fn: (() => void) | null) => void;
 }
 
+type CategoriaDaSituacaoDoBanner =
+  | "active"
+  | "paused"
+  | "scheduled"
+  | "expired";
+
 // ── Redesenho do gerenciador (peça 23): situação em UMA linha por banner ──
 // Mesmos dados de antes (active/startDate/endDate + distanciaCurta),
 // só que em vez de espalhar badges empilhadas, cada card mostra um ponto
 // colorido e uma frase: "qual banner está onde e ligado ou não" em 1 olhar.
+// O filtro da lista e o cartão usam esta MESMA classificação: nunca divergem.
 const situacaoDoBanner = (
   banner: Banner,
-): { rotulo: string; ponto: string; texto: string } => {
+  agora: Date = new Date(),
+): {
+  categoria: CategoriaDaSituacaoDoBanner;
+  rotulo: string;
+  ponto: string;
+  texto: string;
+} => {
   if (!banner.active) {
-    return { rotulo: "Pausado", ponto: "bg-zinc-500", texto: "text-zinc-400" };
-  }
-  const agora = new Date();
-  if (banner.startDate && new Date(banner.startDate) > agora) {
     return {
-      rotulo: `Agendado — entra no ar ${distanciaCurta(banner.startDate)}`,
-      ponto: "bg-amber-400",
-      texto: "text-amber-400",
+      categoria: "paused",
+      rotulo: "Pausado",
+      ponto: "bg-zinc-500",
+      texto: "text-zinc-400",
     };
   }
-  if (banner.endDate && new Date(banner.endDate) < agora) {
+  const problema = problemaDasDatas(banner.startDate, banner.endDate, agora);
+  if (problema === "fim-antes-do-inicio") {
     return {
+      categoria: "expired",
+      rotulo: "Datas inválidas — ajuste o período",
+      ponto: "bg-rose-400",
+      texto: "text-rose-400",
+    };
+  }
+  if (problema === "fim-ja-passou") {
+    return {
+      categoria: "expired",
       rotulo: `Expirado — saiu do ar ${distanciaCurta(banner.endDate)}`,
       ponto: "bg-rose-400",
       texto: "text-rose-400",
     };
   }
+  if (banner.startDate && new Date(banner.startDate) > agora) {
+    return {
+      categoria: "scheduled",
+      rotulo: `Agendado — entra no ar ${distanciaCurta(banner.startDate)}`,
+      ponto: "bg-amber-400",
+      texto: "text-amber-400",
+    };
+  }
   if (banner.endDate) {
     return {
+      categoria: "active",
       rotulo: `No ar — expira ${distanciaCurta(banner.endDate)}`,
       ponto: "bg-emerald-400",
       texto: "text-emerald-400",
@@ -416,12 +441,14 @@ const situacaoDoBanner = (
   }
   if (banner.startDate) {
     return {
+      categoria: "active",
       rotulo: `No ar — começou ${distanciaCurta(banner.startDate)}`,
       ponto: "bg-emerald-400",
       texto: "text-emerald-400",
     };
   }
   return {
+    categoria: "active",
     rotulo: "No ar",
     ponto: "bg-emerald-400",
     texto: "text-emerald-400",
@@ -669,6 +696,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
                 const fim = new Date(banner.endDate!);
                 if (agora < inicio || agora > fim) return null;
                 const totalMs = fim.getTime() - inicio.getTime();
+                if (totalMs <= 0) return null;
                 const decorrido = agora.getTime() - inicio.getTime();
                 const pct = Math.min(
                   100,
@@ -942,9 +970,9 @@ export const AdminBannersView = memo(function AdminBannersView({
   const isSubmittingRef = useRef(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
-  // Id do banner novo, gerado ao abrir o editor em modo novo e mandado no
-  // INSERT, o MESMO em toda nova tentativa: se a conexão cai depois de o banco
-  // gravar, repetir não cria um segundo banner igual para as clientes.
+  // Id do banner novo, gerado ao abrir o editor em modo novo (ou recuperado do
+  // rascunho após F5) e mandado no INSERT, o MESMO em toda nova tentativa: se a
+  // conexão cai depois de o banco gravar, repetir não cria um segundo banner.
   const idDoBannerNovoRef = useRef<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const geracaoDoUploadPendente = useRef<number | null>(null);
@@ -1397,14 +1425,13 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [isPreviewCollapsed, setIsPreviewCollapsed] = useState(false);
 
   const filteredProducts = useMemo(() => {
-    if (!productSearch) return products;
-    // Busca sem acento acha produto acentuado ("maquina" acha "Máquina") —
-    // mesma regra (normalizeText) da busca da loja.
-    const q = normalizeText(productSearch);
-    return products.filter(
-      (p) => p.id === formData.productId || normalizeText(p.name).includes(q),
-    );
-  }, [products, productSearch, formData.productId]);
+    // Busca sem acento e sem sensibilidade a espaços extras ("camiseta  azul"
+    // acha "Camiseta Azul"). Com termo digitado, não força o produto atual na
+    // lista para que "Nenhum produto correspondente" apareça quando nada bate.
+    const q = normalizarParaBusca(productSearch);
+    if (!q) return products;
+    return products.filter((p) => normalizarParaBusca(p.name).includes(q));
+  }, [products, productSearch]);
 
   const selectedProduct = useMemo(() => {
     return products.find((p) => p.id === formData.productId);
@@ -1499,28 +1526,19 @@ export const AdminBannersView = memo(function AdminBannersView({
     void viradaDaAgenda;
     void active;
     const now = new Date();
+    // Busca sem acento e sem sensibilidade a espaços extras.
+    const q = normalizarParaBusca(searchQueryList);
     const lista = banners.filter((b) => {
-      // Busca sem acento acha banner acentuado — mesma regra (normalizeText)
-      // da busca da loja.
-      const q = normalizeText(searchQueryList);
       const matchesSearch =
-        !searchQueryList ||
-        normalizeText(b.title).includes(q) ||
-        normalizeText(b.subtitle).includes(q) ||
-        normalizeText(b.badgeText).includes(q) ||
-        normalizeText(b.link).includes(q);
+        !q ||
+        normalizarParaBusca(b.title).includes(q) ||
+        normalizarParaBusca(b.subtitle).includes(q) ||
+        normalizarParaBusca(b.badgeText).includes(q) ||
+        normalizarParaBusca(b.link).includes(q);
 
-      let matchesStatus = true;
-      if (statusFilter === "active") {
-        matchesStatus = estaNoAr(b, now);
-      } else if (statusFilter === "paused") {
-        matchesStatus = !b.active;
-      } else if (statusFilter === "scheduled") {
-        matchesStatus =
-          b.active && !!b.startDate && new Date(b.startDate) > now;
-      } else if (statusFilter === "expired") {
-        matchesStatus = b.active && !!b.endDate && new Date(b.endDate) < now;
-      }
+      const matchesStatus =
+        statusFilter === "all" ||
+        situacaoDoBanner(b, now).categoria === statusFilter;
 
       return matchesSearch && matchesStatus;
     });
@@ -1603,7 +1621,9 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (
       formData.startDate === DATA_INCOMPLETA ||
       formData.endDate === DATA_INCOMPLETA ||
-      (!formData.startDate && !formData.endDate)
+      (!formData.startDate && !formData.endDate) ||
+      problemaDasDatas(formData.startDate, formData.endDate) ===
+        "fim-antes-do-inicio"
     ) {
       return { list: [], activeCount: 0 };
     }
@@ -1616,7 +1636,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       if (
         b.id === editingBanner?.id ||
         !b.active ||
-        b.position !== formData.position
+        b.position !== formData.position ||
+        problemaDasDatas(b.startDate, b.endDate, now) === "fim-antes-do-inicio"
       ) {
         return false;
       }
@@ -1706,6 +1727,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       setPerguntandoDescarte(false);
       setShowHelpModal(false);
       setEditingBanner(null);
+      idDoBannerNovoRef.current = null;
       setUploading(false);
       setIsSubmitting(false);
       setBannerToDelete(null);
@@ -1975,9 +1997,12 @@ export const AdminBannersView = memo(function AdminBannersView({
     }
 
     const timer = setTimeout(() => {
-      const draftData = {
+      const draftData: RascunhoDoBanner = {
         formData,
         editingBannerId: editingBanner?.id || undefined,
+        ...(!editingBanner && idDoBannerNovoRef.current
+          ? { idDoFormulario: idDoBannerNovoRef.current }
+          : {}),
         // Como o banner estava ao abrir: é o que diz, ao recuperar, quais
         // campos a lojista de fato editou.
         base: baseDoRascunho(initial),
@@ -2144,6 +2169,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       geracaoDoEditor.current += 1;
       setUploading(false);
       setProductSearch("");
+      idDoBannerNovoRef.current = null;
       if (!isSavedRef.current) {
         const orfas = [
           ...new Set([
@@ -2445,6 +2471,49 @@ export const AdminBannersView = memo(function AdminBannersView({
     });
   };
 
+  const guardarRascunhoDeBannerNovo = (
+    idDoFormulario: string,
+    sobrescreverOutroBanner: boolean,
+  ) => {
+    if (!chaveDoRascunho) return;
+    try {
+      if (!sobrescreverOutroBanner) {
+        const atual = localStorage.getItem(chaveDoRascunho);
+        if (atual) {
+          try {
+            if (
+              situacaoDoRascunhoDoBanner(JSON.parse(atual), undefined) ===
+              "ignorar"
+            ) {
+              return;
+            }
+          } catch {
+            // Rascunho ilegível pode ser substituído.
+          }
+        }
+      }
+      const defaultPosition = selectedTab !== "all" ? selectedTab : "home_top";
+      const defaultOrder =
+        banners.filter((b) => b.position === defaultPosition).length + 1;
+      const inicial = formularioAoAbrir.current ?? {
+        id: "",
+        ...defaultBannerFor(defaultPosition, defaultOrder),
+      };
+      const draftData: RascunhoDoBanner = {
+        formData,
+        editingBannerId: undefined,
+        idDoFormulario,
+        base: baseDoRascunho(inicial),
+        imagemEnviadaNaoSalva: imagemEnviadaNaoSalvaRef.current,
+        imagemDesktopEnviadaNaoSalva: imagemDesktopEnviadaNaoSalvaRef.current,
+        savedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(chaveDoRascunho, JSON.stringify(draftData));
+    } catch (erro) {
+      console.warn("[AdminBannersView] Não consegui guardar o rascunho:", erro);
+    }
+  };
+
   const handleSubmit = async (gatilho: HTMLButtonElement | null = null) => {
     // A confirmação "Salvar mesmo assim" vale para ESTA chamada só: lida e
     // zerada antes de qualquer retorno antecipado (offline, salvando...),
@@ -2630,14 +2699,17 @@ export const AdminBannersView = memo(function AdminBannersView({
         }
       } else {
         idDoBannerNovoRef.current ??= gerarUuidV4();
+        const idDoBannerNovo = idDoBannerNovoRef.current;
+        guardarRascunhoDeBannerNovo(idDoBannerNovo, false);
         const criado = await addBanner(
           dataToSubmit as Required<Omit<Banner, "id">>,
-          { idDoFormulario: idDoBannerNovoRef.current },
+          { idDoFormulario: idDoBannerNovo },
         );
         // A tentativa anterior já tinha gravado (a resposta se perdeu na
         // queda). O que está no ar é o que o banco guardou: se a lojista mexeu
         // depois, o editor fica aberto, já na edição dele, para salvar o resto.
         if (criado?.recuperadoAposConflito) {
+          idDoBannerNovoRef.current = null;
           setEditingBanner(criado.bannerGravado);
           if (isBannerFormDirty(dataToSubmit, criado.bannerGravado)) {
             toast.info(
@@ -2648,6 +2720,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         } else if (criado?.id) {
           // Se houve nova edição, o próximo salvar atualiza o banner criado.
           // A imagem enviada já está publicada e não é mais um upload órfão.
+          idDoBannerNovoRef.current = null;
           setEditingBanner({ ...dataToSubmit, id: criado.id } as Banner);
         }
       }
@@ -2668,6 +2741,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         return;
       }
       isSavedRef.current = true;
+      idDoBannerNovoRef.current = null;
       geracaoDoEditor.current += 1;
       camposPendentes.current.clear();
       setTemRascunhoPendente(false);
@@ -2722,6 +2796,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         // um banner publicado sem imagem). O rascunho segue no editor.
         imagemEnviadaNaoSalvaRef.current = null;
         imagemDesktopEnviadaNaoSalvaRef.current = null;
+        if (!editingBanner && idDoBannerNovoRef.current) {
+          guardarRascunhoDeBannerNovo(idDoBannerNovoRef.current, true);
+        }
       }
       if (
         !ehConsultaSemResposta(error) &&
@@ -2747,12 +2824,20 @@ export const AdminBannersView = memo(function AdminBannersView({
   // o editor sai de "Novo Banner", e o próximo Salvar edita em vez de criar.
   useEffect(() => {
     const idNovo = idDoBannerNovoRef.current;
-    if (!isDialogOpen || editingBanner || isSubmitting || !idNovo) return;
+    if (
+      !isDialogOpen ||
+      editingBanner ||
+      isSubmitting ||
+      draftToRecover !== null ||
+      !idNovo
+    )
+      return;
     const gravado = banners.find((b) => b.id === idNovo);
     if (!gravado) return;
+    idDoBannerNovoRef.current = null;
     setEditingBanner(gravado);
     toast.info("O banner foi salvo. Agora você está na edição dele.");
-  }, [banners, isDialogOpen, editingBanner, isSubmitting]);
+  }, [banners, isDialogOpen, editingBanner, isSubmitting, draftToRecover]);
 
   const handleDelete = (id: string, imageUrl: string) => {
     if (isOffline) {
@@ -2774,9 +2859,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       await deleteBanner(alvo.id, alvo.imageUrl);
     } catch (error) {
       console.error("Erro ao deletar banner:", error);
-      // Sem resposta: o hook já avisou que não se sabe se excluiu.
-      if (!ehConsultaSemResposta(error))
-        toast.error("Erro ao excluir o banner.");
+      // o toast de erro já foi dado no hook (useBanners)
     } finally {
       acoesEmVooRef.current.delete(alvo.id);
       setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
@@ -3305,7 +3388,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                       className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                       onClick={() => {
                         if (chaveDoRascunho)
-                          localStorage.removeItem(chaveDoRascunho);
+                          apagarRascunhoDoBanner(chaveDoRascunho);
+                        if (!editingBanner) {
+                          idDoBannerNovoRef.current = gerarUuidV4();
+                        }
                         setDraftToRecover(null);
                       }}
                     >
@@ -3325,6 +3411,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                             ...formData,
                           },
                         );
+                        if (!editingBanner) {
+                          const idDoRascunho = lerUuidValido(
+                            draftToRecover.idDoFormulario,
+                          );
+                          if (idDoRascunho) {
+                            idDoBannerNovoRef.current = idDoRascunho;
+                          }
+                        }
                         // O marcador de upload no rascunho não prova que o arquivo
                         // CONTINUA órfão: uma gravação pode ter sido aceita sem
                         // resposta. Recuperar nunca concede permissão de apagá-lo.
@@ -4395,6 +4489,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                   descarteDaEtapaRef.current = null;
                   if (!descartarEtapa) {
                     if (!isSubmittingRef.current) {
+                      idDoBannerNovoRef.current = null;
                       descartarRascunhoDoBanner(user?.id);
                     }
                     handleCloseDialog();

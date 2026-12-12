@@ -245,8 +245,14 @@ describe("Painel — o push de 'status atualizado' abre o pedido, não a vitrine
       expect(liberarPrimeiraSessao).toBeTypeOf("function");
       expect(avisos()).toHaveLength(0);
 
-      relogio.mockReturnValue(1_780_000_001_000);
+      relogio.mockReturnValue(1_780_000_000_500);
       await avancar();
+      relogio.mockReturnValue(1_780_000_001_000);
+      const confirmarFinalizar = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Sim, finalizar",
+      );
+      expect(confirmarFinalizar).toBeDefined();
+      await act(async () => confirmarFinalizar?.click());
       expect(avisos()).toHaveLength(1);
       expect(avisos()[0].body).toMatch(/entregue/i);
 

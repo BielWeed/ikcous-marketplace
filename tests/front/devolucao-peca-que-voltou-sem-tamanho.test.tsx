@@ -85,7 +85,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV261127-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -289,7 +289,11 @@ async function abrirFicha() {
     );
   });
   await drenar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
 }
 
 function chamadasDasPecas() {
@@ -316,7 +320,7 @@ function linhasDosItens(): string[] {
 describe("devolução: a peça que voltou sem tamanho", () => {
   it("o aviso da conclusão conta a peça que espera o tamanho, não diz que voltou ao estoque", async () => {
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "troca",
       valor_reembolso: null,
@@ -342,7 +346,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
 
   it("plural, junto com o que voltou ao estoque de verdade", async () => {
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "troca",
       valor_reembolso: null,
@@ -364,7 +368,7 @@ describe("devolução: a peça que voltou sem tamanho", () => {
 
   it("banco sem a chave nova (loja sem a migration): o aviso de sempre", async () => {
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "troca",
       valor_reembolso: null,

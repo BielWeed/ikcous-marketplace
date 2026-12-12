@@ -171,6 +171,7 @@ afterEach(async () => {
   await act(async () => raiz.unmount());
   hospedeiro.remove();
   localStorage.clear();
+  vi.useRealTimers();
 });
 
 const normalizar = (t: string | null | undefined) =>
@@ -243,11 +244,24 @@ describe.each(CASOS)(
       expect(normalizar(document.body.textContent)).toContain(caso.recusa);
     });
 
+    async function confirmarValorPositivo() {
+      if (caso.nome !== "contagem do fechamento") {
+        await confirmar(caso.botao);
+        return;
+      }
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      await confirmar(caso.botao);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      await confirmar("Fechar com falta de R$ 90,00");
+    }
+
     it("controle: colar 10,00 positivo continua gravando 10", async () => {
       await colar("10,00");
       expect(campo().value).toBe("10,00");
 
-      await confirmar(caso.botao);
+      await confirmarValorPositivo();
 
       expect(chamadas(caso.funcaoRpc)).toHaveLength(1);
       expect(chamadas(caso.funcaoRpc)[0][1]).toMatchObject({
@@ -259,7 +273,7 @@ describe.each(CASOS)(
       await digitar("1000");
       expect(campo().value).toBe("10,00");
 
-      await confirmar(caso.botao);
+      await confirmarValorPositivo();
 
       expect(chamadas(caso.funcaoRpc)[0][1]).toMatchObject({
         [caso.parametro]: 10,
@@ -272,7 +286,7 @@ describe.each(CASOS)(
       expect(chamadas(caso.funcaoRpc)).toHaveLength(0);
 
       await colar("10,00");
-      await confirmar(caso.botao);
+      await confirmarValorPositivo();
 
       expect(chamadas(caso.funcaoRpc)).toHaveLength(1);
       expect(chamadas(caso.funcaoRpc)[0][1]).toMatchObject({

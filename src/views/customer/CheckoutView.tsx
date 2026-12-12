@@ -51,13 +51,17 @@ import {
   type EnderecoInicialDoRascunho,
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
+import { AvisoDadosDaLojaIndisponiveis } from "@/components/ui/custom/AvisoDadosDaLojaIndisponiveis";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import {
   AvisoLojaSePreparando,
   FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS,
 } from "@/components/ui/custom/AvisoLojaSePreparando";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
-import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
+import {
+  CarrinhoSalvoNaoLido,
+  FaixaCarrinhoSalvoNaoLido,
+} from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
@@ -122,6 +126,7 @@ import {
 } from "@/lib/cpf-da-conta";
 import { descartarPendenteDaConta } from "@/lib/cpf-pendente-do-cadastro";
 import {
+  type OrigemDaEscolhaDoEndereco,
   enderecoDeEntregaEfetivo,
   resumoDoEndereco,
 } from "@/lib/endereco-de-entrega";
@@ -242,10 +247,12 @@ import {
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   limparTelefoneBrasileiro,
   mascaraWhatsappBr,
   mensagemDeWhatsappIncompleto,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   AVISO_ENDERECO_DA_RETIRADA,
@@ -999,6 +1006,36 @@ const ehErroDeTotalDivergente = (error: unknown): boolean => {
 };
 
 /**
+ * Extrai o subtotal calculado pela RPC do `DETAIL` de "Os valores do pedido
+ * mudaram" (`Calculado: %s (subtotal %s + frete %s - desconto %s)`).
+ * Devolve `null` quando o detalhe não vem ou não tem número legível: só pula a
+ * releitura do cupom sobre o subtotal velho quando o servidor provou que o
+ * subtotal mudou.
+ */
+const MARCADOR_SUBTOTAL_NO_DETAIL_INICIO = "(subtotal ";
+const MARCADOR_SUBTOTAL_NO_DETAIL_FIM = " + frete";
+
+const subtotalConferidoPeloServidor = (error: unknown): number | null => {
+  const detalhes = (error ?? {}) as { details?: unknown; detail?: unknown };
+  const texto =
+    typeof detalhes.details === "string"
+      ? detalhes.details
+      : typeof detalhes.detail === "string"
+        ? detalhes.detail
+        : "";
+  if (!texto) return null;
+  const inicio = texto.indexOf(MARCADOR_SUBTOTAL_NO_DETAIL_INICIO);
+  if (inicio === -1) return null;
+  const aposInicio = inicio + MARCADOR_SUBTOTAL_NO_DETAIL_INICIO.length;
+  const fim = texto.indexOf(MARCADOR_SUBTOTAL_NO_DETAIL_FIM, aposInicio);
+  if (fim === -1) return null;
+  const trecho = texto.slice(aposInicio, fim).trim();
+  if (!trecho) return null;
+  const valor = Number(trecho);
+  return Number.isFinite(valor) && valor >= 0 ? valor : null;
+};
+
+/**
  * O CUPOM MUDOU ENQUANTO A CLIENTE FINALIZAVA (caça 27/11/2026): a lojista
  * editou o cupom com o checkout aberto e a RPC, que relê o cupom, recusou pelo
  * total. Recebe a releitura do cupom feita DEPOIS da recusa e devolve a frase
@@ -1314,6 +1351,7 @@ export function CheckoutViewDaConta({
   const {
     config,
     isLoaded: storeConfigLoaded,
+    configIndisponivel = false,
     refresh: refreshStoreConfig,
   } = useStore();
   const [isPresent] = usePresence();
@@ -1357,6 +1395,7 @@ export function CheckoutViewDaConta({
     // D1: o endereço ESCOLHIDO mora no CartContext — fonte compartilhada
     // com o carrinho, cuja calculadora aponta para o CEP deste endereço.
     enderecoSelecionadoId: selectedAddressId,
+    enderecoEscolhidoPelaCliente,
     setEnderecoSelecionadoId: setSelectedAddressId,
     freteIndefinido: ctxFreteIndefinido,
     freteGratis,
@@ -1734,8 +1773,12 @@ export function CheckoutViewDaConta({
   >(() => new Set());
   const [tentouAvancar, setTentouAvancar] = useState(false);
   const [editandoUf, setEditandoUf] = useState(false);
+  const [whatsappEstrangeiroErro, setWhatsappEstrangeiroErro] = useState(false);
   const erroDoCampo = (campo: keyof CheckoutFormValues) => {
     if (campo === "state" && editandoUf) return undefined;
+    if (campo === "whatsapp" && whatsappEstrangeiroErro) {
+      return { message: MENSAGEM_TELEFONE_ESTRANGEIRO };
+    }
     const erro = form.getFieldState(campo, form.formState).error;
     return erro && (tentouAvancar || camposSaidos.has(campo))
       ? erro
@@ -3322,7 +3365,11 @@ export function CheckoutViewDaConta({
   // escolhido ou, na falta, o principal/primeiro do cadastro — o mesmo que
   // o auto-select grava no CartContext para o carrinho seguir.
   const enderecoEfetivo = user
-    ? enderecoDeEntregaEfetivo(addresses, selectedAddressId)
+    ? enderecoDeEntregaEfetivo(
+        addresses,
+        selectedAddressId,
+        enderecoEscolhidoPelaCliente,
+      )
     : undefined;
   const enderecoVivoRef = useRef(enderecoEfetivo);
   enderecoVivoRef.current = enderecoEfetivo;
@@ -4815,8 +4862,8 @@ export function CheckoutViewDaConta({
   useReleituraDosEnderecosAoVoltar(user?.id, true, fetchAddresses);
 
   const handleSelectAddress = useCallback(
-    (address: Address) => {
-      setSelectedAddressId(address.id);
+    (address: Address, origem: OrigemDaEscolhaDoEndereco = "cliente") => {
+      setSelectedAddressId(address.id, origem);
     },
     [setSelectedAddressId],
   );
@@ -4826,15 +4873,31 @@ export function CheckoutViewDaConta({
   // principal (`enderecoDeEntregaEfetivo`), mas o pedido saía com o id velho e
   // o servidor o recusava. Id que não está na lista (já carregada: lista vazia
   // é "ainda não sei", nunca "apagado") cede à escolha automática.
+  //
+  // TROCA DO PRINCIPAL APÓS ESCOLHA AUTOMÁTICA: se o id guardado veio do
+  // próprio checkout (`enderecoEscolhidoPelaCliente === false`), ele também
+  // acompanha quando outro endereço vira o principal da lista. Escolha
+  // explícita da cliente (`true`) ou dublê sem origem (`undefined`) segue
+  // preservada enquanto existir na lista.
   useEffect(() => {
     if (addresses.length === 0) return;
     const escolhaValida =
       !!selectedAddressId && addresses.some((a) => a.id === selectedAddressId);
-    if (!escolhaValida) {
-      const defaultAddr = addresses.find((a) => a.is_default) || addresses[0];
-      handleSelectAddress(defaultAddr);
+    const principal = addresses.find((a) => a.is_default);
+    const automaticaSuperadaPeloPrincipal =
+      enderecoEscolhidoPelaCliente === false &&
+      !!principal &&
+      principal.id !== selectedAddressId;
+    if (!escolhaValida || automaticaSuperadaPeloPrincipal) {
+      const defaultAddr = principal || addresses[0];
+      handleSelectAddress(defaultAddr, "automatica");
     }
-  }, [addresses, selectedAddressId, handleSelectAddress]);
+  }, [
+    addresses,
+    selectedAddressId,
+    enderecoEscolhidoPelaCliente,
+    handleSelectAddress,
+  ]);
   // A LISTA CONFIRMADA VAZIA (27/11/2026): o efeito de cima não age com a
   // lista vazia ("ainda não sei"), mas `contaSemEnderecoSalvo` só é true
   // quando o SERVIDOR confirmou a lista vazia — aí o id é de um endereço
@@ -5409,9 +5472,14 @@ export function CheckoutViewDaConta({
   trocoVivoRef.current = trocoNesteRender;
 
   // A loja não tem de onde despachar (sem CEP de origem): o frete não será
-  // calculado pelo app, e quem resolve é a loja, não a cliente.
-  const lojaConfigurandoOFrete =
+  // calculado pelo app, e quem resolve é a loja, não a cliente. Com
+  // `configIndisponivel`, a leitura da configuração falhou e não dá para
+  // afirmar que a loja ainda não calcula o frete.
+  const freteSemOrigemNaConfig =
     semFreteSelecionado && ctxFreteIndefinido && !config.originCep?.trim();
+  const lojaConfigurandoOFrete = !configIndisponivel && freteSemOrigemNaConfig;
+  const configDaLojaIndisponivelSemFrete =
+    configIndisponivel && freteSemOrigemNaConfig;
   const fraseDaLojaSemFrete = lojaTemWhatsapp(config.whatsappNumber)
     ? FRASE_LOJA_SEM_FRETE
     : FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO;
@@ -5834,7 +5902,7 @@ export function CheckoutViewDaConta({
       // Use history.back() to close instead of direct state set
       // This ensures history is cleared and triggers our backOverride cleanup
       globalThis.history.back();
-      handleSelectAddress(result);
+      handleSelectAddress(result, "cliente");
       // Auto-scroll back to summary section if needed
       globalThis.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -6809,9 +6877,20 @@ export function CheckoutViewDaConta({
       const codigoEnviado: unknown = orderData.couponCode;
       const conferido = cupomConferidoRef.current;
       const cupomDaTela = cupomRef.current;
+      // Quando o servidor informa que o subtotal dos itens também mudou, não
+      // revalidamos o cupom contra `conferido.subtotal` (velho): a tela fica
+      // com "Atualizar o carrinho" e a revalidação roda depois que o carrinho
+      // atualizar os preços.
+      const subtotalDoServidor = subtotalConferidoPeloServidor(error);
+      const subtotalMudouNoServidor =
+        subtotalDoServidor !== null &&
+        conferido !== null &&
+        Math.round(subtotalDoServidor * 100) !==
+          Math.round(conferido.subtotal * 100);
       if (
         saida.acao === "reconferir_carrinho" &&
         ehErroDeTotalDivergente(error) &&
+        !subtotalMudouNoServidor &&
         typeof codigoEnviado === "string" &&
         codigoEnviado !== "" &&
         cupomDaTela?.code === codigoEnviado &&
@@ -7425,7 +7504,9 @@ export function CheckoutViewDaConta({
     return (
       <div className="pb-customer mx-auto min-h-dvh w-full max-w-md space-y-4 bg-gray-50/10 px-3.5 pt-4 lg:min-h-0">
         <h1 className="text-lg font-bold text-foreground">
-          Como você quer pagar este pedido?
+          {onlineLigado
+            ? "Como você quer pagar este pedido?"
+            : "Pagamento pelo app pausado"}
         </h1>
         {/* `role="alert"`, não `status`: o aviso nasce JUNTO com a troca
             de tela, já preenchido — uma região `status` montada cheia não é
@@ -7435,9 +7516,11 @@ export function CheckoutViewDaConta({
             {avisoDaRetomada}
           </p>
         )}
-        <p className="text-sm text-muted-foreground">
-          Nada é cobrado até você escolher e confirmar o pagamento.
-        </p>
+        {onlineLigado && (
+          <p className="text-sm text-muted-foreground">
+            Nada é cobrado até você escolher e confirmar o pagamento.
+          </p>
+        )}
         {!onlineLigado ? (
           <>
             <p role="alert" className="text-sm font-medium text-amber-800">
@@ -7452,6 +7535,13 @@ export function CheckoutViewDaConta({
                 Falar com a loja
               </BotaoWhatsapp>
             )}
+            <Button
+              onClick={() => onNavigate("orders")}
+              variant="outline"
+              className="w-full rounded-xl"
+            >
+              Ver meus pedidos
+            </Button>
           </>
         ) : (
           <>
@@ -8644,29 +8734,41 @@ export function CheckoutViewDaConta({
             }
           }}
         >
+          {cart.length > 0 && carrinhoSalvoNaoLido && !propCart && (
+            <FaixaCarrinhoSalvoNaoLido onTentarDeNovo={relerCarrinhoSalvo} />
+          )}
           {/* Loja sem CEP de origem (caça 12-B #2): nenhuma cliente consegue fechar
             o frete aqui, então o aviso vem ANTES dos campos (não depois de ela
             preencher tudo), com o atalho de contato se a loja tem WhatsApp.
             Só apresentação: o Finalizar trava pelas mesmas condições de sempre.
             O motivo "escolha uma opção" (outro caso) fica junto da calculadora. */}
-          {cart.length > 0 && lojaConfigurandoOFrete && (
-            <div
-              data-testid="checkout-motivo-frete"
-              className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] font-medium leading-snug text-amber-900"
-            >
-              <p className="flex items-start gap-1.5">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                {fraseDaLojaSemFrete}
-              </p>
-              {lojaTemWhatsappNoCheckout && (
-                <BotaoWhatsapp
-                  onClick={falarComALojaSobreOFrete}
-                  className="rounded-xl"
-                >
-                  Falar com a loja no WhatsApp
-                </BotaoWhatsapp>
-              )}
-            </div>
+          {cart.length > 0 && configDaLojaIndisponivelSemFrete ? (
+            <AvisoDadosDaLojaIndisponiveis
+              onTentarDeNovo={() => {
+                void refreshStoreConfig?.({ onlyConfig: true });
+              }}
+            />
+          ) : (
+            cart.length > 0 &&
+            lojaConfigurandoOFrete && (
+              <div
+                data-testid="checkout-motivo-frete"
+                className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] font-medium leading-snug text-amber-900"
+              >
+                <p className="flex items-start gap-1.5">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                  {fraseDaLojaSemFrete}
+                </p>
+                {lojaTemWhatsappNoCheckout && (
+                  <BotaoWhatsapp
+                    onClick={falarComALojaSobreOFrete}
+                    className="rounded-xl"
+                  >
+                    Falar com a loja no WhatsApp
+                  </BotaoWhatsapp>
+                )}
+              </div>
+            )
           )}
 
           {/* O CEP salvo pode disparar a busca na abertura, antes da barra.
@@ -8939,11 +9041,18 @@ export function CheckoutViewDaConta({
                           type="tel"
                           autoComplete="tel"
                           value={field.value}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+                              setWhatsappEstrangeiroErro(true);
+                              return;
+                            }
+                            if (whatsappEstrangeiroErro) {
+                              setWhatsappEstrangeiroErro(false);
+                            }
                             field.onChange(
                               formatWhatsApp(e.target.value, field.value),
-                            )
-                          }
+                            );
+                          }}
                           ref={field.ref}
                           placeholder="(00) 00000-0000"
                           aria-invalid={
@@ -9601,7 +9710,7 @@ export function CheckoutViewDaConta({
                       selectable
                       selectedId={selectedAddressId || undefined}
                       onSelect={(endereco) => {
-                        handleSelectAddress(endereco);
+                        handleSelectAddress(endereco, "cliente");
                         // Escolheu um endereço da lista: recolhe de volta ao
                         // resumo, já com o novo endereço — mesmo gesto de
                         // "Trocar" da ShippingCalculator em `modoResumo`, logo
@@ -10640,7 +10749,7 @@ export function CheckoutViewDaConta({
                                   block: "start",
                                 });
                           }}
-                          className="mx-auto mt-1.5 flex max-w-md items-center gap-1.5 text-left text-[11px] font-bold text-red-600 underline underline-offset-2"
+                          className="mx-auto mt-1.5 flex min-h-11 max-w-md items-center gap-1.5 py-2 text-left text-[11px] font-bold text-red-600 underline underline-offset-2"
                         >
                           <AlertCircle className="size-3.5 shrink-0" />
                           {pendenciaDeIdentificacao}

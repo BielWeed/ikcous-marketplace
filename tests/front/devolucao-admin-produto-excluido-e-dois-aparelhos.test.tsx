@@ -30,7 +30,7 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("sonner", () => ({ toast }));
 
 const RECEBIDA = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -100,7 +100,7 @@ function responder(porNome: Record<string, { data: unknown; error: unknown }>) {
 }
 
 const resultado = (extra: Record<string, unknown>) => ({
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   status: "concluida",
   resolucao: "troca",
   valor_reembolso: null,
@@ -132,7 +132,9 @@ beforeEach(async () => {
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
   raiz = createRoot(hospedeiro);
-  await act(async () => raiz.render(<Sonda id="dev-a" />));
+  await act(async () =>
+    raiz.render(<Sonda id="00000000-0000-4000-8000-00000000000a" />),
+  );
 });
 
 afterEach(() => {

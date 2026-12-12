@@ -14,10 +14,10 @@
 //     admin-products-esgotado.test.tsx, sem @testing-library). Arquivo `.ts`
 //     de propósito (nome do plano): sem JSX, os mocks usam createElement.
 //
-// Fora da varredura, de propósito: PhoneSimulator.tsx. Ele imita a LOJA da
-// cliente (`<= 3` = "Só restam N"), não é um aviso ao lojista; mudar aquele
-// número mudaria o que a cliente vê. A exceção é explícita mesmo que a regex
-// talvez nem o pegasse (não atravessa o `)` de `Number.parseInt(...)`).
+// Fora da varredura, de propósito: PhoneSimulator.tsx. Ele imita a vitrine da
+// cliente (usa `LIMIAR_PADRAO_DE_ESTOQUE`, nunca `precisaDeReposicao` nem o
+// `estoque_minimo` do produto), não é um aviso ao lojista; seguir o mínimo
+// personalizado do painel mudaria o que a cliente vê na loja.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { act, createElement } from "react";

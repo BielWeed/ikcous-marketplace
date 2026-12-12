@@ -6,11 +6,13 @@ import {
 import type { View } from "@/types";
 import { haptic } from "@/utils/haptic";
 
-// Só o TIPO da identidade (apagado na compilação): o rodapé não importa a regra
-// nem o texto jurídico — quem decide o que mostrar é a Home, que já tem o
-// config. Importar o texto das políticas aqui engordaria a vitrine
-// (`politicas-peso-do-rodape`).
-import type { IdentidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
+// Importa só o tipo da identidade e o helper mínimo de `mailto:` (sem o texto
+// jurídico de `textos-das-politicas`, que engordaria a vitrine e é barrado por
+// `politicas-peso-do-rodape`).
+import {
+  type IdentidadeLegalDaLoja,
+  hrefMailtoDoEmail,
+} from "@/lib/identidade-legal-da-loja";
 
 /**
  * Os três links das políticas, mais o "Sobre a loja", no fim da vitrine. Aqui é navegação mesmo (a cliente não
@@ -78,7 +80,7 @@ export function RodapeDasPoliticas({
           {quem && <p className="break-words">{quem}</p>}
           {email && (
             <a
-              href={`mailto:${email.replaceAll("%", "%25")}`}
+              href={hrefMailtoDoEmail(email)}
               className="flex min-h-11 items-center break-all font-semibold underline underline-offset-2"
             >
               {email}

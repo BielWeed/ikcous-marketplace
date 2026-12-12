@@ -294,9 +294,13 @@ describe("ProductView — variações esgotadas na barra fixa, folha e grupos in
     const etiquetaDeEstoque = () =>
       [...hospedeiro.querySelectorAll("span")]
         .map((el) => el.textContent ?? "")
-        .find((texto) => texto.startsWith("Em estoque:"));
+        .find(
+          (texto) =>
+            texto.startsWith("Em estoque:") ||
+            /^Restam? apenas \d+!$/.test(texto),
+        );
 
-    expect(etiquetaDeEstoque()).toBe("Em estoque: 5");
+    expect(etiquetaDeEstoque()).toBe("Restam apenas 5!");
 
     const mais = hospedeiro.querySelector<HTMLButtonElement>(
       'button[aria-label="Aumentar quantidade"]',
@@ -308,7 +312,7 @@ describe("ProductView — variações esgotadas na barra fixa, folha e grupos in
     // Escolher Preto (4) abaixa o limite e a quantidade para 4; com P (5),
     // manda exatamente 4 ao carrinho.
     await tocar(hospedeiro.querySelector('button[aria-label="Preto"]'));
-    expect(etiquetaDeEstoque()).toBe("Em estoque: 4");
+    expect(etiquetaDeEstoque()).toBe("Restam apenas 4!");
     await tocar(hospedeiro.querySelector('button[aria-label="P"]'));
     await tocar(hospedeiro.querySelector('[data-produto-peca="adicionar"]'));
     expect(adicionarAoCarrinho).toHaveBeenCalledTimes(1);

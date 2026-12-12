@@ -568,7 +568,7 @@ import App from "@/App";
 // Uma devolução `recebida` (o lojista inspeciona e conclui): é a ficha que a
 // tela real abre pela lista e onde "Nova, sem uso" suja o formulário.
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-0000000000d1",
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -896,7 +896,7 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
       });
       await assentar(20);
     };
-    // A tela REAL com a devolução d-1 aberta pela lista e o formulário de
+    // A tela REAL com a devolução 00000000-0000-4000-8000-0000000000d1 aberta pela lista e o formulário de
     // concluir SUJO ("Nova, sem uso" marcado). Devolve o `confirm` da tela:
     // por padrão o lojista responde "Cancelar"; `lojistaConfirma` é para o
     // teste que precisa passar pelo aviso do reembolso.
@@ -910,11 +910,20 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
         "/admin-devolucoes",
       );
       await montar(
-        () => container?.querySelector('[data-devolucao="d-1"]') != null,
+        () =>
+          container?.querySelector(
+            '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+          ) != null,
       );
-      await clicarEm(container?.querySelector('[data-devolucao="d-1"]'));
+      await clicarEm(
+        container?.querySelector(
+          '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+        ),
+      );
       await esperarAte(() => ficha() !== null);
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
       await clicarEm(botaoComTexto("Concluir"));
       await clicarEm(botaoComTexto("Nova, sem uso"));
       expect(botaoComTexto("Nova, sem uso")?.getAttribute("aria-pressed")).toBe(
@@ -933,13 +942,22 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
         "/admin-devolucoes",
       );
       await montar(
-        () => container?.querySelector('[data-devolucao="d-1"]') != null,
+        () =>
+          container?.querySelector(
+            '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+          ) != null,
       );
 
       // Abre a devolução pela lista e suja o formulário (concluir → condição).
-      await clicarEm(container?.querySelector('[data-devolucao="d-1"]'));
+      await clicarEm(
+        container?.querySelector(
+          '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+        ),
+      );
       await esperarAte(() => ficha() !== null);
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
       await clicarEm(botaoComTexto("Concluir"));
       await clicarEm(botaoComTexto("Nova, sem uso"));
       expect(botaoComTexto("Nova, sem uso")?.getAttribute("aria-pressed")).toBe(
@@ -954,7 +972,9 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
         "true",
       );
       // …a URL segue com o id da ficha…
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
       // …e quem perguntou sobre as alterações não salvas foi o App, uma vez
       // só — não o `confirm` da tela, que rodaria com o Voltar já consumido.
       expect(prova.dialogoAberturas).toBe(1);
@@ -971,9 +991,16 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
         "/admin-devolucoes",
       );
       await montar(
-        () => container?.querySelector('[data-devolucao="d-1"]') != null,
+        () =>
+          container?.querySelector(
+            '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+          ) != null,
       );
-      await clicarEm(container?.querySelector('[data-devolucao="d-1"]'));
+      await clicarEm(
+        container?.querySelector(
+          '[data-devolucao="00000000-0000-4000-8000-0000000000d1"]',
+        ),
+      );
       await esperarAte(() => ficha() !== null);
       expect(prova.voltarDaTelaRegistrado).toBe(true);
 
@@ -992,12 +1019,18 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
     it("recarregar (F5) ou abrir o link direto reabre a ficha pelo ?id= da URL, mesmo sem memória no histórico", async () => {
       prova.telaReal = true;
       // Link direto/aba nova: o histórico não traz `state` nenhum, só a URL.
-      globalThis.history.replaceState(null, "", "/admin-devolucoes?id=d-1");
+      globalThis.history.replaceState(
+        null,
+        "",
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
 
       await montar(() => ficha() !== null);
 
       expect(ficha()).not.toBeNull();
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
     });
 
     it("com a ficha SUJA, Permanecer mantém a ficha, a URL e a escolha — e o próximo Voltar pergunta de novo", async () => {
@@ -1013,7 +1046,9 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
       // uso" que o lojista marcou.
       expect(botaoComTexto("Permanecer")).toBeUndefined();
       expect(ficha()).not.toBeNull();
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
       expect(botaoComTexto("Nova, sem uso")?.getAttribute("aria-pressed")).toBe(
         "true",
       );
@@ -1024,7 +1059,9 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
       expect(prova.dialogoAberturas).toBe(2);
       expect(botaoComTexto("Permanecer")).toBeDefined();
       expect(ficha()).not.toBeNull();
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
       expect(confirmar).not.toHaveBeenCalled();
     });
 
@@ -1056,7 +1093,7 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
       // concluída — as ações remontam (a chave leva o status) e o formulário
       // sujo some.
       prova.respostas.set("admin_devolucao_concluir", {
-        id: "d-1",
+        id: "00000000-0000-4000-8000-0000000000d1",
         status: "concluida",
         resolucao: "reembolso",
         valor_reembolso: 219.8,
@@ -1136,22 +1173,34 @@ describe("Voltar do aparelho no PDV: a camada aberta vem antes do gate de dirty"
         "/admin-orders",
       );
       globalThis.history.pushState(
-        { view: "admin-devolucoes", id: "d-1" },
+        {
+          view: "admin-devolucoes",
+          id: "00000000-0000-4000-8000-0000000000d1",
+        },
         "",
-        "/admin-devolucoes?id=d-1",
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
       );
       // O chunk de Pedidos não chegou: a trava de transição segura a tela
-      // antiga (a ficha d-1) enquanto o lojista aperta Voltar.
+      // antiga (a ficha 00000000-0000-4000-8000-0000000000d1) enquanto o lojista aperta Voltar.
       prova.chunkPendente = new Promise<void>(() => {});
-      await montar(() => dubleDaFicha()?.dataset.id === "d-1");
+      await montar(
+        () =>
+          dubleDaFicha()?.dataset.id === "00000000-0000-4000-8000-0000000000d1",
+      );
       await clicar("sair-da-tela");
-      expect(dubleDaFicha()?.dataset.id).toBe("d-1");
+      expect(dubleDaFicha()?.dataset.id).toBe(
+        "00000000-0000-4000-8000-0000000000d1",
+      );
 
       await voltar();
 
       // O App re-empurra a rota da tela que continua de pé — a ficha inclusive.
-      expect(rota()).toBe("/admin-devolucoes?id=d-1");
-      expect(dubleDaFicha()?.dataset.id).toBe("d-1");
+      expect(rota()).toBe(
+        "/admin-devolucoes?id=00000000-0000-4000-8000-0000000000d1",
+      );
+      expect(dubleDaFicha()?.dataset.id).toBe(
+        "00000000-0000-4000-8000-0000000000d1",
+      );
     });
 
     it("abrir outra ficha enquanto a troca de tela espera o chunk cancela a troca pendente", async () => {

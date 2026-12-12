@@ -160,9 +160,13 @@ const dadosNovos = (extra: Record<string, unknown> = {}) =>
     ...extra,
   }) as any;
 
+// Como o mapper de verdade devolve a ficha (`name`/`price`): é com eles que o
+// hook confere se a ficha relida é a MESMA criação.
 const linhaCriada = () => ({
   id: "novo-1",
   nome: "Camiseta",
+  name: "Camiseta",
+  price: 50,
   preco_venda: 50,
   estoque: 3,
   images: [],

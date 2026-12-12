@@ -1792,6 +1792,8 @@ export function OrderDetailsView({
     (item) => !reviewedProductIds.has(item.productId),
   );
   const temEnderecoDoPedido = linhasDoEndereco(order.customer).length > 0;
+  const mostrarEnderecoNaRetirada =
+    temEnderecoDoPedido && !order.enderecoDoCadastroAtual;
   const timelineIndex = TIMELINE_STATUS_ORDER.indexOf(
     order.status as OrderStatus,
   );
@@ -2212,6 +2214,7 @@ export function OrderDetailsView({
                 type="button"
                 onClick={handleCopyTracking}
                 title="Copiar código de rastreio"
+                aria-label="Copiar código de rastreio"
                 className={cn(
                   "relative flex size-9 flex-shrink-0 items-center justify-center rounded-xl transition-colors after:absolute after:-inset-1 after:content-[''] active:scale-95",
                   order.status === "cancelled"
@@ -2578,7 +2581,9 @@ export function OrderDetailsView({
                   ? "Compra na loja"
                   : order.retiradaNaLoja
                     ? "Retirada na loja"
-                    : "Endereço de entrega"}
+                    : order.enderecoDoCadastroAtual
+                      ? "Seu endereço atual (cadastro)"
+                      : "Endereço de entrega"}
               </p>
               {order.retiradaNaLoja && (
                 // O endereço REAL da loja no momento da compra, e o aviso
@@ -2605,16 +2610,17 @@ export function OrderDetailsView({
                         : "Confirme o horário de retirada com a loja antes de vir."}
                     </p>
                   )}
-                  {temEnderecoDoPedido && (
+                  {mostrarEnderecoNaRetirada && (
                     <p className="pt-1.5 text-xs font-semibold text-zinc-500">
                       Seu endereço
                     </p>
                   )}
                 </div>
               )}
-              {/* Retirada sem endereco de quem comprou: nada de rotulo
-                  "Seu endereco" sobre um nome solto. */}
-              {(temEnderecoDoPedido || !order.retiradaNaLoja) && (
+              {/* Retirada sem endereco de quem comprou (ou com endereco vindo
+                  do cadastro atual): nada de rotulo "Seu endereco" sobre um
+                  nome solto nem cadastro atual exibido como se fosse da compra. */}
+              {(mostrarEnderecoNaRetirada || !order.retiradaNaLoja) && (
                 <p className="mt-1 break-words text-sm font-bold text-zinc-900">
                   {order.customer.name}
                 </p>
@@ -2630,14 +2636,16 @@ export function OrderDetailsView({
               {/* As mesmas linhas do recibo e da ficha da loja: rua, número e
                   complemento; bairro, cidade/UF e CEP. A cidade é a do
                   PEDIDO, nunca a da loja — é o endereço de quem comprou. */}
-              <p className="mt-0.5 break-words text-xs font-medium leading-relaxed text-zinc-500">
-                {linhasDoEndereco(order.customer).map((linha, i) => (
-                  <Fragment key={linha}>
-                    {i > 0 && <br />}
-                    {linha}
-                  </Fragment>
-                ))}
-              </p>
+              {(mostrarEnderecoNaRetirada || !order.retiradaNaLoja) && (
+                <p className="mt-0.5 break-words text-xs font-medium leading-relaxed text-zinc-500">
+                  {linhasDoEndereco(order.customer).map((linha, i) => (
+                    <Fragment key={linha}>
+                      {i > 0 && <br />}
+                      {linha}
+                    </Fragment>
+                  ))}
+                </p>
+              )}
             </div>
           </div>
 

@@ -13,6 +13,7 @@ import {
 } from "@/lib/estrategias-de-frete";
 import { entregaPropriaLigada } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { textoEstoqueBaixo } from "@/lib/texto-estoque-baixo";
@@ -322,7 +323,9 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                     {/* Floating Badges — só estoque baixo/esgotado sobre a foto;
                     "% OFF" e "EM ALTA" moram nas linhas do preço anterior e da
                     categoria, espelhando o ProductCard de grade. */}
-                    {!(Number.parseInt(formData.stock) > 3) && (
+                    {!(
+                      Number.parseInt(formData.stock) > LIMIAR_PADRAO_DE_ESTOQUE
+                    ) && (
                       <div className="absolute left-3 top-3 flex max-w-[calc(100%-48px)] flex-wrap items-center gap-1.5">
                         {/* Stock Badge */}
                         {Number.parseInt(formData.stock) > 0 ? (
@@ -762,7 +765,9 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                         : baseStock;
 
                       const isOutOfStock = currentStock === 0;
-                      const isLowStock = currentStock <= 3 && currentStock > 0;
+                      const isLowStock =
+                        currentStock <= LIMIAR_PADRAO_DE_ESTOQUE &&
+                        currentStock > 0;
 
                       return (
                         <div

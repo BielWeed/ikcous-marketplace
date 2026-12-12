@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { useDevolucaoAdmin } from "@/hooks/useDevolucoesAdmin";
 import { useItensDaDevolucaoQueEsperamTamanho } from "@/hooks/usePecasSemTamanho";
 import { useItensDeProdutoExcluido } from "@/hooks/useProdutosExcluidosDaDevolucao";
@@ -123,6 +124,7 @@ export function DetalheDaDevolucao({
 }>) {
   const ficha = useDevolucaoAdmin(id, onMudou);
   const { detalhe, fotos, carregando, erro } = ficha;
+  const naoEncontrada = Boolean(ficha.naoEncontrada);
   const aoSujar = useCallback((s: boolean) => onSujoMudou(s), [onSujoMudou]);
   const [resolucaoEmConclusao, setResolucaoEmConclusao] = useState<{
     id: string;
@@ -171,6 +173,13 @@ export function DetalheDaDevolucao({
   const deProdutoExcluido = useItensDeProdutoExcluido(itensDaFicha);
 
   const whatsapp = linkWhatsappDoCliente(detalhe?.pedido?.whatsapp);
+  const assuntoWhatsapp = detalhe?.tipo === "troca" ? "troca" : "devolução";
+  const textoWhatsapp = detalhe
+    ? `Olá! Sobre a sua ${assuntoWhatsapp} ${detalhe.protocolo}:`
+    : "";
+  const linkWhatsapp = whatsapp
+    ? `${whatsapp}?text=${encodeURIComponent(textoWhatsapp)}`
+    : null;
   const dentroDoPrazo = detalhe?.prazo_ate
     ? pedidoDentroDoPrazo(detalhe.created_at, detalhe.prazo_ate)
     : null;
@@ -238,7 +247,15 @@ export function DetalheDaDevolucao({
           </div>
         )}
 
-        {!detalhe && erro && (
+        {!detalhe && naoEncontrada && (
+          <div data-devolucoes-secao="nao-encontrada" className={SECAO}>
+            <p className="text-xs font-bold text-zinc-200">
+              Devolução não encontrada
+            </p>
+          </div>
+        )}
+
+        {!detalhe && !naoEncontrada && erro && (
           <div data-devolucoes-secao="erro" className={SECAO}>
             <p className="text-xs font-bold text-red-300">
               Não consegui carregar esta devolução.
@@ -267,6 +284,7 @@ export function DetalheDaDevolucao({
             <ReembolsoDaDevolucao
               detalhe={detalhe}
               aoMudar={() => {
+                clearAnalyticsCache();
                 void ficha.recarregar();
                 onMudou();
               }}
@@ -341,9 +359,9 @@ export function DetalheDaDevolucao({
                   Pedido #{numeroDoPedido(detalhe.order_id)}
                   <ChevronRight aria-hidden="true" className="size-4" />
                 </button>
-                {whatsapp && (
+                {linkWhatsapp && (
                   <a
-                    href={`${whatsapp}?text=${encodeURIComponent(`Olá! Sobre a sua devolução ${detalhe.protocolo}:`)}`}
+                    href={linkWhatsapp}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(BOTAO_SECUNDARIO, "text-emerald-300")}

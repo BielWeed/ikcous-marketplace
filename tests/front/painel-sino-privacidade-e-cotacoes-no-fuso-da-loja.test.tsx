@@ -82,6 +82,8 @@ describe("painel — sino, privacidade e cotações no fuso da loja", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-27T15:00:00Z"));
     localStorage.clear();
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -95,6 +97,7 @@ describe("painel — sino, privacidade e cotações no fuso da loja", () => {
     estado.avisos = [];
     estado.logs = [];
     process.env.TZ = fusoDaMaquina;
+    vi.useRealTimers();
   });
 
   it.each(FUSOS)(

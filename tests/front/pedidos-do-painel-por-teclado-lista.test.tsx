@@ -130,6 +130,7 @@ afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();
   globalThis.localStorage.clear();
+  vi.useRealTimers();
 });
 
 async function montar(selectedOrderId: string | null = null) {
@@ -205,6 +206,7 @@ it("enquanto grava, Avançar do cartão fica aria-disabled e com o foco", async 
 });
 
 it("o cartão que sai da lista passa o foco ao cartão seguinte e anuncia o status", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   pedidosIniciais = [
     pedido(A, { status: "shipping" }),
     pedido(B, { status: "shipping" }),
@@ -215,6 +217,14 @@ it("o cartão que sai da lista passa o foco ao cartão seguinte e anuncia o stat
   expect(botao.textContent).toContain("Finalizado");
   botao.focus();
   await act(async () => botao.click());
+  await act(async () => {
+    vi.advanceTimersByTime(500);
+  });
+  const confirmar = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "Sim, finalizar",
+  );
+  expect(confirmar).toBeTruthy();
+  await act(async () => confirmar!.click());
   await act(async () => gravacao.soltar());
 
   expect(cartao(A)).toBeUndefined();
@@ -225,6 +235,7 @@ it("o cartão que sai da lista passa o foco ao cartão seguinte e anuncia o stat
 });
 
 it("finalizar o único pedido da lista devolve o foco ao título de Pedidos", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   pedidosIniciais = [pedido(A, { status: "shipping" })];
   gravacao.sairDaLista = true;
   await montar();
@@ -236,6 +247,14 @@ it("finalizar o único pedido da lista devolve o foco ao título de Pedidos", as
   botao.focus();
   expect(document.activeElement).toBe(botao);
   await act(async () => botao.click());
+  await act(async () => {
+    vi.advanceTimersByTime(500);
+  });
+  const confirmar = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "Sim, finalizar",
+  );
+  expect(confirmar).toBeTruthy();
+  await act(async () => confirmar!.click());
   await act(async () => gravacao.soltar());
 
   expect(cartao(A)).toBeUndefined();

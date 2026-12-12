@@ -73,6 +73,8 @@ describe("AdminOrderCard — rodapé e leitura do pedido", () => {
   const aoRegistrar = vi.fn();
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-15T15:00:00Z"));
     vi.stubGlobal("IntersectionObserver", ObserverStub);
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -85,6 +87,7 @@ describe("AdminOrderCard — rodapé e leitura do pedido", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    vi.useRealTimers();
   });
 
   function desenhar(

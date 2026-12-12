@@ -209,4 +209,56 @@ describe("ficha do pedido — rastreio salvo: sem espaços, em maiúsculas, vazi
       raiz = createRoot(hospedeiro);
     }
   });
+
+  it("recusa código com 61 caracteres e não corta a colagem no campo", async () => {
+    await mostrar(pedido("CODIGO-ANTIGO"));
+    clicar("Editar Código");
+
+    const campo = hospedeiro.querySelector<HTMLInputElement>("#tracking-input");
+    // Sem maxLength: o navegador cortaria a colagem crua (com espaços) em 60 e
+    // gravaria um código truncado sem aviso; quem decide é a conta depois de normalizar.
+    expect(campo?.hasAttribute("maxlength")).toBe(false);
+
+    const longo = "A".repeat(61);
+    digitarNoCampoDoCodigo(longo);
+    await act(async () => clicar("Salvar"));
+
+    expect(atualizar).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      "O código de rastreio passa de 60 caracteres. Cole só o código, sem texto em volta.",
+    );
+    expect(
+      hospedeiro.querySelector<HTMLInputElement>("#tracking-input")?.value,
+    ).toBe(longo);
+  });
+
+  it("código com exatamente 60 caracteres salva normalmente", async () => {
+    await mostrar(pedido("CODIGO-ANTIGO"));
+    clicar("Editar Código");
+
+    const noLimite = "A".repeat(60);
+    digitarNoCampoDoCodigo(noLimite);
+    await act(async () => clicar("Salvar"));
+
+    expect(atualizar).toHaveBeenCalledTimes(1);
+    expect(atualizar).toHaveBeenCalledWith("marketplace_orders", {
+      tracking_code: noLimite,
+    });
+    expect(toast.success).toHaveBeenCalledWith("Código de rastreio salvo!");
+  });
+
+  it("mede o limite de 60 caracteres depois de tirar espaços", async () => {
+    await mostrar(pedido("CODIGO-ANTIGO"));
+    clicar("Editar Código");
+
+    const esperado = `${"A".repeat(30)}${"B".repeat(30)}`;
+    digitarNoCampoDoCodigo(`  ${"a".repeat(30)}   ${"b".repeat(30)}  `);
+    await act(async () => clicar("Salvar"));
+
+    expect(atualizar).toHaveBeenCalledTimes(1);
+    expect(atualizar).toHaveBeenCalledWith("marketplace_orders", {
+      tracking_code: esperado,
+    });
+    expect(toast.success).toHaveBeenCalledWith("Código de rastreio salvo!");
+  });
 });

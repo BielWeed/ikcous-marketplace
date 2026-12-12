@@ -103,8 +103,10 @@ describe("CartItemsList Tinta — a linha do carrinho continua fazendo tudo", ()
     expect(texto()).not.toContain("Só 1 restantes");
   });
 
-  it("limite do aviso: estoque 4 ou mais e estoque 0 não mostram 'Só N'", async () => {
-    await montarLista([{ product: produto({ stock: 4 }), quantity: 1 }]);
+  it("limite do aviso: estoque 5 avisa, estoque 6 ou mais e estoque 0 não mostram 'Só N'", async () => {
+    await montarLista([{ product: produto({ stock: 5 }), quantity: 1 }]);
+    expect(texto()).toContain("Só 5 restantes");
+    await montarLista([{ product: produto({ stock: 6 }), quantity: 1 }]);
     expect(texto()).not.toContain("Só ");
     await montarLista([{ product: produto({ stock: 0 }), quantity: 1 }]);
     expect(texto()).not.toContain("Só ");

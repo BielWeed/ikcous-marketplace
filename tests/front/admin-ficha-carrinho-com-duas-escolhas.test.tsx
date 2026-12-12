@@ -58,7 +58,7 @@ vi.mock("@/lib/supabase", () => ({
       Promise.resolve({
         data: {
           profile: {
-            id: "cliente-1",
+            id: "00000000-0000-4000-8000-000000000001",
             full_name: "Cliente de Prova",
             role: "customer",
             created_at: "2026-02-07T00:00:00Z",
@@ -155,7 +155,11 @@ describe("AdminUserDetailView — carrinho da cliente com cor e tamanho separado
   async function abrirAbaCarrinho() {
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {

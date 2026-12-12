@@ -2,7 +2,8 @@ import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { OPCOES_MAX_ITENS_CARROSSEL } from "@/config/carrossel";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
-import { cn, formatCurrency, normalizeText } from "@/lib/utils";
+import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
+import { cn, formatCurrency } from "@/lib/utils";
 import type { Product } from "@/types";
 import { Hand, Search, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -79,8 +80,8 @@ export function FolhaEditarVitrine({
     () =>
       produtos.map((produto) => ({
         produto,
-        nomeNorm: normalizeText(produto.name),
-        catNorm: normalizeText(produto.category),
+        nomeNorm: normalizarParaBusca(produto.name),
+        catNorm: normalizarParaBusca(produto.category),
       })),
     [produtos],
   );
@@ -94,11 +95,11 @@ export function FolhaEditarVitrine({
   }, [idsEmExibicao]);
 
   // Escolhidos primeiro, na ordem em que aparecem na loja; depois o resto.
-  // A busca ignora acento ("alianca" acha "Aliança"), como a busca da loja.
+  // A busca ignora acento e espaços extras ("camiseta  azul" acha "Camiseta Azul").
   const lista = useMemo(() => {
     let candidatos: readonly Product[];
     if (busca.trim()) {
-      const q = normalizeText(busca);
+      const q = normalizarParaBusca(busca);
       const filtrados: Product[] = [];
       for (const item of produtosNormalizados) {
         if (item.nomeNorm.includes(q) || item.catNorm.includes(q)) {

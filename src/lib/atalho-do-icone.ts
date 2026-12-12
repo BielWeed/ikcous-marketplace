@@ -109,12 +109,11 @@ function destinoDoAtalho(targetURL: unknown): DestinoDoAtalho | null {
     return null;
   }
 
-  // Quando já está na Home filtrada e chega `/` (ou `/?category=Todas`),
-  // informa `"Todas"` explicitamente para limpar o filtro da vitrine.
+  // Ao abrir a Home sem categoria específica (`/` ou `/?category=Todas`),
+  // informa `"Todas"` explicitamente para limpar um filtro guardado na vitrine
+  // (inclusive quando a cliente vem de outra tela como `/cart`).
   const categoriaParaNavegar =
-    tela === "home"
-      ? (category ?? (categoryAtual !== undefined ? "Todas" : undefined))
-      : undefined;
+    tela === "home" ? (category ?? "Todas") : undefined;
 
   return { tela, id, category: categoriaParaNavegar };
 }

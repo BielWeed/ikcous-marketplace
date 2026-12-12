@@ -6,6 +6,7 @@ import {
   CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
   CLASSE_SELO_DESCONTO,
 } from "@/lib/cor-do-preco-promocional";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { Product } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
@@ -211,7 +212,7 @@ function CartaoOfertaDuplo({
   });
   const { prefetchView } = usePrefetchOnHover();
   const estoque =
-    esgotado || product.stock <= 10
+    esgotado || product.stock <= LIMIAR_PADRAO_DE_ESTOQUE
       ? esgotado
         ? "Esgotado"
         : product.stock === 1

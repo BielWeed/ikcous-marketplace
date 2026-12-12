@@ -8,7 +8,7 @@
 //  - o meio por cento (22,5%) arredonda para cima, igual em todo desenho;
 //  - desconto menor que meio por cento não vira selo "0% OFF";
 //  - preço zero é 100% OFF;
-//  - o aviso de estoque baixo muda exatamente no limite (1, 5/6, 10/11, 0).
+//  - o aviso de estoque baixo muda exatamente no limite (1, 5/6, 0).
 // E `ordenarOfertas`: disponível antes de esgotado, maior desconto primeiro,
 // empate e vitrine da lojista mantêm a ordem recebida.
 import {
@@ -203,16 +203,19 @@ describe.each(["compacto", "lateral", "lateral-duplo"] as const)(
     it.each([
       [1, "Resta 1!"],
       [2, "Restam 2"],
-      [10, "Restam 10"],
+      [5, "Restam 5"],
     ])("estoque %i mostra '%s'", async (estoque, frase) => {
       await montar([produto("a", { stock: estoque })], desenho);
       expect(texto()).toContain(frase);
     });
 
-    it("estoque 11 já não mostra aviso nenhum", async () => {
-      await montar([produto("a", { stock: 11 })], desenho);
-      expect(texto()).not.toMatch(/Resta|Esgotado/);
-    });
+    it.each([6, 10])(
+      "estoque %i já não mostra aviso nenhum",
+      async (estoque) => {
+        await montar([produto("a", { stock: estoque })], desenho);
+        expect(texto()).not.toMatch(/Resta|Esgotado/);
+      },
+    );
 
     it("estoque 0 diz 'Esgotado' e não 'Restam 0'", async () => {
       await montar([produto("a", { stock: 0 })], desenho);

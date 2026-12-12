@@ -171,6 +171,7 @@ describe("AdminProductsView — cachedProductsTotal limpa na saída (L19a)", () 
     });
 
     expect(textoCatalogo()).not.toMatch(/(?<!\d)42 itens/);
-    expect(textoCatalogo()).toMatch(/(?<!\d)0 itens/);
+    expect(textoCatalogo()).not.toMatch(/(?<!\d)0 itens/);
+    expect(textoCatalogo()).toContain("—");
   });
 });

@@ -21,8 +21,10 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 
+const DEV_A = "00000000-0000-4000-8000-00000000000a";
+
 const SOLICITADA = {
-  id: "dev-a",
+  id: DEV_A,
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -65,7 +67,7 @@ let hospedeiro: HTMLDivElement;
 let leitura: ReturnType<typeof useDevolucaoAdmin>;
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-a");
+  const lida = useDevolucaoAdmin(DEV_A);
   useEffect(() => {
     leitura = lida;
   });
@@ -79,7 +81,7 @@ beforeEach(async () => {
     Promise.resolve({
       data:
         nome === "admin_devolucao_decidir"
-          ? { id: "dev-a", status: "aprovada" }
+          ? { id: DEV_A, status: "aprovada" }
           : SOLICITADA,
       error: null,
     }),
@@ -105,7 +107,7 @@ describe("aprovar devolução — o aviso da lojista", () => {
     expect(ok).toBe(true);
     expect(rpc).toHaveBeenCalledWith(
       "admin_devolucao_decidir",
-      expect.objectContaining({ p_id: "dev-a", p_aprovar: true }),
+      expect.objectContaining({ p_id: DEV_A, p_aprovar: true }),
     );
     expect(toast.success).toHaveBeenCalledExactlyOnceWith(
       "Devolução aprovada.",

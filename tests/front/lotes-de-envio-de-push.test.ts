@@ -118,6 +118,8 @@ describe("enviarTokensEmLotes — agregação, parada em falha/desmonte e contin
     expect(resultado.mortos).toBe(3);
     expect(resultado.naoTentados).toBe(0);
     expect(resultado.tokensRestantes).toEqual([]);
+    expect(resultado.incertos).toBe(0);
+    expect(resultado.tokensIncertos).toEqual([]);
     expect(resultado.falhas).toEqual([
       {
         status: 410,
@@ -127,7 +129,7 @@ describe("enviarTokensEmLotes — agregação, parada em falha/desmonte e contin
     ]);
   });
 
-  it("falha no lote 2 preserva exatamente lote 2 + lote 3 em tokensRestantes sem repetir lote 1", async () => {
+  it("falha no lote 2 separa lote 2 em tokensIncertos e preserva só lote 3 em tokensRestantes sem repetir lote 1 nem lote 2", async () => {
     const tokens = criarTokens(450);
     const enviarLote = vi
       .fn()
@@ -156,8 +158,45 @@ describe("enviarTokensEmLotes — agregação, parada em falha/desmonte e contin
     expect(resultado.envioConfirmado).toBe(true);
     expect(resultado.parouPor).toBe("erro_de_lote");
     expect(resultado.entregues).toBe(200);
-    expect(resultado.naoTentados).toBe(250);
-    expect(resultado.tokensRestantes).toEqual(tokens.slice(200));
+    expect(resultado.incertos).toBe(200);
+    expect(resultado.tokensIncertos).toEqual(tokens.slice(200, 400));
+    expect(resultado.naoTentados).toBe(50);
+    expect(resultado.tokensRestantes).toEqual(tokens.slice(400));
+  });
+
+  it("falha no último lote devolve só tokensIncertos e deixa tokensRestantes vazio", async () => {
+    const tokens = criarTokens(400);
+    const enviarLote = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          enviados: 200,
+          falharam: 0,
+          removidas: 0,
+          naoTentados: 0,
+          falhas: [],
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: null,
+        error: new Error("504 Gateway Timeout"),
+      });
+
+    const resultado = await enviarTokensEmLotes({
+      mensagem: MENSAGEM,
+      tokens,
+      enviarLote,
+    });
+
+    expect(enviarLote).toHaveBeenCalledTimes(2);
+    expect(resultado.envioConfirmado).toBe(true);
+    expect(resultado.parouPor).toBe("erro_de_lote");
+    expect(resultado.entregues).toBe(200);
+    expect(resultado.incertos).toBe(200);
+    expect(resultado.tokensIncertos).toEqual(tokens.slice(200, 400));
+    expect(resultado.naoTentados).toBe(0);
+    expect(resultado.tokensRestantes).toEqual([]);
   });
 
   it("lote 1 com entregues === 0 e lote 2 com erro deixa envioConfirmado=false", async () => {
@@ -216,6 +255,8 @@ describe("enviarTokensEmLotes — agregação, parada em falha/desmonte e contin
     expect(resultado.mortos).toBe(4);
     expect(resultado.naoTentados).toBe(290);
     expect(resultado.tokensRestantes).toEqual(tokens.slice(160));
+    expect(resultado.incertos).toBe(0);
+    expect(resultado.tokensIncertos).toEqual([]);
   });
 
   it("para antes do lote 2 se deveParar() virar true apos lote 1", async () => {

@@ -648,6 +648,10 @@ export const AdminQAView = memo(function AdminQAView({
   // Números do filtro e do resumo: "—" quando a consulta falhou (zero seria
   // mentira) e o número de verdade quando ela respondeu.
   const numeroOuTraco = (n: number) => (statsUnavailable ? "—" : n);
+  // Os chips mostram o total da loja (`getQAStats`), não o da busca. Com busca
+  // ativa, qualificam-se com "(total)" no mesmo padrão de Avaliações.
+  const contagemDoChip = (n: number) =>
+    statsUnavailable ? "—" : buscaAtiva ? `${n} (total)` : n;
 
   const escolherFiltro = (novo: "pending" | "all") => {
     setFilter(novo);
@@ -982,14 +986,14 @@ export const AdminQAView = memo(function AdminQAView({
             {
               valor: "pending",
               rotulo: "Pendentes",
-              contagem: numeroOuTraco(pendingCount),
+              contagem: contagemDoChip(pendingCount),
               tomDaContagem:
                 !statsUnavailable && pendingCount > 0 ? "atencao" : undefined,
             },
             {
               valor: "all",
               rotulo: "Todas",
-              contagem: numeroOuTraco(totalCount),
+              contagem: contagemDoChip(totalCount),
             },
           ]}
         />

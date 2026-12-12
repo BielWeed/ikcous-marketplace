@@ -914,191 +914,6 @@ export function StoreProvider({
     };
   }, [limparTimerDaConfig]);
 
-  // ── DataVault: Load config from IDB on mount (instant, <5ms) ──
-  useEffect(() => {
-    let cancelled = false;
-    const loadFromVault = async () => {
-      try {
-        const vault = await DataVault.init();
-        vaultRef.current = vault;
-        // A marca vem AQUI, junto com o cofre em mãos: as leituras abaixo
-        // podem lançar, e um erro delas não desfaz o cofre (por isso o `catch`
-        // não mexe nesta marca). Já um erro do próprio `DataVault.init()`
-        // acontece sem cofre nenhum — e ali ela continua falsa, que é o certo:
-        // sem cofre, sem motor de tempo real.
-        if (!cancelled) {
-          setCofrePronto(true);
-        }
-
-        // Caça 4 (A1): versões antigas gravavam os cupons da loja (código,
-        // valor, limite) na gaveta `coupons`, que nada lê e nada mais grava.
-        // Aparelho que já tinha saído antes da atualização guardaria os
-        // códigos para sempre: esvazia na abertura. Disparar-e-esquecer e
-        // blindado contra lançamento síncrono (dublê/cofre sem o método): uma
-        // falha aqui não pode cair no `catch` abaixo, que purga TODAS as gavetas.
-        void Promise.resolve()
-          .then(() => vault.clear("coupons"))
-          .catch(() => {});
-
-        // Load config from IDB
-        const cachedConfig = await vault.getById<any>(
-          "store_config",
-          "singleton",
-        );
-        if (cachedConfig && !cancelled) {
-          // Já há configuração na tela: a rede ruim não deixa a loja "pelada".
-          configResolvidaRef.current = true;
-          setConfigIndisponivel(false);
-          const {
-            id: _id,
-            pagamentoOnline: _pagamentoOnline,
-            mpPublicKey: _mpPublicKey,
-            ...configData
-          } = cachedConfig;
-          const merged = { ...defaultStoreConfig, ...configData };
-          // shareText com nome efetivo — mesmo contrato do mapConfig (o
-          // cache pode ter texto cru gravado pelo realtimeSyncEngine).
-          merged.shareText = componhaShareText(
-            merged.shareText,
-            merged.storeName,
-          );
-          setConfig(merged);
-          setIsLoaded(true);
-          // Apply branding immediately — também pela REGRA (dono único): o
-          // cache pode carregar config sem cor (ou o lojista escolheu preto,
-          // que é real e passa). Nada aplica valor cru por fora daqui.
-          const corCache = corPrimariaEfetiva(merged);
-          if (corCache) {
-            aplicarCorDaLoja(corCache);
-          }
-          // ADMIN-100 (#102): a classe `dark` (e o atributo `data-theme-mode`)
-          // NÃO é mexida aqui. App.tsx é o único dono — ele decide com base em
-          // `currentView` (admin força escuro) e `config.themeMode` (loja
-          // segue o que o lojista configurou). Duas mãos na mesma classe era
-          // exatamente o que fazia o admin virar tema claro no meio da
-          // sessão ao salvar a cor primária: este efeito disparava (a
-          // primaryColor mudou), recalculava com base só no themeMode e
-          // desfazia o "dark" que o App já tinha colocado por estar em rota
-          // de admin.
-        }
-
-        // Load products from IDB
-        const cachedProducts = await vault.getAll<Product>("products");
-        // O cofre pode terminar depois da rede: nunca devolver preço/estoque
-        // antigos à vitrine. Consulta pendente ou falha ainda permite o cache.
-        if (
-          cachedProducts.length > 0 &&
-          !cancelled &&
-          !catalogoDaRedeAplicadoRef.current
-        ) {
-          // O cofre guarda catálogo INTEIRO: vale mais que a 1ª página da
-          // rede, se ela chegou antes, e a 1ª página não o troca depois
-          // (o ref é lido por ela antes do efeito que o acompanha rodar).
-          produtosNaTelaRef.current = cachedProducts.length;
-          catalogoParcialRef.current = false;
-          paginasJaLidasRef.current = null;
-          setCatalogoParcial(false);
-          setProducts(cachedProducts);
-          setLoadingProducts(false);
-        }
-      } catch (err) {
-        console.error(
-          "[StoreContext] DataVault load failed, purging cache stores and fetching from network:",
-          err,
-        );
-        try {
-          const vault = await DataVault.init();
-          if (vault) {
-            const stores: import("@/lib/dataVault").StoreName[] = [
-              "products",
-              "categories",
-              "banners",
-              "store_config",
-              "coupons",
-              "product_variants",
-              "_meta",
-            ];
-            await Promise.all(
-              stores.map((s) => vault.clear(s).catch(() => {})),
-            );
-          }
-        } catch (clearErr) {
-          console.error(
-            "[StoreContext] Failed to clear DataVault stores:",
-            clearErr,
-          );
-        }
-        // Fallback to let UI load from network instead of hanging on loader
-        setIsLoaded(true);
-        setLoadingProducts(true);
-      }
-    };
-    loadFromVault();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const applyBranding = useCallback((primaryColor?: string | null) => {
-    if (primaryColor) {
-      aplicarCorDaLoja(primaryColor);
-    }
-  }, []);
-
-  // ADMIN-100 (#102): só a cor primária é aplicada aqui. A classe `dark` e o
-  // atributo `data-theme-mode` são dono único do App.tsx (ver comentário no
-  // efeito de loadFromVault acima) — App.tsx já reage a `config.themeMode`
-  // pelo mesmo contexto, então remover a duplicata aqui não deixa nenhum
-  // dos três valores de themeMode (light/dark/glass) sem quem aplique.
-  //
-  // CONTRATO DE COR — precedência: o branding do build (applyBranding em
-  // main.tsx) é a semente anti-flash no :root; o primary_color do BANCO vence
-  // quando a config chega OU muda — e vence SEMPRE pela regra de
-  // corPrimariaEfetiva, em TODOS os caminhos (cache, fetch, updateConfig,
-  // realtime). Sentinela de "sem valor" é AUSÊNCIA: sem primary_color nem no
-  // default nem gravado pelo app, ausente = fica a semente do build; um valor
-  // presente é sempre real, inclusive #000000 (preto é escolha legítima).
-  // Este efeito garante a re-aplicação em qualquer mudança posterior.
-  useEffect(() => {
-    // Regra mora em corPrimariaEfetiva — dono único (o meta theme-color do
-    // App.tsx consulta o mesmo lugar).
-    const cor = corPrimariaEfetiva(config);
-    if (cor) applyBranding(cor);
-    // `config` inteiro não entra de propósito: a única entrada reativa da
-    // regra é `config.primaryColor` (a comparação com o default é contra
-    // constante estável). A regra não enxerga dentro da helper.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.primaryColor, applyBranding]);
-
-  // Laudo 0109 (P-5): a comparação que o fetchConfig já fazia (isIdentical),
-  // extraída para reuso no listener de realtime — MESMA semântica: chave a
-  // chave com `===`, o array enabledShippingMethods comparado item a item e
-  // homeSections POR VALOR (ressalva da revisão adversária: é array de
-  // OBJETOS e o round-trip do jsonb troca a referência a cada eco — pela
-  // guarda por `===` a loja com vitrines salvas re-renderizava igual).
-  const configIgual = useCallback(
-    (a: StoreConfig, b: StoreConfig): boolean =>
-      Object.keys(a).every((k) => {
-        if (k === "enabledShippingMethods" || k === "formasPagamentoEntrega") {
-          const arrA = a[k] || [];
-          const arrB = b[k] || [];
-          if (arrA.length !== arrB.length) return false;
-          return arrA.every((v, i) => v === arrB[i]);
-        }
-        if (k === "brandingAssets") {
-          return brandingAssetsIguais(a.brandingAssets, b.brandingAssets);
-        }
-        if (k === "homeSections") {
-          if (Array.isArray(a[k]) && Array.isArray(b[k])) {
-            return homeSectionsForamGravadas(a[k], b[k]);
-          }
-          return (a as any)[k] === (b as any)[k];
-        }
-        return (a as any)[k] === (b as any)[k];
-      }),
-    [],
-  );
-
   const mapConfig = useCallback((data: any): StoreConfig => {
     const getVal = (snake: string, camel: string, fallback: any) => {
       if (data[snake] !== undefined && data[snake] !== null) return data[snake];
@@ -1313,6 +1128,187 @@ export function StoreProvider({
       ...pagamentoPublicoDaLinha(data),
     };
   }, []);
+
+  // ── DataVault: Load config from IDB on mount (instant, <5ms) ──
+  useEffect(() => {
+    let cancelled = false;
+    const loadFromVault = async () => {
+      try {
+        const vault = await DataVault.init();
+        vaultRef.current = vault;
+        // A marca vem AQUI, junto com o cofre em mãos: as leituras abaixo
+        // podem lançar, e um erro delas não desfaz o cofre (por isso o `catch`
+        // não mexe nesta marca). Já um erro do próprio `DataVault.init()`
+        // acontece sem cofre nenhum — e ali ela continua falsa, que é o certo:
+        // sem cofre, sem motor de tempo real.
+        if (!cancelled) {
+          setCofrePronto(true);
+        }
+
+        // Caça 4 (A1): versões antigas gravavam os cupons da loja (código,
+        // valor, limite) na gaveta `coupons`, que nada lê e nada mais grava.
+        // Aparelho que já tinha saído antes da atualização guardaria os
+        // códigos para sempre: esvazia na abertura. Disparar-e-esquecer e
+        // blindado contra lançamento síncrono (dublê/cofre sem o método): uma
+        // falha aqui não pode cair no `catch` abaixo, que purga TODAS as gavetas.
+        void Promise.resolve()
+          .then(() => vault.clear("coupons"))
+          .catch(() => {});
+
+        // Load config from IDB
+        const cachedConfig = await vault.getById<any>(
+          "store_config",
+          "singleton",
+        );
+        if (cachedConfig && !cancelled) {
+          // Já há configuração na tela: a rede ruim não deixa a loja "pelada".
+          configResolvidaRef.current = true;
+          setConfigIndisponivel(false);
+          const {
+            id: _id,
+            pagamentoOnline: _pagamentoOnline,
+            mpPublicKey: _mpPublicKey,
+            ...configData
+          } = cachedConfig;
+          // Passa por mapConfig (aceita camelCase) para completar padrões.
+          const merged = semPagamentoPublico(mapConfig(configData));
+          setConfig(merged);
+          setIsLoaded(true);
+          // Apply branding immediately — também pela REGRA (dono único): o
+          // cache pode carregar config sem cor (ou o lojista escolheu preto,
+          // que é real e passa). Nada aplica valor cru por fora daqui.
+          const corCache = corPrimariaEfetiva(merged);
+          if (corCache) {
+            aplicarCorDaLoja(corCache);
+          }
+          // ADMIN-100 (#102): a classe `dark` (e o atributo `data-theme-mode`)
+          // NÃO é mexida aqui. App.tsx é o único dono — ele decide com base em
+          // `currentView` (admin força escuro) e `config.themeMode` (loja
+          // segue o que o lojista configurou). Duas mãos na mesma classe era
+          // exatamente o que fazia o admin virar tema claro no meio da
+          // sessão ao salvar a cor primária: este efeito disparava (a
+          // primaryColor mudou), recalculava com base só no themeMode e
+          // desfazia o "dark" que o App já tinha colocado por estar em rota
+          // de admin.
+        }
+
+        // Load products from IDB
+        const cachedProducts = await vault.getAll<Product>("products");
+        // O cofre pode terminar depois da rede: nunca devolver preço/estoque
+        // antigos à vitrine. Consulta pendente ou falha ainda permite o cache.
+        if (
+          cachedProducts.length > 0 &&
+          !cancelled &&
+          !catalogoDaRedeAplicadoRef.current
+        ) {
+          // O cofre guarda catálogo INTEIRO: vale mais que a 1ª página da
+          // rede, se ela chegou antes, e a 1ª página não o troca depois
+          // (o ref é lido por ela antes do efeito que o acompanha rodar).
+          produtosNaTelaRef.current = cachedProducts.length;
+          catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
+          setCatalogoParcial(false);
+          setProducts(cachedProducts);
+          setLoadingProducts(false);
+        }
+      } catch (err) {
+        console.error(
+          "[StoreContext] DataVault load failed, purging cache stores and fetching from network:",
+          err,
+        );
+        try {
+          const vault = await DataVault.init();
+          if (vault) {
+            const stores: import("@/lib/dataVault").StoreName[] = [
+              "products",
+              "categories",
+              "banners",
+              "store_config",
+              "coupons",
+              "product_variants",
+              "_meta",
+            ];
+            await Promise.all(
+              stores.map((s) => vault.clear(s).catch(() => {})),
+            );
+          }
+        } catch (clearErr) {
+          console.error(
+            "[StoreContext] Failed to clear DataVault stores:",
+            clearErr,
+          );
+        }
+        // Fallback to let UI load from network instead of hanging on loader
+        if (!cancelled) {
+          setIsLoaded(true);
+        }
+      }
+    };
+    loadFromVault();
+    return () => {
+      cancelled = true;
+    };
+  }, [mapConfig]);
+
+  const applyBranding = useCallback((primaryColor?: string | null) => {
+    if (primaryColor) {
+      aplicarCorDaLoja(primaryColor);
+    }
+  }, []);
+
+  // ADMIN-100 (#102): só a cor primária é aplicada aqui. A classe `dark` e o
+  // atributo `data-theme-mode` são dono único do App.tsx (ver comentário no
+  // efeito de loadFromVault acima) — App.tsx já reage a `config.themeMode`
+  // pelo mesmo contexto, então remover a duplicata aqui não deixa nenhum
+  // dos três valores de themeMode (light/dark/glass) sem quem aplique.
+  //
+  // CONTRATO DE COR — precedência: o branding do build (applyBranding em
+  // main.tsx) é a semente anti-flash no :root; o primary_color do BANCO vence
+  // quando a config chega OU muda — e vence SEMPRE pela regra de
+  // corPrimariaEfetiva, em TODOS os caminhos (cache, fetch, updateConfig,
+  // realtime). Sentinela de "sem valor" é AUSÊNCIA: sem primary_color nem no
+  // default nem gravado pelo app, ausente = fica a semente do build; um valor
+  // presente é sempre real, inclusive #000000 (preto é escolha legítima).
+  // Este efeito garante a re-aplicação em qualquer mudança posterior.
+  useEffect(() => {
+    // Regra mora em corPrimariaEfetiva — dono único (o meta theme-color do
+    // App.tsx consulta o mesmo lugar).
+    const cor = corPrimariaEfetiva(config);
+    if (cor) applyBranding(cor);
+    // `config` inteiro não entra de propósito: a única entrada reativa da
+    // regra é `config.primaryColor` (a comparação com o default é contra
+    // constante estável). A regra não enxerga dentro da helper.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.primaryColor, applyBranding]);
+
+  // Laudo 0109 (P-5): a comparação que o fetchConfig já fazia (isIdentical),
+  // extraída para reuso no listener de realtime — MESMA semântica: chave a
+  // chave com `===`, o array enabledShippingMethods comparado item a item e
+  // homeSections POR VALOR (ressalva da revisão adversária: é array de
+  // OBJETOS e o round-trip do jsonb troca a referência a cada eco — pela
+  // guarda por `===` a loja com vitrines salvas re-renderizava igual).
+  const configIgual = useCallback(
+    (a: StoreConfig, b: StoreConfig): boolean =>
+      Object.keys(a).every((k) => {
+        if (k === "enabledShippingMethods" || k === "formasPagamentoEntrega") {
+          const arrA = a[k] || [];
+          const arrB = b[k] || [];
+          if (arrA.length !== arrB.length) return false;
+          return arrA.every((v, i) => v === arrB[i]);
+        }
+        if (k === "brandingAssets") {
+          return brandingAssetsIguais(a.brandingAssets, b.brandingAssets);
+        }
+        if (k === "homeSections") {
+          if (Array.isArray(a[k]) && Array.isArray(b[k])) {
+            return homeSectionsForamGravadas(a[k], b[k]);
+          }
+          return (a as any)[k] === (b as any)[k];
+        }
+        return (a as any)[k] === (b as any)[k];
+      }),
+    [],
+  );
 
   const fetchConfig = useCallback(async () => {
     const geracao = geracaoDaConfigRef.current;

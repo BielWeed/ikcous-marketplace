@@ -743,7 +743,9 @@ export const SearchView = React.memo(function SearchView({
             >
               {allProducts.length > 0
                 ? "Pode haver produtos novos que ainda não aparecem. Toque em Tentar de novo."
-                : "Verifique sua conexão e tente de novo."}
+                : navigator.onLine === false
+                  ? "Confira sua internet e tente de novo."
+                  : "A loja não respondeu agora. Tente de novo em instantes."}
             </p>
             <Button
               onClick={() => {

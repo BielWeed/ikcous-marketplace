@@ -204,9 +204,10 @@ function emailCanonico(
   if (arroba < 1 || arroba !== email.lastIndexOf("@")) return null;
 
   // Parte local não muda: maiúscula e + valem, mas não espaços nem caracteres
-  // que fazem o contato parecer código ou acrescentam parâmetros ao link.
+  // que fazem o contato parecer código, separam destinatários ou acrescentam
+  // parâmetros ao link.
   const local = email.slice(0, arroba);
-  if (/[^!-~]|[<>?&#"'`]/.test(local)) return null;
+  if (/[^!-~]|[<>?&#"'`,;]/.test(local)) return null;
   const dominio = dominioCanonico(email.slice(arroba + 1));
   if (!dominio) return null;
 
@@ -342,4 +343,14 @@ export function linhaDoResponsavel(
   }
   if (identidade.email) partes.push(`contato: ${identidade.email}`);
   return `Responsável: ${partes.join(" — ")}`;
+}
+
+/**
+ * Monta o `href` de `mailto:` codificando parte local e domínio separadamente
+ * (mantém só o `@` literal), igual a `AboutStoreView.tsx`.
+ */
+export function hrefMailtoDoEmail(email: string): string {
+  const separador = email.lastIndexOf("@");
+  if (separador < 1) return `mailto:${encodeURIComponent(email)}`;
+  return `mailto:${encodeURIComponent(email.slice(0, separador))}@${encodeURIComponent(email.slice(separador + 1))}`;
 }

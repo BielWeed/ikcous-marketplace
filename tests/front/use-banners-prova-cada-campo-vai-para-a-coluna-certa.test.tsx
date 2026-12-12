@@ -385,7 +385,9 @@ describe("useBanners (real): cada campo vai para a coluna certa", () => {
     });
 
     expect(h.toastSuccess).not.toHaveBeenCalled();
-    expect(h.toastError).toHaveBeenCalledWith("Erro ao excluir banner.");
+    expect(h.toastError).toHaveBeenCalledWith(
+      "Este banner foi excluído em outro aparelho ou você não tem mais acesso a ele.",
+    );
     expect(hook().banners.map((b) => b.id)).toEqual(["banner-1"]);
   });
 

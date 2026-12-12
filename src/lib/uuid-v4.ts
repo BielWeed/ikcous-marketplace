@@ -1,3 +1,11 @@
+const REGEX_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Aceita só UUID bem formado (defesa ao ler rascunhos antigos ou corrompidos). */
+export function lerUuidValido(valor: unknown): string | null {
+  return typeof valor === "string" && REGEX_UUID.test(valor) ? valor : null;
+}
+
 /** UUID v4 para intenções locais, inclusive em HTTP sem randomUUID. */
 export function gerarUuidV4(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {

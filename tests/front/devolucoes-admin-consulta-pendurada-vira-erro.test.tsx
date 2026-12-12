@@ -60,7 +60,7 @@ const LISTA = {
 };
 
 const FICHA = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -112,7 +112,7 @@ function SondaDaLista() {
 }
 
 function SondaDaFicha() {
-  const lida = useDevolucaoAdmin("dev-a");
+  const lida = useDevolucaoAdmin("00000000-0000-4000-8000-00000000000a");
   useEffect(() => {
     ficha = lida;
   });

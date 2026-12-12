@@ -1,5 +1,6 @@
 import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { PoliticaEmFolhaSobDemanda } from "@/components/politicas/PoliticaEmFolhaSobDemanda";
+import { AvisoDadosDaLojaIndisponiveis } from "@/components/ui/custom/AvisoDadosDaLojaIndisponiveis";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { buildIdentity } from "@/config/buildIdentity";
 import { useStore } from "@/contexts/StoreContext";
@@ -114,7 +115,7 @@ function PinDoMapa({ nome, inicial }: { nome: string; inicial: string }) {
 // depende de coluna nova (decisão do dono): enquanto ela não existir no
 // banco, o campo nunca chega e o bloco fica oculto — nunca inventado aqui.
 export function AboutStoreView() {
-  const { config } = useStore();
+  const { config, configIndisponivel, refresh } = useStore();
   const [trocasAbertas, setTrocasAbertas] = useState(false);
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
   // em texto e o aviso "Sem internet" tomam o lugar.
@@ -344,7 +345,11 @@ export function AboutStoreView() {
           </motion.div>
         )}
 
-        {(descricaoHtml || horario || email || semInformacoes) && (
+        {(descricaoHtml ||
+          horario ||
+          email ||
+          semInformacoes ||
+          configIndisponivel) && (
           <div data-sobre-detalhes="" className="space-y-6">
             {descricaoHtml && (
               <motion.section
@@ -398,10 +403,18 @@ export function AboutStoreView() {
             )}
 
             {/* Sem mapa, história, horário ou contato, explica por que só há cabeçalho. */}
-            {semInformacoes && (
-              <p className="rounded-[18px] border border-border bg-muted/30 p-4 text-base leading-relaxed text-muted-foreground">
-                A loja ainda não preencheu estas informações. Volte em breve.
-              </p>
+            {configIndisponivel ? (
+              <AvisoDadosDaLojaIndisponiveis
+                onTentarDeNovo={() => {
+                  void refresh?.({ onlyConfig: true });
+                }}
+              />
+            ) : (
+              semInformacoes && (
+                <p className="rounded-[18px] border border-border bg-muted/30 p-4 text-base leading-relaxed text-muted-foreground">
+                  A loja ainda não preencheu estas informações. Volte em breve.
+                </p>
+              )
             )}
           </div>
         )}

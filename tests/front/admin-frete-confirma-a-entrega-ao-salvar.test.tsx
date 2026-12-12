@@ -15,7 +15,10 @@ const updateConfig =
     (updates: Record<string, unknown>, opcoes?: unknown) => Promise<boolean>
   >();
 const { toast } = vi.hoisted(() => ({
-  toast: { success: vi.fn<() => void>(), error: vi.fn<() => void>() },
+  toast: {
+    success: vi.fn<(...args: unknown[]) => void>(),
+    error: vi.fn<(...args: unknown[]) => void>(),
+  },
 }));
 
 const { estadoDaLoja } = vi.hoisted(() => ({
@@ -57,7 +60,7 @@ function esperarMicrotarefas(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function configBase(): Record<string, unknown> {
+function configSemCep(): Record<string, unknown> {
   return {
     localDeliveryFee: 10,
     localDeliveryDays: 1,
@@ -68,6 +71,13 @@ function configBase(): Record<string, unknown> {
     nationalDiscountType: null,
     nationalDiscountValue: 0,
     nationalBenefitScope: "mais_barata",
+  };
+}
+
+function configBase(): Record<string, unknown> {
+  return {
+    originCep: "38500-000",
+    ...configSemCep(),
   };
 }
 
@@ -121,18 +131,23 @@ describe("AdminShippingView: salvar o Frete confirma a entrega da Loja pronta", 
     });
   }
 
-  async function salvar() {
+  function botaoSalvar(): HTMLButtonElement {
     const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Salvar",
-    ) as HTMLButtonElement;
+    ) as HTMLButtonElement | undefined;
     expect(botao).toBeTruthy();
+    return botao as HTMLButtonElement;
+  }
+
+  async function salvar() {
+    const botao = botaoSalvar();
     await act(async () => {
       botao.click();
       await esperarMicrotarefas();
     });
   }
 
-  it("loja nova (falta confirmar): o Salvar leva a confirmação junto, num pedido só", async () => {
+  it("loja nova COM CEP (falta confirmar): o Salvar leva a confirmação junto, num pedido só", async () => {
     estadoDaLoja.atual = { ...configBase(), entregaConfirmada: false };
     await abrir();
     await digitar("frete-nacional-minimo", "200,00");
@@ -142,6 +157,56 @@ describe("AdminShippingView: salvar o Frete confirma a entrega da Loja pronta", 
       nationalShippingMin: 200,
       entregaConfirmada: true,
     });
+    expect(toast.success).toHaveBeenCalledWith("Regras de frete salvas!");
+  });
+
+  it.each([
+    ["ausente", undefined],
+    ["vazio", ""],
+    ["incompleto", "38500-00"],
+  ])(
+    "loja nova SEM CEP completo (%s): o Salvar grava a regra normalmente, mas NÃO envia confirmação",
+    async (_caso, originCep) => {
+      estadoDaLoja.atual = {
+        ...configSemCep(),
+        ...(originCep !== undefined ? { originCep } : {}),
+        entregaConfirmada: false,
+      };
+      await abrir();
+      await digitar("frete-nacional-minimo", "200,00");
+      await salvar();
+      expect(updateConfig).toHaveBeenCalledTimes(1);
+      expect(updateConfig.mock.calls[0]?.[0]).toEqual({
+        nationalShippingMin: 200,
+      });
+      expect(updateConfig.mock.calls[0]?.[0]).not.toHaveProperty(
+        "entregaConfirmada",
+      );
+      expect(toast.success).toHaveBeenCalledWith("Regras de frete salvas!");
+    },
+  );
+
+  it("modo 'Só retirada' sem CEP continua barrando o Salvar mesmo com regra alterada", async () => {
+    estadoDaLoja.atual = {
+      ...configBase(),
+      originCep: "",
+      storeAddress: "Rua das Flores, 10 - Centro",
+      localDeliveryEnabled: false,
+      enabledShippingMethods: ["sedex", "pac", "store-pickup"],
+      entregaConfirmada: false,
+    };
+    await abrir();
+    await digitar("frete-nacional-minimo", "200,00");
+    const botao = botaoSalvar();
+    expect(botao.disabled).toBe(true);
+    expect(hospedeiro.querySelector("header")?.textContent).toContain(
+      "Falta o CEP da loja para vender só com retirada",
+    );
+    await act(async () => {
+      botao.click();
+      await esperarMicrotarefas();
+    });
+    expect(updateConfig).not.toHaveBeenCalled();
   });
 
   it.each([

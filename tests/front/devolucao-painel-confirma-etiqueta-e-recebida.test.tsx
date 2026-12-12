@@ -38,7 +38,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-rev",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-REVER",
   order_id: "o-rev",
   cliente_nome: "João",
@@ -109,7 +109,7 @@ beforeEach(() => {
   });
   respostas.set("devolucao_detalhe", detalheDe());
   respostas.set("admin_devolucao_registrar", {
-    id: "d-rev",
+    id: "00000000-0000-4000-8000-000000000001",
     status: "recebida",
   });
   rpc.mockImplementation((nome: string) =>
@@ -172,7 +172,9 @@ async function abrirFicha() {
   });
   await drenar();
   await clicar(
-    hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-rev"]'),
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
   );
   expect(
     hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
@@ -214,7 +216,7 @@ describe("gerar o código de postagem da devolução — confirmação antes de 
       expect.objectContaining({
         body: expect.objectContaining({
           action: "gerar_devolucao_reversa",
-          devolucao_id: "d-rev",
+          devolucao_id: "00000000-0000-4000-8000-000000000001",
         }),
       }),
     );
@@ -275,7 +277,7 @@ describe("marcar a devolução como recebida — confirmação curta", () => {
       ),
     ).toHaveLength(1);
     expect(rpc).toHaveBeenCalledWith("admin_devolucao_registrar", {
-      p_id: "d-rev",
+      p_id: "00000000-0000-4000-8000-000000000001",
       p_evento: "recebida",
     });
   });

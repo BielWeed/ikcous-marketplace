@@ -125,7 +125,7 @@ describe("AdminCouponFormView — celular com teclado aberto, envio pelo Enter e
     });
   });
 
-  it("desabilita Salvar Cupom quando o cupom em edição não carregou", async () => {
+  it("sem Salvar Cupom quando o cupom em edição não existe: diz não encontrado", async () => {
     estadoCoupons = { coupons: [], loading: false };
     await act(async () => {
       raiz.render(
@@ -135,8 +135,9 @@ describe("AdminCouponFormView — celular com teclado aberto, envio pelo Enter e
       );
     });
 
-    const salvar = botaoSalvar(hospedeiro);
-    expect(salvar).toBeDefined();
-    expect(salvar?.disabled).toBe(true);
+    // Desde a 1.5.312 o link para cupom que não existe mostra a tela de
+    // "não encontrado" (com Voltar) em vez do formulário com Salvar travado.
+    expect(botaoSalvar(hospedeiro)).toBeUndefined();
+    expect(hospedeiro.textContent).toContain("Cupom não encontrado");
   });
 });

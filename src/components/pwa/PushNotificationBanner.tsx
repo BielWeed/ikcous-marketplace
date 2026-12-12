@@ -1,6 +1,7 @@
 import { useStore } from "@/contexts/StoreContext";
 import { useHaCamadaAberta } from "@/hooks/useHaCamadaAberta";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
+import { localStorageSeguro } from "@/lib/armazenamento-seguro";
 import {
   CHAVE_DO_ADIAMENTO_DO_CONVITE,
   adiamentoEstaValendo,
@@ -99,11 +100,17 @@ export function PushNotificationBanner({
     // 2-quinquies. NEM na tela do sino (notifications): ela já traz o cartão
     // "Avisos desligados" com o botão Ligar avisos; o convite flutuante por
     // cima dela repetia o mesmo pedido e cobria a lista.
+    //
+    // 2-sexies. NEM nas telas de entrar / nova senha (auth, login): no link de
+    // recuperação de senha já existe sessão ativa e a tela é "auth"; o convite
+    // flutuante cobria o formulário de definição de senha.
     if (
       currentView === "address-form" ||
       currentView === "account-settings" ||
       currentView === "order-details" ||
-      currentView === "notifications"
+      currentView === "notifications" ||
+      currentView === "auth" ||
+      currentView === "login"
     ) {
       setIsVisible(false);
       return;
@@ -125,7 +132,7 @@ export function PushNotificationBanner({
 
     // 4. Verificar se a cliente dispensou nos ultimos 7 dias
     try {
-      const dismissedUntil = localStorage.getItem(DISMISS_KEY);
+      const dismissedUntil = localStorageSeguro().getItem(DISMISS_KEY);
       if (
         dismissedUntil &&
         adiamentoEstaValendo(Number.parseInt(dismissedUntil, 10), Date.now())
@@ -157,7 +164,7 @@ export function PushNotificationBanner({
     setIsVisible(false);
     try {
       const nextDismiss = Date.now() + DISMISS_DURATION_MS;
-      localStorage.setItem(DISMISS_KEY, nextDismiss.toString());
+      localStorageSeguro().setItem(DISMISS_KEY, nextDismiss.toString());
     } catch {
       // Ignorar erros de storage
     }

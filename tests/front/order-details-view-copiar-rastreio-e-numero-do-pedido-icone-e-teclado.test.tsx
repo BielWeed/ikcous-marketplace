@@ -166,6 +166,18 @@ describe("OrderDetailsView — ícone do botão de copiar o rastreio", () => {
     expect(botaoCopiar()?.querySelector(".lucide-copy")).not.toBeNull();
     expect(botaoCopiar()?.querySelector(".lucide-check")).toBeNull();
   });
+
+  it("expõe aria-label igual ao title no botão só de ícone de copiar rastreio", async () => {
+    await abrir();
+
+    const rotulo = "Copiar código de rastreio";
+    const botao = hospedeiro.querySelector<HTMLButtonElement>(
+      `button[aria-label="${rotulo}"]`,
+    );
+    expect(botao).not.toBeNull();
+    expect(botao?.getAttribute("title")).toBe(rotulo);
+    expect(botao?.getAttribute("aria-label")).toBe(rotulo);
+  });
 });
 
 // A etiqueta "#3884BE" do pedido também copia, e é um botão de teclado:

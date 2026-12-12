@@ -488,6 +488,7 @@ type ContinuacaoDePush = {
   administrador: string;
   logId: string;
   entregues: number;
+  incertos?: number;
 };
 
 function enviarLotePush(mensagem: MensagemPush, tokens: TokenPush[]) {
@@ -495,6 +496,25 @@ function enviarLotePush(mensagem: MensagemPush, tokens: TokenPush[]) {
     supabase.functions.invoke("send-push", { body: { ...mensagem, tokens } }),
     PRAZO_DA_EDGE_DE_ENVIO_DE_PUSH_MS,
   ).catch((error: unknown) => ({ data: null, error }));
+}
+
+function textoDeAvisoDeErroDeLote(
+  incertos: number,
+  naoTentados: number,
+  podeContinuar: boolean,
+): string {
+  const parteIncertos =
+    incertos === 1
+      ? "1 aparelho pode já ter recebido esta campanha"
+      : `${incertos} aparelhos podem já ter recebido esta campanha`;
+  if (podeContinuar && naoTentados > 0) {
+    const parteContinuar =
+      naoTentados === 1
+        ? "Continuar envia só 1 aparelho que nem foi tentado."
+        : `Continuar envia só os ${naoTentados} que nem foram tentados.`;
+    return `${parteIncertos}; ${parteContinuar}`;
+  }
+  return `${parteIncertos} e não sobrou nenhum aparelho sem tentativa; por isso não há como continuar sem repetir o aviso.`;
 }
 
 export const AdminPushView = memo(function AdminPushView({
@@ -635,10 +655,12 @@ export const AdminPushView = memo(function AdminPushView({
   // carregar o histórico" antes mesmo de a resposta chegar.
   const [history, setHistory] = useState<any[] | null>(null);
   const [historyFalhou, setHistoryFalhou] = useState(false);
-  const [targetUserName, setTargetUserName] = useState<{
-    id: string;
-    nome: string | null;
-  } | null>(null);
+  const [targetUserName, setTargetUserName] = useState<
+    | { id: string; status: "encontrado"; nome: string | null }
+    | { id: string; status: "nao_encontrado" }
+    | { id: string; status: "erro" }
+    | null
+  >(null);
   const [destType, setDestType] = useState<string>("home");
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [customPath, setCustomPath] = useState<string>("");
@@ -831,16 +853,33 @@ export const AdminPushView = memo(function AdminPushView({
             PRAZO_DA_CONSULTA_DO_PAINEL_MS,
             () => erroDeConsultaSemResposta(),
           );
-          if (error) throw error;
-          if (!superada) {
+          if (superada) return;
+          if (error) {
+            const codigo =
+              typeof error === "object" && "code" in error
+                ? (error as { code?: unknown }).code
+                : undefined;
             setTargetUserName({
               id: destinatarioValido,
-              nome: data?.full_name ?? null,
+              status: codigo === "PGRST116" ? "nao_encontrado" : "erro",
             });
+            return;
           }
+          if (!data) {
+            setTargetUserName({
+              id: destinatarioValido,
+              status: "nao_encontrado",
+            });
+            return;
+          }
+          setTargetUserName({
+            id: destinatarioValido,
+            status: "encontrado",
+            nome: data.full_name ?? null,
+          });
         } catch {
           if (!superada) {
-            setTargetUserName({ id: destinatarioValido, nome: null });
+            setTargetUserName({ id: destinatarioValido, status: "erro" });
           }
         }
       };
@@ -852,6 +891,13 @@ export const AdminPushView = memo(function AdminPushView({
       superada = true;
     };
   }, [destinatarioValido]);
+
+  const destinatarioAtual =
+    destinatarioValido && targetUserName?.id === destinatarioValido
+      ? targetUserName
+      : null;
+  const destinatarioNaoEncontrado =
+    destinatarioAtual?.status === "nao_encontrado";
 
   const fetchSubscribers = useCallback(async () => {
     // Leituras sobrepostas (montagem, foco, fim de envio): a que COMEÇOU por
@@ -1236,12 +1282,15 @@ export const AdminPushView = memo(function AdminPushView({
       const enviados = resultado.entregues;
       const falharam = resultado.falharam;
       const naoTentados = resultado.naoTentados;
+      const incertos = resultado.incertos;
       const entregues = entreguesAnteriores + enviados;
-      if (resultado.tokensRestantes.length > 0) {
+      const podeContinuar = resultado.tokensRestantes.length > 0;
+      if (podeContinuar) {
         setContinuacao({
           ...lotePendente,
           entregues,
           tokens: resultado.tokensRestantes,
+          incertos,
         });
       }
       const semConfirmacao = Math.min(
@@ -1252,8 +1301,8 @@ export const AdminPushView = memo(function AdminPushView({
         ? `${falharam - semConfirmacao} com falha, ${semConfirmacao} sem confirmação`
         : `${falharam} com falha`;
       setEstadoDaContinuacao(
-        resultado.parouPor === "erro_de_lote"
-          ? `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "pendente" : "pendentes"} após falha em um lote.`
+        resultado.parouPor === "erro_de_lote" && incertos > 0
+          ? `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas}. ${textoDeAvisoDeErroDeLote(incertos, naoTentados, podeContinuar)}`
           : `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "não tentado" : "não tentados"}.`,
       );
 
@@ -1284,6 +1333,10 @@ export const AdminPushView = memo(function AdminPushView({
   };
 
   const handleSend = async () => {
+    if (destinatarioNaoEncontrado) {
+      toast.error("Cliente não encontrado");
+      return;
+    }
     if (isOffline) {
       toast.error("Você está offline", {
         description: "Não é possível enviar notificações push sem conexão.",
@@ -1671,6 +1724,7 @@ export const AdminPushView = memo(function AdminPushView({
         falharam,
         mortos,
         naoTentados,
+        incertos,
         falhas: falhasAgregadas,
         parouPor,
       } = resultadoDosLotes;
@@ -1682,19 +1736,30 @@ export const AdminPushView = memo(function AdminPushView({
 
       // A send-push preserva a ordem dos tokens e para entre lotes. Só
       // oferecemos Continuar quando já houve entrega (`entregues > 0`) e há
-      // tokens restantes exatos, nunca com `entregues === 0`.
-      if (
+      // tokens restantes nunca tentados — nunca com `entregues === 0` e nunca
+      // incluindo o lote incerto que falhou.
+      const podeContinuar =
         envioConfirmado &&
         entregues > 0 &&
-        resultadoDosLotes.tokensRestantes.length > 0
-      ) {
+        resultadoDosLotes.tokensRestantes.length > 0;
+      if (podeContinuar) {
         setContinuacao({
           mensagem: mensagemEnviada,
           tokens: resultadoDosLotes.tokensRestantes,
           administrador: administradorDoEnvio,
           logId: logRow.id,
           entregues,
+          incertos,
         });
+      } else if (
+        envioConfirmado &&
+        entregues > 0 &&
+        parouPor === "erro_de_lote" &&
+        incertos > 0
+      ) {
+        setEstadoDaContinuacao(
+          textoDeAvisoDeErroDeLote(incertos, naoTentados, false),
+        );
       }
 
       let avisoDoHistorico: string | undefined;
@@ -1747,7 +1812,7 @@ export const AdminPushView = memo(function AdminPushView({
               .join(" "),
           },
         );
-      } else if (falharam > 0 || naoTentados > 0) {
+      } else if (falharam > 0 || incertos > 0 || naoTentados > 0) {
         const detalheParcial =
           listaDeFalhas.length > 1 &&
           listaDeFalhas.some(falhaDePushSemConfirmacao)
@@ -1756,18 +1821,22 @@ export const AdminPushView = memo(function AdminPushView({
                 "O aviso sem confirmação ainda pode chegar",
               )
             : detalheDaFalha;
+        const avisoDeParada =
+          parouPor === "erro_de_lote" && incertos > 0
+            ? textoDeAvisoDeErroDeLote(incertos, naoTentados, podeContinuar)
+            : naoTentados > 0
+              ? podeContinuar
+                ? `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Use Continuar para enviar só para quem nem foi tentado; se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
+                : `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
+              : undefined;
         toast.warning(
-          `Envio aceito para ${entregues} de ${entregues + falharam + naoTentados} aparelhos`,
+          `Envio aceito para ${entregues} de ${entregues + falharam + incertos + naoTentados} aparelhos`,
           {
             description:
               [
                 avisoDeAlcanceMenor,
                 detalheParcial,
-                naoTentados > 0
-                  ? parouPor === "erro_de_lote"
-                    ? `${naoTentados} ${naoTentados === 1 ? "dispositivo ficou pendente" : "dispositivos ficaram pendentes"} porque um lote falhou. Use Continuar para enviar o restante sem repetir para quem já recebeu.`
-                    : `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
-                  : undefined,
+                avisoDeParada,
                 avisoDoHistorico,
               ]
                 .filter(Boolean)
@@ -1833,12 +1902,13 @@ export const AdminPushView = memo(function AdminPushView({
             ? "error"
             : entregues === 0
               ? "error"
-              : falharam > 0 || naoTentados > 0
+              : falharam > 0 || incertos > 0 || naoTentados > 0
                 ? "partial"
                 : "success",
           entregues,
           falharam,
           ...(mortos > 0 ? { removidas: mortos } : {}),
+          ...(incertos > 0 ? { incertos } : {}),
           ...(naoTentados > 0 ? { naoTentados } : {}),
           falhas: falhasAgregadas,
           timestamp: new Date().toISOString(),
@@ -1910,7 +1980,9 @@ export const AdminPushView = memo(function AdminPushView({
   // nenhum. Só essa porta abre; todo o resto continua fechado como antes.
   const reachDesconhecido = reachExibido === null;
   const podeGravarAvisoSemPush =
-    Boolean(destinatarioValido) && reachExibido === 0;
+    Boolean(destinatarioValido) &&
+    !destinatarioNaoEncontrado &&
+    reachExibido === 0;
   // O texto ainda tem o marcador do modelo pronto no lugar do código do cupom:
   // enviar mandaria "[CÓDIGO DO SEU CUPOM]" para os clientes.
   const marcadorDoCupomPendente = temMarcadorPendente(
@@ -1920,6 +1992,7 @@ export const AdminPushView = memo(function AdminPushView({
   const botaoEnviarDesabilitado =
     loading ||
     isOffline ||
+    destinatarioNaoEncontrado ||
     marcadorDoCupomPendente ||
     reachDesconhecido ||
     (effectiveReach === 0 && !podeGravarAvisoSemPush);
@@ -2202,21 +2275,34 @@ export const AdminPushView = memo(function AdminPushView({
               {destinatarioValido ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-admin-border-strong bg-admin-card p-4">
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="size-4 text-admin-accent" />
+                    {destinatarioNaoEncontrado ? (
+                      <AlertCircle className="size-4 text-red-400" />
+                    ) : (
+                      <CheckCircle2 className="size-4 text-admin-accent" />
+                    )}
                     <div>
                       <p className="text-[11px] font-black uppercase tracking-wider text-zinc-300 leading-tight">
                         Mensagem para Cliente Específico
                       </p>
-                      <p className="text-xs font-bold text-white mt-0.5">
-                        Cliente:{" "}
-                        {targetUserName?.id === destinatarioValido
-                          ? (targetUserName.nome ??
-                            "Não foi possível carregar o nome. Confira a conexão e abra esta tela de novo.")
-                          : "Carregando..."}
-                      </p>
+                      {destinatarioNaoEncontrado ? (
+                        <p className="mt-0.5 text-xs font-bold text-red-300">
+                          Cliente não encontrado
+                        </p>
+                      ) : (
+                        <p className="text-xs font-bold text-white mt-0.5">
+                          Cliente:{" "}
+                          {destinatarioAtual === null
+                            ? "Carregando..."
+                            : destinatarioAtual.status === "encontrado"
+                              ? destinatarioAtual.nome?.trim() ||
+                                "Sem nome cadastrado"
+                              : "Não foi possível carregar o nome. Confira a conexão e abra esta tela de novo."}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => onNavigate("admin-push")}
                     disabled={isOffline || loading}
                     className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
@@ -2597,7 +2683,9 @@ export const AdminPushView = memo(function AdminPushView({
               >
                 {estadoDaContinuacao ||
                   (lotePendente
-                    ? `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
+                    ? lotePendente.incertos
+                      ? `${lotePendente.incertos === 1 ? "1 aparelho pode já ter recebido" : `${lotePendente.incertos} aparelhos podem já ter recebido`} o aviso “${lotePendente.mensagem.title}”. ${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"}: ${lotePendente.tokens.length}.`
+                      : `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
                     : "")}
               </p>
               {lotePendente && (

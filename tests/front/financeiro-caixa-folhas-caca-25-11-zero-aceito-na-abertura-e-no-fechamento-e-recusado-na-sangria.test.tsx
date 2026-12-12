@@ -91,6 +91,7 @@ afterEach(async () => {
   await act(async () => raiz.unmount());
   hospedeiro.remove();
   localStorage.clear();
+  vi.useRealTimers();
 });
 
 const normalizar = (t: string | null | undefined) =>
@@ -201,8 +202,13 @@ describe("Fechar caixa — zero contado", () => {
   });
 
   it("contar 0,00 é permitido: grava 0 e não mostra recusa", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     await colar("fin-caixa-contado", "0,00");
     await confirmar("Fechar caixa");
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+    });
+    await confirmar("Fechar com falta de R$ 100,00");
     expect(chamadas("fin_caixa_fechar_sessao")).toHaveLength(1);
     expect(chamadas("fin_caixa_fechar_sessao")[0][1]).toMatchObject({
       p_valor_contado: 0,
@@ -226,6 +232,7 @@ describe("Fechar caixa — zero contado", () => {
   });
 
   it("se o servidor falhar com 0,00 contado, a tela mostra o erro do servidor e não a recusa de valor", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     rpc.mockImplementation(async (nome: string) =>
       nome === "fin_caixa_fechar_sessao"
         ? { data: null, error: { message: "falha de rede" } }
@@ -233,6 +240,10 @@ describe("Fechar caixa — zero contado", () => {
     );
     await colar("fin-caixa-contado", "0,00");
     await confirmar("Fechar caixa");
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+    });
+    await confirmar("Fechar com falta de R$ 100,00");
     expect(chamadas("fin_caixa_fechar_sessao")).toHaveLength(1);
     expect(texto()).not.toContain("Conte a gaveta e informe");
   });

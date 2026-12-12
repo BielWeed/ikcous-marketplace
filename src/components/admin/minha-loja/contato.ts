@@ -12,6 +12,7 @@ import { quemVaiReceberSeForOutro } from "@/lib/quem-vai-receber";
 import { situacaoDoPagamentoNaEntrega } from "@/lib/situacao-do-pagamento-na-entrega";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
+import { textoDeUmaLinha } from "@/lib/whatsapp-do-cliente";
 import type { Order } from "@/types";
 
 /** Só os dígitos do que foi digitado ou salvo. */
@@ -72,14 +73,20 @@ const TAMANHO_DO_PREFIXO_DO_LINK = 33;
 export function mensagemMototaxi(order: Order, loja: string): string {
   const c = order.customer;
   const limpar = (campo: string | null | undefined) =>
-    textoSemControlesDeDirecao(campo ?? "");
+    textoDeUmaLinha(textoSemControlesDeDirecao(campo ?? ""));
+  const nomeCliente = limpar(c.name);
   const endereco = [c.address, c.number, c.complement]
     .map(limpar)
     .filter(Boolean)
     .join(", ");
   const referencia = limpar(c.reference);
   const cep = limpar(c.cep);
-  const quemRecebe = quemVaiReceberSeForOutro(c.name, c.recipientName);
+  // Os dois nomes entram já limpos: um controle invisível no meio não pode fazer
+  // a própria cliente passar por "outra pessoa", e o que sai já é uma linha só.
+  const quemRecebe = quemVaiReceberSeForOutro(
+    nomeCliente,
+    limpar(c.recipientName),
+  );
   // "Deixar na portaria", "campainha estragada": o que a cliente escreveu no
   // checkout. `order.notes` e o mesmo campo que a ficha mostra como
   // "Observacoes do pedido": o checkout cola ali a observacao, as escolhas de
@@ -111,7 +118,7 @@ export function mensagemMototaxi(order: Order, loja: string): string {
             : "Pagamento pelo app pendente — não cobrar na entrega";
   const dadosDaEntrega = [
     `Entrega — Pedido #${numeroDoPedido(order.id)}`,
-    `Cliente: ${c.name}`,
+    `Cliente: ${nomeCliente}`,
     // Compra para presente/portaria: quem recebe na porta e outra pessoa, e o
     // mototaxi precisa do nome dela (a ficha do painel ja mostra "Recebe: X").
     quemRecebe ? `Quem recebe: ${quemRecebe}` : "",
@@ -128,8 +135,8 @@ export function mensagemMototaxi(order: Order, loja: string): string {
   ].filter(Boolean);
   const linhaDaNota = (nota: string) =>
     nota ? `Observações do pedido: ${nota}` : "";
-  const itens = order.items.map((i) => `${i.quantity}× ${i.name}`);
-  const linhaDaLoja = `Loja: ${loja}`;
+  const itens = order.items.map((i) => `${i.quantity}× ${limpar(i.name)}`);
+  const linhaDaLoja = `Loja: ${limpar(loja)}`;
   const juntar = (...linhas: string[]) => linhas.filter(Boolean).join("\n");
   // Reserve o prefixo inteiro do link e o maior número brasileiro com DDI:
   // 33 caracteres (esquema, endereço do WhatsApp, 55 + DDD + 9 dígitos e "?text=").
@@ -138,7 +145,7 @@ export function mensagemMototaxi(order: Order, loja: string): string {
   const completa = juntar(
     ...dadosDaEntrega,
     linhaDaNota(observacao),
-    `Itens: ${itens.join("; ")}`,
+    itens.length > 0 ? `Itens: ${itens.join("; ")}` : "",
     pagamento,
     linhaDaLoja,
   );

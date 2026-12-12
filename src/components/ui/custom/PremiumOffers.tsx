@@ -13,12 +13,12 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import type { LayoutDeOfertas } from "@/lib/layout-de-ofertas";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { miniaturaDeCompra } from "@/lib/miniatura-de-compra";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn, formatCurrency } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
 import type { Product } from "@/types";
-import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/utils/avisos-do-lojista";
 import { triggerFlyingCartAnimation } from "@/utils/cartAnimation";
 import { haptic } from "@/utils/haptic";
 import useEmblaCarousel from "embla-carousel-react";

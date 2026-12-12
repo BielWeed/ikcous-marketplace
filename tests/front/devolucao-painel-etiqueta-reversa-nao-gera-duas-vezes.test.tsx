@@ -25,7 +25,7 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("sonner", () => ({ toast }));
 
 const APROVADA = {
-  id: "dev-etiqueta",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV-ETIQUETA",
   order_id: "pedido-etiqueta",
   tipo: "arrependimento",
@@ -69,7 +69,10 @@ let ficha: ReturnType<typeof useDevolucaoAdmin>;
 const aoMudar = vi.fn();
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-etiqueta", aoMudar);
+  const lida = useDevolucaoAdmin(
+    "00000000-0000-4000-8000-000000000001",
+    aoMudar,
+  );
   useEffect(() => {
     ficha = lida;
   });
@@ -113,7 +116,7 @@ it("dois toques no mesmo instante compram só uma etiqueta e liberam a ficha ao 
     expect(invoke).toHaveBeenCalledWith("melhor-envio-etiqueta", {
       body: {
         action: "gerar_devolucao_reversa",
-        devolucao_id: "dev-etiqueta",
+        devolucao_id: "00000000-0000-4000-8000-000000000001",
       },
     });
     await expect(segunda).resolves.toBe(false);
@@ -144,7 +147,7 @@ it("dois toques no mesmo instante compram só uma etiqueta e liberam a ficha ao 
   expect(ficha.emVoo).toBeNull();
   expect(ficha.detalhe?.codigo_postagem).toBe("PX999BR");
   expect(rpc).toHaveBeenLastCalledWith("devolucao_detalhe", {
-    p_id: "dev-etiqueta",
+    p_id: "00000000-0000-4000-8000-000000000001",
   });
   expect(aoMudar).toHaveBeenCalledTimes(1);
   expect(toast.success).toHaveBeenCalledTimes(1);

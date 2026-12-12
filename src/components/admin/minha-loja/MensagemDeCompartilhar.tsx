@@ -2,7 +2,7 @@ import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { Label } from "@/components/ui/label";
 import { useStore } from "@/contexts/StoreContext";
 import { iniciaisDaLoja } from "@/lib/iniciais-da-loja";
-import { normalizeText } from "@/lib/utils";
+import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
 import {
   Check,
   Copy,
@@ -285,14 +285,14 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
   );
 
   const modelosFiltrados = useMemo(() => {
-    // Sem acento, sem caixa e sem espaço no fim: o teclado do celular põe um
+    // Sem acento, sem caixa e sem espaço extra: o teclado do celular põe um
     // espaço ao aceitar a sugestão, e "classico" tem de achar "Clássico".
-    const termo = normalizeText(busca);
+    const termo = normalizarParaBusca(busca);
     return PRESETS.filter(
       (modelo) =>
-        normalizeText(modelo.name).includes(termo) ||
-        normalizeText(modelo.description).includes(termo) ||
-        normalizeText(modelo.text).includes(termo),
+        normalizarParaBusca(modelo.name).includes(termo) ||
+        normalizarParaBusca(modelo.description).includes(termo) ||
+        normalizarParaBusca(modelo.text).includes(termo),
     );
   }, [busca]);
 

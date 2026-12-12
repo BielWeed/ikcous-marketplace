@@ -20,6 +20,7 @@ import {
 } from "@/lib/estrategias-de-frete";
 import { soFotosReais } from "@/lib/foto-do-produto";
 import { imagemRedimensionada } from "@/lib/imageUrl";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { textoEstoqueBaixo } from "@/lib/texto-estoque-baixo";
@@ -935,7 +936,7 @@ export const ProductCard = memo(function ProductCard({
                     "flex items-center gap-1",
                     semEstoqueNoCard
                       ? "font-semibold text-red-700 dark:text-red-400"
-                      : estoqueAnunciado <= 5
+                      : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                         ? "font-semibold text-amber-700 dark:text-amber-400"
                         : "text-muted-foreground",
                   )}
@@ -946,14 +947,14 @@ export const ProductCard = memo(function ProductCard({
                       "size-1.5 shrink-0 rounded-full",
                       semEstoqueNoCard
                         ? "bg-red-600"
-                        : estoqueAnunciado <= 5
+                        : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                           ? "bg-amber-500"
                           : "bg-emerald-600",
                     )}
                   />
                   {semEstoqueNoCard
                     ? "Sem estoque"
-                    : estoqueAnunciado <= 5
+                    : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                       ? estoqueAnunciado === 1
                         ? "Resta 1"
                         : `Restam ${estoqueAnunciado}`
@@ -1159,7 +1160,7 @@ export const ProductCard = memo(function ProductCard({
                       showRating ? "w-1 h-1" : "w-1.5 h-1.5",
                       seloEsgotado
                         ? "bg-zinc-400"
-                        : estoqueAnunciado <= 5
+                        : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                           ? "bg-rose-500"
                           : "bg-emerald-500",
                     )}
@@ -1168,21 +1169,21 @@ export const ProductCard = memo(function ProductCard({
                     data-vitrine-estoque={
                       seloEsgotado
                         ? "esgotado"
-                        : estoqueAnunciado <= 5
+                        : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                           ? "baixo"
                           : "normal"
                     }
                     className={
                       seloEsgotado
                         ? "text-zinc-500"
-                        : estoqueAnunciado <= 5
+                        : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                           ? "text-rose-600"
                           : "text-emerald-700"
                     }
                   >
                     {seloEsgotado
                       ? "Esgotado"
-                      : estoqueAnunciado <= 5
+                      : estoqueAnunciado <= LIMIAR_PADRAO_DE_ESTOQUE
                         ? textoEstoqueBaixo(estoqueAnunciado)
                         : `Estoque: ${estoqueAnunciado}`}
                   </span>

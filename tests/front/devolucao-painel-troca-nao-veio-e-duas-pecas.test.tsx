@@ -65,7 +65,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV261129-TROCA2",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -155,7 +155,7 @@ const variacao = (id: string, value: string, estoque: number) => ({
 });
 
 const CONCLUIDA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   status: "concluida",
   resolucao: "troca",
   valor_reembolso: null,
@@ -286,7 +286,11 @@ async function clicar(el: HTMLElement | null | undefined) {
 
 async function abrirConclusao() {
   await montar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
   await clicar(botao("Concluir"));
 }
 

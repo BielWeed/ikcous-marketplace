@@ -230,12 +230,38 @@ const LITERAIS_DO_ITEM_SEM_FOTO = new Set([
   "size-6",
 ]);
 
+// 1.5.312 (lote 346): a pergunta "Finalizar o pedido?" da ficha é um painel
+// novo da janela de confirmação; os seis literais dele estão fora da lista de 189.
+// Alguns repetem texto de literais que já estavam na lista; por isso sai o
+// bloco inteiro de seis, achado em sequência, e não cada texto separado.
+const LITERAIS_DA_PERGUNTA_DE_FINALIZAR = [
+  "min-w-0",
+  "text-lg font-bold tracking-tight text-white [overflow-wrap:anywhere]",
+  "text-xs text-zinc-400",
+  "mt-4 gap-2",
+  "min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white",
+  "min-h-11 rounded-xl border-0 bg-foreground px-4 py-2 text-xs font-bold text-background hover:opacity-90 aria-disabled:opacity-60",
+];
+
+function semAPerguntaDeFinalizar(literais: string[]): string[] {
+  // Os seis literais do painel novo vêm juntos e na ordem do JSX.
+  const bloco = LITERAIS_DA_PERGUNTA_DE_FINALIZAR;
+  const inicio = literais.findIndex((_, i) =>
+    bloco.every((literal, j) => literais[i + j] === literal),
+  );
+  if (inicio < 0) return literais;
+  return [
+    ...literais.slice(0, inicio),
+    ...literais.slice(inicio + bloco.length),
+  ];
+}
+
 function conferirPreservacao(texto: string) {
   // Este parágrafo condicional é novo: não existia na lista de 180 literais.
   // A lista original continua protegida pelo mesmo hash, sem mudar a base.
   const classeDoAvisoDeRastreio =
     "mx-auto w-full max-w-[600px] px-4 pb-3 text-xs text-zinc-400 xl:max-w-none xl:px-6";
-  const lista = literaisDeClasse(analisar(texto))
+  const lista = semAPerguntaDeFinalizar(literaisDeClasse(analisar(texto)))
     .filter(
       // A proteção do rótulo vencido só atua no papel, não na tela móvel.
       (literal) =>

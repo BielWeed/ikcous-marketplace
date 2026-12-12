@@ -72,19 +72,29 @@ vi.mock("@/lib/supabase", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const CLIENTE_A = "00000000-0000-4000-8000-00000000000a";
+const CLIENTE_B = "00000000-0000-4000-8000-00000000000b";
+
+function tagDoCliente(id: string): string {
+  if (id === CLIENTE_A) return "A";
+  if (id === CLIENTE_B) return "B";
+  return id;
+}
+
 function ficha(id: string): Resultado {
+  const tag = tagDoCliente(id);
   return {
     data: {
       profile: {
         id,
-        full_name: `Cliente ${id}`,
+        full_name: `Cliente ${tag}`,
         role: "customer",
         created_at: "2026-02-07T00:00:00Z",
       },
       orders: [],
       addresses: [],
       cart_items: [
-        { id: `linha-${id}`, product_id: `produto-${id}`, quantity: 1 },
+        { id: `linha-${tag}`, product_id: `produto-${tag}`, quantity: 1 },
       ],
     },
     error: null,
@@ -92,24 +102,26 @@ function ficha(id: string): Resultado {
 }
 
 function produtos(id: string): Resultado {
+  const tag = tagDoCliente(id);
   return {
-    data: [{ id: `produto-${id}`, nome: `Produto ${id}`, preco_venda: 10 }],
+    data: [{ id: `produto-${tag}`, nome: `Produto ${tag}`, preco_venda: 10 }],
     error: null,
   };
 }
 
 function voz(tabela: string, id: string): Resultado {
+  const tag = tagDoCliente(id);
   const base = {
-    id: `${tabela}-${id}`,
-    product_id: `produto-${id}`,
-    product: { nome: `Produto ${id}` },
+    id: `${tabela}-${tag}`,
+    product_id: `produto-${tag}`,
+    product: { nome: `Produto ${tag}` },
     created_at: "2026-10-01T00:00:00Z",
   };
   return {
     data: [
       tabela === "reviews"
-        ? { ...base, rating: 5, comment: `Avaliação ${id}` }
-        : { ...base, question: `Pergunta ${id}`, answers: [] },
+        ? { ...base, rating: 5, comment: `Avaliação ${tag}` }
+        : { ...base, question: `Pergunta ${tag}`, answers: [] },
     ],
     error: null,
   };
@@ -135,7 +147,7 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
     consultaA = adiar();
     consultaB = adiar();
     mocks.rpc.mockImplementation((_nome, { p_user_id }) =>
-      p_user_id === "A" ? consultaA.promessa : consultaB.promessa,
+      p_user_id === CLIENTE_A ? consultaA.promessa : consultaB.promessa,
     );
     mocks.produtos.mockImplementation((ids: string[]) =>
       Promise.resolve(produtos(ids[0].replace("produto-", ""))),
@@ -161,14 +173,14 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
     async (etapa) => {
       vi.useFakeTimers();
       try {
-        await renderizar("A");
+        await renderizar(CLIENTE_A);
         if (etapa === "produtos") {
           mocks.produtos.mockImplementation(() => new Promise(() => undefined));
-          await resolver(consultaA, ficha("A"));
+          await resolver(consultaA, ficha(CLIENTE_A));
         }
         await act(async () => vi.advanceTimersByTimeAsync(20_000));
         expect(texto()).toContain("Tentar novamente");
-        mocks.rpc.mockResolvedValue(ficha("A"));
+        mocks.rpc.mockResolvedValue(ficha(CLIENTE_A));
         mocks.produtos.mockResolvedValue(produtos("A"));
         const tentar = [...hospedeiro.querySelectorAll("button")].find(
           (botao) => botao.textContent?.includes("Tentar novamente"),
@@ -227,10 +239,10 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
   }
 
   async function responderBantesDeA() {
-    await renderizar("A");
-    await renderizar("B");
-    await resolver(consultaB, ficha("B"));
-    await resolver(consultaA, ficha("A"));
+    await renderizar(CLIENTE_A);
+    await renderizar(CLIENTE_B);
+    await resolver(consultaB, ficha(CLIENTE_B));
+    await resolver(consultaA, ficha(CLIENTE_A));
     await abrirAba("Carrinho");
   }
 
@@ -245,8 +257,8 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
 
   it("limpa somente o carrinho do cliente que está exibido", async () => {
     await responderBantesDeA();
-    const idExibido = texto().includes("Cliente A") ? "A" : "B";
-    expect(texto()).toContain(`Cliente ${idExibido}`);
+    const idExibido = texto().includes("Cliente A") ? CLIENTE_A : CLIENTE_B;
+    expect(texto()).toContain(`Cliente ${tagDoCliente(idExibido)}`);
 
     await confirmarLimpeza();
 
@@ -283,13 +295,13 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
   });
 
   it("esconde os dados de A e fecha sua confirmação enquanto B carrega", async () => {
-    await renderizar("A");
-    await resolver(consultaA, ficha("A"));
+    await renderizar(CLIENTE_A);
+    await resolver(consultaA, ficha(CLIENTE_A));
     await abrirAba("Carrinho");
     await act(async () => botaoLimpar().click());
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
 
-    await renderizar("B");
+    await renderizar(CLIENTE_B);
 
     expect(texto()).not.toContain("Cliente A");
     expect(texto()).not.toContain("Produto A");
@@ -304,15 +316,15 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
   });
 
   it("não encerra o carregamento de B quando a consulta de A termina", async () => {
-    await renderizar("A");
-    await renderizar("B");
-    await resolver(consultaA, ficha("A"));
+    await renderizar(CLIENTE_A);
+    await renderizar(CLIENTE_B);
+    await resolver(consultaA, ficha(CLIENTE_A));
 
     expect(texto()).not.toContain("Cliente A");
     expect(texto()).not.toContain("Usuário Não-Nomeado");
     expect(hospedeiro.querySelector('[role="tab"]')).toBeNull();
 
-    await resolver(consultaB, ficha("B"));
+    await resolver(consultaB, ficha(CLIENTE_B));
     expect(texto()).toContain("Cliente B");
   });
 
@@ -323,11 +335,11 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
         ? produtosA.promessa
         : Promise.resolve(produtos("B")),
     );
-    await renderizar("A");
-    await resolver(consultaA, ficha("A"));
+    await renderizar(CLIENTE_A);
+    await resolver(consultaA, ficha(CLIENTE_A));
     expect(mocks.produtos).toHaveBeenCalledWith(["produto-A"]);
-    await renderizar("B");
-    await resolver(consultaB, ficha("B"));
+    await renderizar(CLIENTE_B);
+    await resolver(consultaB, ficha(CLIENTE_B));
     await resolver(produtosA, produtos("A"));
     await abrirAba("Carrinho");
 
@@ -337,9 +349,9 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
   });
 
   it("falha tardia de A não troca a ficha válida de B por erro", async () => {
-    await renderizar("A");
-    await renderizar("B");
-    await resolver(consultaB, ficha("B"));
+    await renderizar(CLIENTE_A);
+    await renderizar(CLIENTE_B);
+    await resolver(consultaB, ficha(CLIENTE_B));
     await resolver(consultaA, { data: null, error: { message: "Falha de A" } });
 
     expect(texto()).toContain("Cliente B");
@@ -352,15 +364,15 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
     const reviewsA = adiar();
     const questionsA = adiar();
     mocks.voz.mockImplementation((tabela: string, id: string) =>
-      id === "A"
+      id === CLIENTE_A
         ? tabela === "reviews"
           ? reviewsA.promessa
           : questionsA.promessa
         : Promise.resolve(voz(tabela, id)),
     );
-    await renderizar("A");
-    await renderizar("B");
-    await resolver(consultaB, ficha("B"));
+    await renderizar(CLIENTE_A);
+    await renderizar(CLIENTE_B);
+    await resolver(consultaB, ficha(CLIENTE_B));
     await resolver(reviewsA, voz("reviews", "A"));
     await resolver(questionsA, voz("questions", "A"));
     await abrirAba("Voz");
@@ -374,11 +386,11 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
   it("falha tardia da voz de A não apaga avaliações e perguntas de B", async () => {
     const vozA = adiar();
     mocks.voz.mockImplementation((tabela: string, id: string) =>
-      id === "A" ? vozA.promessa : Promise.resolve(voz(tabela, id)),
+      id === CLIENTE_A ? vozA.promessa : Promise.resolve(voz(tabela, id)),
     );
-    await renderizar("A");
-    await renderizar("B");
-    await resolver(consultaB, ficha("B"));
+    await renderizar(CLIENTE_A);
+    await renderizar(CLIENTE_B);
+    await resolver(consultaB, ficha(CLIENTE_B));
     await resolver(vozA, {
       data: null,
       error: { message: "Falha da voz de A" },
@@ -395,8 +407,8 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
     async (acao) => {
       const limpezaA = adiar();
       mocks.apagar.mockReturnValue(limpezaA.promessa);
-      await renderizar("A");
-      await resolver(consultaA, ficha("A"));
+      await renderizar(CLIENTE_A);
+      await resolver(consultaA, ficha(CLIENTE_A));
       await abrirAba("Carrinho");
       if (acao === "limpeza") {
         await confirmarLimpeza();
@@ -414,9 +426,9 @@ describe("ficha do cliente — respostas pertencem ao usuário atual", () => {
         expect(confirmar).toBeDefined();
         await act(async () => confirmar!.click());
       }
-      expect(mocks.filtro).toHaveBeenCalledWith("user_id", "A");
-      await renderizar("B");
-      await resolver(consultaB, ficha("B"));
+      expect(mocks.filtro).toHaveBeenCalledWith("user_id", CLIENTE_A);
+      await renderizar(CLIENTE_B);
+      await resolver(consultaB, ficha(CLIENTE_B));
       await resolver(limpezaA, { data: [{ id: "linha-A" }], error: null });
 
       expect(mocks.rpc).toHaveBeenCalledTimes(2);

@@ -264,9 +264,10 @@ it("a leitura segue status, identificação, cliente/produto, total/pagamento e 
     "20,00",
     "Avançar → Em Separação",
   ];
-  expect(trechos.map((t) => texto.indexOf(t))).toEqual(
-    [...trechos.map((t) => texto.indexOf(t))].sort((a, b) => a - b),
-  );
+  const posicoes = trechos.map((t) => texto.indexOf(t));
+  expect(
+    posicoes.every((p, i) => p >= 0 && (i === 0 || p > posicoes[i - 1])),
+  ).toBe(true);
   const abrir = host.querySelector("button[data-abrir-pedido]");
   expect(abrir?.getAttribute("aria-label")).toContain(
     "Ver detalhes do pedido #ABC123",
@@ -285,12 +286,22 @@ it.each([
 ] as const)(
   "pedido pago em $de: avançar pede $para, com $de como origem",
   async ({ de, para }) => {
+    if (para === "delivered") {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    }
     montar(pedido({ status: de, paymentStatus: "pago" }));
     const principal = [...host.querySelectorAll("button")].find((b) =>
       b.textContent?.trim().startsWith("Avançar →"),
     );
     expect(principal, "botão Avançar do cartão").toBeTruthy();
     await act(async () => principal!.click());
+    if (para === "delivered") {
+      expect(avancar).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      await clicar("Sim, finalizar");
+    }
     expect(avancar).toHaveBeenCalledTimes(1);
     expect(avancar).toHaveBeenCalledWith("pedido-abc123", para, de);
   },

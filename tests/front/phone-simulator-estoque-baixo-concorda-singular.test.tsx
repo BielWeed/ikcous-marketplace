@@ -82,5 +82,44 @@ describe("PhoneSimulator — aviso de estoque baixo igual ao da loja", () => {
       await montar("3", modo);
       expect(document.body.textContent).toContain("Restam apenas 3!");
     });
+
+    it(`${modo}, 5 unidades (borda do limiar): avisa 'Restam apenas 5!'`, async () => {
+      await montar("5", modo);
+      expect(document.body.textContent).toContain("Restam apenas 5!");
+      expect(document.body.textContent).not.toContain("Em estoque");
+      if (modo === "card") {
+        const selo = [...document.body.querySelectorAll("div")].find(
+          (el) =>
+            el.textContent?.includes("Restam apenas 5!") &&
+            el.classList.contains("text-amber-700"),
+        );
+        expect(selo).toBeDefined();
+      } else {
+        const caixa = [...document.body.querySelectorAll("div")].find(
+          (el) =>
+            el.textContent?.includes("Restam apenas 5!") &&
+            el.classList.contains("bg-red-50") &&
+            el.classList.contains("text-red-600"),
+        );
+        expect(caixa).toBeDefined();
+      }
+    });
+
+    it(`${modo}, 6 unidades (acima do limiar): não avisa 'Restam apenas'`, async () => {
+      await montar("6", modo);
+      expect(document.body.textContent).not.toContain("Restam apenas");
+      if (modo === "card") {
+        expect(document.body.textContent).not.toContain("Esgotado");
+      } else {
+        expect(document.body.textContent).toContain("Em estoque (6 un.)");
+        const caixa = [...document.body.querySelectorAll("div")].find(
+          (el) =>
+            el.textContent?.includes("Em estoque (6 un.)") &&
+            el.classList.contains("bg-green-50") &&
+            el.classList.contains("text-green-600"),
+        );
+        expect(caixa).toBeDefined();
+      }
+    });
   }
 });

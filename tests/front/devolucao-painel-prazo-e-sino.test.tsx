@@ -49,7 +49,7 @@ function pendurada() {
 }
 
 const RECEBIDA = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -96,7 +96,7 @@ const CONCLUIDA = {
 };
 
 const CONCLUSAO_COM_REEMBOLSO = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   status: "concluida",
   resolucao: "reembolso",
   valor_reembolso: 100,
@@ -126,7 +126,10 @@ const aoMudar = vi.fn();
 const sino = vi.fn();
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-a", aoMudar);
+  const lida = useDevolucaoAdmin(
+    "00000000-0000-4000-8000-00000000000a",
+    aoMudar,
+  );
   useEffect(() => {
     ficha = lida;
   });
@@ -231,7 +234,10 @@ describe("prazo das ações da ficha de devolução", () => {
       // A resposta que chega TARDE não vira aviso de sucesso nem mexe na ficha.
       await act(async () => {
         parada.resolver({
-          data: { id: "dev-a", status: "recusada" },
+          data: {
+            id: "00000000-0000-4000-8000-00000000000a",
+            status: "recusada",
+          },
           error: null,
         });
         await Promise.resolve();
@@ -403,7 +409,7 @@ describe("sino do painel depois de decidir uma devolução", () => {
     servidor.detalhe = SOLICITADA;
     await act(async () => ficha.recarregar());
     servidor.respostas.set("admin_devolucao_decidir", {
-      data: { id: "dev-a", status: "aprovada" },
+      data: { id: "00000000-0000-4000-8000-00000000000a", status: "aprovada" },
       error: null,
     });
     servidor.detalhe = APROVADA;

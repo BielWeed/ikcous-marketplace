@@ -122,6 +122,21 @@ function soOsQueExistem(
     : [...escolhidos];
 }
 
+/**
+ * Gera um código `custom_<ms>` único para uma abertura de "Nova vitrine",
+ * sem repetir o anterior nem colidir com alguma vitrine já gravada.
+ */
+function gerarCodigoDeVitrine(
+  secoes: readonly SecaoDaHome[],
+  ultimoNumero: number,
+): { codigo: string; numero: number } {
+  let numero = Math.max(Date.now(), ultimoNumero + 1);
+  while (secoes.some((s) => s.id === `custom_${numero}`)) {
+    numero += 1;
+  }
+  return { codigo: `custom_${numero}`, numero };
+}
+
 export const AdminCarouselsView = memo(function AdminCarouselsView({
   onNavigate: _onNavigate,
   onSetDirty,
@@ -180,6 +195,8 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   const foco = useFocoAposExcluir();
   const gatilhoDaNovaVitrine = useRef<HTMLButtonElement | null>(null);
   const gatilhoDaEdicao = useRef<HTMLButtonElement | null>(null);
+  const codigoDaNovaVitrineRef = useRef<string | null>(null);
+  const ultimoNumeroDeVitrineRef = useRef(0);
 
   const abrirEdicao = useCallback((id: string, gatilho: HTMLButtonElement) => {
     gatilhoDaEdicao.current = gatilho;
@@ -523,8 +540,33 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     }
   };
 
+  const proximoCodigoDeVitrine = () => {
+    const { codigo, numero } = gerarCodigoDeVitrine(
+      homeSections,
+      ultimoNumeroDeVitrineRef.current,
+    );
+    ultimoNumeroDeVitrineRef.current = numero;
+    return codigo;
+  };
+
+  const abrirNovaVitrine = (gatilho: HTMLButtonElement) => {
+    gatilhoDaNovaVitrine.current = gatilho;
+    codigoDaNovaVitrineRef.current = proximoCodigoDeVitrine();
+    setShowAddVitrineModal(true);
+  };
+
   const handleAddCustomVitrine = async () => {
     if (gravacaoEmAndamentoRef.current || configFalhou) return;
+    const newId = codigoDaNovaVitrineRef.current ?? proximoCodigoDeVitrine();
+    codigoDaNovaVitrineRef.current = newId;
+    // Resposta perdida: o servidor já aceitou na tentativa anterior e a
+    // releitura trouxe esta vitrine. Fecha sem gravar uma cópia.
+    if (homeSections.some((s) => s.id === newId)) {
+      codigoDaNovaVitrineRef.current = null;
+      setNewVitrineTitle("");
+      setShowAddVitrineModal(false);
+      return;
+    }
     if (!nomeTemConteudoVisivel(newVitrineTitle)) {
       toast.error("Informe um título para a vitrine");
       return;
@@ -534,7 +576,6 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
       return;
     }
 
-    const newId = `custom_${Date.now()}`;
     const newSection = {
       id: newId,
       title: newVitrineTitle.trim(),
@@ -552,6 +593,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     const salvou = await handleUpdateHomeSections(updated, true);
     setCriandoVitrine(false);
     if (!salvou) return;
+    codigoDaNovaVitrineRef.current = null;
     setNewVitrineTitle("");
     setShowAddVitrineModal(false);
   };
@@ -956,10 +998,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           <button
             type="button"
             data-ajuste-vitrine-novo=""
-            onClick={(evento) => {
-              gatilhoDaNovaVitrine.current = evento.currentTarget;
-              setShowAddVitrineModal(true);
-            }}
+            onClick={(evento) => abrirNovaVitrine(evento.currentTarget)}
             disabled={salvandoVitrines || configFalhou}
             className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-foreground px-6 text-[14.5px] font-extrabold text-background transition-all hover:opacity-90 active:scale-[0.99] disabled:opacity-60 sm:h-auto sm:w-56"
           >

@@ -582,26 +582,41 @@ describe("OrderDetail (ficha do pedido) — pergunta se recebeu ao avançar para
     expect(onStatusChangeMock).not.toHaveBeenCalled();
   });
 
-  it("caso 5: pedido de pagamento ONLINE — avançar para 'delivered' NÃO abre a caixinha (comportamento antigo preservado)", async () => {
-    const order = pedidoFake({
-      id: "ped-5",
-      status: "shipping",
-      paymentMethod: "online",
-      pagamentoRecebidoEm: null,
-    });
-    await renderizar(order);
+  it("caso 5: pedido de pagamento ONLINE — avançar para 'delivered' NÃO abre a caixinha de recebimento (abre só a confirmação de finalizar)", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const order = pedidoFake({
+        id: "ped-5",
+        status: "shipping",
+        paymentMethod: "online",
+        pagamentoRecebidoEm: null,
+      });
+      await renderizar(order);
 
-    await clicarAvancar();
+      await clicarAvancar();
 
-    // Âncora positiva: a página desenhou de verdade.
-    expect(hospedeiro.textContent).toContain("Pedido");
-    expect(hospedeiro.textContent).not.toMatch(/Recebeu/i);
-    expect(onStatusChangeMock).toHaveBeenCalledWith(
-      "ped-5",
-      "delivered",
-      "shipping",
-    );
-    expect(onRegistrarPagamentoMock).not.toHaveBeenCalled();
+      // Âncora positiva: a página desenhou de verdade.
+      expect(hospedeiro.textContent).toContain("Pedido");
+      expect(hospedeiro.textContent).not.toMatch(/Recebeu/i);
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      const confirmar = botaoComTexto(hospedeiro, "Sim, finalizar");
+      expect(confirmar).toBeTruthy();
+      await act(async () => {
+        confirmar!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onStatusChangeMock).toHaveBeenCalledWith(
+        "ped-5",
+        "delivered",
+        "shipping",
+      );
+      expect(onRegistrarPagamentoMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("caso 6: ficha de pedido já entregue e já recebido — mostra 'Desfazer', e clicar chama registrarPagamento(id, false)", async () => {

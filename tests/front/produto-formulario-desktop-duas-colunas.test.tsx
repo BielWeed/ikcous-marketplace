@@ -244,6 +244,8 @@ it.each([false, true])(
 // Exclui os modais de variante/ajuda fora desse bloco.
 // Congelada aqui para funcionar também no CI sem Git/histórico disponível.
 const CLASSES_CELULAR_DO_BLOCO_BASE = [
+  // 12/12/2026 (1.5.312): 4 literais novos no resumo de preco (dica do desconto por opcao,
+  // so acrescimos); nenhum literal antigo mudou.
   "produto-formulario pb-admin relative h-auto min-h-full overflow-x-clip text-white",
   "h-0",
   "produto-topo sticky top-0 z-30 bg-admin-bg/95 px-5 backdrop-blur-md",
@@ -427,7 +429,11 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "text-xl font-bold tabular-nums",
   "text-sm tabular-nums text-zinc-500 line-through",
   "rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300",
+  "mt-2 block break-words text-[11px] font-bold leading-tight",
+  "text-amber-400",
+  "text-zinc-400",
   "ml-1 block text-[11px] font-bold leading-tight text-amber-400",
+  "ml-1 block break-words text-[11px] font-bold leading-tight text-amber-400",
   "col-span-2 mt-4 flex items-center gap-4 rounded-[20px] border border-admin-border bg-admin-raised p-3",
   "h-20 w-16 shrink-0 rounded-xl object-cover",
   "flex h-20 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-zinc-800 text-[11px] text-zinc-300",
@@ -600,7 +606,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
 // depois de conferir que ele reproduz o bee74195… da base (LOTE-768): só
 // mudaram "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
 const SHA256_CLASSES_CELULAR_BASE =
-  "b12a0129904754ee227ebea0380dd776aeea1520e9974639f53de1b89fae707a";
+  "1cde8227ea9c159f3b6750e6c321bfb1a4f4a717e42a22c7f908d78e208d8289";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",

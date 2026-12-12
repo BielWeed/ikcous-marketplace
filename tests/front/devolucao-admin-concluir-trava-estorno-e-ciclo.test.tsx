@@ -117,7 +117,7 @@ function linhaDaLista(id: string) {
 }
 
 const CONCLUSAO_COM_ESTORNO = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   status: "concluida",
   resolucao: "reembolso",
   valor_reembolso: 120,
@@ -196,7 +196,10 @@ describe("useDevolucaoAdmin — trava ponta-a-ponta de concluir + estorno", () =
       if (nome === "devolucao_detalhe") {
         leituras += 1;
         if (leituras === 1) {
-          return Promise.resolve({ data: detalheDe("dev-a"), error: null });
+          return Promise.resolve({
+            data: detalheDe("00000000-0000-4000-8000-00000000000a"),
+            error: null,
+          });
         }
         if (leituras === 2) return primeiraReleitura.promessa;
         return segundaReleitura.promessa;
@@ -208,9 +211,11 @@ describe("useDevolucaoAdmin — trava ponta-a-ponta de concluir + estorno", () =
     });
     invoke.mockReturnValueOnce(estorno.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
-    expect(ficha.detalhe?.id).toBe("dev-a");
+    expect(ficha.detalhe?.id).toBe("00000000-0000-4000-8000-00000000000a");
 
     let promessaConclusao!: ReturnType<typeof ficha.concluir>;
     act(() => {
@@ -231,7 +236,7 @@ describe("useDevolucaoAdmin — trava ponta-a-ponta de concluir + estorno", () =
     // Resolve a 1ª releitura: a edge é acionada, mas `emVoo` CONTINUA travado!
     await act(async () => {
       primeiraReleitura.resolver({
-        data: detalheDe("dev-a", {
+        data: detalheDe("00000000-0000-4000-8000-00000000000a", {
           status: "concluida",
           resolucao_final: "reembolso",
           refund_id: "ref-1",
@@ -272,7 +277,7 @@ describe("useDevolucaoAdmin — trava ponta-a-ponta de concluir + estorno", () =
     let resultado: Awaited<typeof promessaConclusao> = null;
     await act(async () => {
       segundaReleitura.resolver({
-        data: detalheDe("dev-a", {
+        data: detalheDe("00000000-0000-4000-8000-00000000000a", {
           status: "concluida",
           resolucao_final: "reembolso",
           refund_id: "ref-1",
@@ -295,13 +300,18 @@ describe("useDevolucaoAdmin — trava ponta-a-ponta de concluir + estorno", () =
         return Promise.resolve({ data: CONCLUSAO_COM_ESTORNO, error: null });
       }
       return Promise.resolve({
-        data: detalheDe("dev-a", { status: "concluida", refund_id: "ref-1" }),
+        data: detalheDe("00000000-0000-4000-8000-00000000000a", {
+          status: "concluida",
+          refund_id: "ref-1",
+        }),
         error: null,
       });
     });
     invoke.mockReturnValueOnce(pendente().promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -344,11 +354,16 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     const estorno = pendente();
     rpc.mockImplementation((nome: string) => {
       if (nome === "admin_devolucao_concluir") return gravacao.promessa;
-      return Promise.resolve({ data: detalheDe("dev-a"), error: null });
+      return Promise.resolve({
+        data: detalheDe("00000000-0000-4000-8000-00000000000a"),
+        error: null,
+      });
     });
     invoke.mockReturnValueOnce(estorno.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let promessaConclusao!: ReturnType<typeof ficha.concluir>;
@@ -396,13 +411,18 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
         return Promise.resolve({ data: CONCLUSAO_COM_ESTORNO, error: null });
       }
       return Promise.resolve({
-        data: detalheDe("dev-a", { status: "concluida", refund_id: "ref-1" }),
+        data: detalheDe("00000000-0000-4000-8000-00000000000a", {
+          status: "concluida",
+          refund_id: "ref-1",
+        }),
         error: null,
       });
     });
     invoke.mockReturnValueOnce(estorno.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let promessaConclusao!: ReturnType<typeof ficha.concluir>;
@@ -437,7 +457,7 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     const aprovarB = pendente();
     rpc.mockImplementation((nome: string, args?: { p_id?: string }) => {
       if (nome === "devolucao_detalhe") {
-        const pId = args?.p_id ?? "dev-a";
+        const pId = args?.p_id ?? "00000000-0000-4000-8000-00000000000a";
         return Promise.resolve({ data: detalheDe(pId), error: null });
       }
       if (nome === "admin_devolucao_concluir") {
@@ -450,7 +470,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     });
     invoke.mockReturnValueOnce(estornoA.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let conclusaoA!: ReturnType<typeof ficha.concluir>;
@@ -466,9 +488,11 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     expect(ficha.emVoo).toBe("concluir");
 
     // Troca para dev-b enquanto o estorno de dev-a ainda corre.
-    await act(async () => raiz.render(<SondaFicha id="dev-b" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000b" />),
+    );
     await drenar();
-    expect(ficha.detalhe?.id).toBe("dev-b");
+    expect(ficha.detalhe?.id).toBe("00000000-0000-4000-8000-00000000000b");
     expect(ficha.emVoo).toBeNull();
 
     // Nova ação em dev-b entra normalmente.
@@ -478,7 +502,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     });
     expect(ficha.emVoo).toBe("decidir");
 
-    const leiturasDeBAntes = contarLeiturasDetalhe("dev-b");
+    const leiturasDeBAntes = contarLeiturasDetalhe(
+      "00000000-0000-4000-8000-00000000000b",
+    );
 
     // Estorno de dev-a termina: avisa no toast, mas NÃO destrava dev-b nem relê dev-b.
     await act(async () => {
@@ -491,12 +517,17 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
       expect.stringContaining("enviado ao Mercado Pago"),
     );
     expect(ficha.emVoo).toBe("decidir");
-    expect(contarLeiturasDetalhe("dev-b")).toBe(leiturasDeBAntes);
+    expect(contarLeiturasDetalhe("00000000-0000-4000-8000-00000000000b")).toBe(
+      leiturasDeBAntes,
+    );
 
     // A ação de dev-b segue protegida até ela própria terminar.
     await act(async () => {
       aprovarB.resolver({
-        data: { id: "dev-b", status: "aprovada" },
+        data: {
+          id: "00000000-0000-4000-8000-00000000000b",
+          status: "aprovada",
+        },
         error: null,
       });
       await promessaB;
@@ -508,12 +539,16 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     const concluirA = pendente();
     rpc.mockImplementation((nome: string, args?: { p_id?: string }) => {
       if (nome === "devolucao_detalhe") {
-        const pId = args?.p_id ?? "dev-a";
+        const pId = args?.p_id ?? "00000000-0000-4000-8000-00000000000a";
         return Promise.resolve({
           data:
-            pId === "dev-b"
-              ? detalheDe("dev-b", { status: "concluida" })
-              : detalheDe("dev-a", { status: "recebida" }),
+            pId === "00000000-0000-4000-8000-00000000000b"
+              ? detalheDe("00000000-0000-4000-8000-00000000000b", {
+                  status: "concluida",
+                })
+              : detalheDe("00000000-0000-4000-8000-00000000000a", {
+                  status: "recebida",
+                }),
           error: null,
         });
       }
@@ -521,7 +556,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
       return Promise.resolve({ data: null, error: null });
     });
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let conclusaoA!: ReturnType<typeof ficha.concluir>;
@@ -534,12 +571,16 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
       });
     });
 
-    await act(async () => raiz.render(<SondaFicha id="dev-b" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000b" />),
+    );
     await drenar();
-    expect(ficha.detalhe?.id).toBe("dev-b");
+    expect(ficha.detalhe?.id).toBe("00000000-0000-4000-8000-00000000000b");
     expect(ficha.detalhe?.status).toBe("concluida");
 
-    const leiturasDeBAntes = contarLeiturasDetalhe("dev-b");
+    const leiturasDeBAntes = contarLeiturasDetalhe(
+      "00000000-0000-4000-8000-00000000000b",
+    );
 
     await act(async () => {
       concluirA.resolver({
@@ -553,7 +594,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     expect(toast.info).not.toHaveBeenCalledWith(
       TEXTO_CONCLUIDA_EM_OUTRO_APARELHO,
     );
-    expect(contarLeiturasDetalhe("dev-b")).toBe(leiturasDeBAntes);
+    expect(contarLeiturasDetalhe("00000000-0000-4000-8000-00000000000b")).toBe(
+      leiturasDeBAntes,
+    );
   });
 
   it("gerarEtiquetaReversa de dev-a que responde após trocar para dev-b não grava avisoDaEtiqueta nem destrava dev-b", async () => {
@@ -561,7 +604,7 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     const aprovarB = pendente();
     rpc.mockImplementation((nome: string, args?: { p_id?: string }) => {
       if (nome === "devolucao_detalhe") {
-        const pId = args?.p_id ?? "dev-a";
+        const pId = args?.p_id ?? "00000000-0000-4000-8000-00000000000a";
         return Promise.resolve({
           data: detalheDe(pId, { status: "aprovada" }),
           error: null,
@@ -572,7 +615,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     });
     invoke.mockReturnValueOnce(etiquetaA.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let promessaEtiquetaA!: ReturnType<typeof ficha.gerarEtiquetaReversa>;
@@ -581,7 +626,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     });
     expect(ficha.emVoo).toBe("etiqueta");
 
-    await act(async () => raiz.render(<SondaFicha id="dev-b" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000b" />),
+    );
     await drenar();
     expect(ficha.emVoo).toBeNull();
     expect(ficha.avisoDaEtiqueta).toBeNull();
@@ -592,7 +639,9 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
     });
     expect(ficha.emVoo).toBe("decidir");
 
-    const leiturasDeBAntes = contarLeiturasDetalhe("dev-b");
+    const leiturasDeBAntes = contarLeiturasDetalhe(
+      "00000000-0000-4000-8000-00000000000b",
+    );
 
     await act(async () => {
       etiquetaA.resolver({
@@ -607,12 +656,17 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
 
     expect(ficha.avisoDaEtiqueta).toBeNull();
     expect(ficha.emVoo).toBe("decidir");
-    expect(contarLeiturasDetalhe("dev-b")).toBe(leiturasDeBAntes);
+    expect(contarLeiturasDetalhe("00000000-0000-4000-8000-00000000000b")).toBe(
+      leiturasDeBAntes,
+    );
     expect(toast.error).toHaveBeenCalled();
 
     await act(async () => {
       aprovarB.resolver({
-        data: { id: "dev-b", status: "aprovada" },
+        data: {
+          id: "00000000-0000-4000-8000-00000000000b",
+          status: "aprovada",
+        },
         error: null,
       });
       await promessaB;
@@ -623,12 +677,16 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
   it("gerarEtiquetaReversa desmontado em voo ainda avisa e chama aoMudar, sem reler a ficha", async () => {
     const etiqueta = pendente();
     rpc.mockResolvedValue({
-      data: detalheDe("dev-a", { status: "aprovada" }),
+      data: detalheDe("00000000-0000-4000-8000-00000000000a", {
+        status: "aprovada",
+      }),
       error: null,
     });
     invoke.mockReturnValueOnce(etiqueta.promessa);
 
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     let promessaEtiqueta!: ReturnType<typeof ficha.gerarEtiquetaReversa>;
@@ -659,8 +717,13 @@ describe("useDevolucaoAdmin — ciclo de vida (unmount e troca de id)", () => {
   });
 
   it("carregar/recarregar após desmontar não dispara devolucao_detalhe", async () => {
-    rpc.mockResolvedValue({ data: detalheDe("dev-a"), error: null });
-    await act(async () => raiz.render(<SondaFicha id="dev-a" />));
+    rpc.mockResolvedValue({
+      data: detalheDe("00000000-0000-4000-8000-00000000000a"),
+      error: null,
+    });
+    await act(async () =>
+      raiz.render(<SondaFicha id="00000000-0000-4000-8000-00000000000a" />),
+    );
     await drenar();
 
     const recarregarPreso = ficha.recarregar;

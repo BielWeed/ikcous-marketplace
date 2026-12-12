@@ -1,12 +1,14 @@
 import { Mail, MapPin, RefreshCw } from "lucide-react";
 import { useMemo } from "react";
 
+import { AvisoDadosDaLojaIndisponiveis } from "@/components/ui/custom/AvisoDadosDaLojaIndisponiveis";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useStore } from "@/contexts/StoreContext";
 import { usePoliticaDeTrocasDaLoja } from "@/hooks/usePoliticaDeTrocasDaLoja";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { enderecoEmUmaFrase } from "@/lib/endereco-da-loja";
 import {
+  hrefMailtoDoEmail,
   identidadeLegalDaLoja,
   linhaDoResponsavel,
 } from "@/lib/identidade-legal-da-loja";
@@ -128,7 +130,7 @@ export function ConteudoDaPolitica({
  * de apontar para um canal que não existe.
  */
 function ContatoDaLoja() {
-  const { config } = useStore();
+  const { config, configIndisponivel, refresh } = useStore();
   const nome = nomeDaLoja(config);
   const temWhatsapp = lojaTemWhatsapp(config.whatsappNumber);
   const endereco = config.storeAddress?.trim() || "";
@@ -160,7 +162,7 @@ function ContatoDaLoja() {
       )}
       {email && (
         <a
-          href={`mailto:${email.replaceAll("%", "%25")}`}
+          href={hrefMailtoDoEmail(email)}
           className="flex min-h-11 w-full items-center gap-2 break-all text-sm font-semibold text-foreground underline underline-offset-2"
         >
           <Mail className="size-4 shrink-0" aria-hidden="true" />
@@ -173,11 +175,22 @@ function ContatoDaLoja() {
           <span className="min-w-0 break-words">{endereco}</span>
         </p>
       )}
-      {!temWhatsapp && !endereco && !email && (
-        <p className="text-sm text-muted-foreground">
-          A loja ainda não cadastrou um contato neste app. Procure a loja pelos
-          canais em que você a conheceu.
-        </p>
+      {configIndisponivel ? (
+        <AvisoDadosDaLojaIndisponiveis
+          semBorda
+          onTentarDeNovo={() => {
+            void refresh?.({ onlyConfig: true });
+          }}
+        />
+      ) : (
+        !temWhatsapp &&
+        !endereco &&
+        !email && (
+          <p className="text-sm text-muted-foreground">
+            A loja ainda não cadastrou um contato neste app. Procure a loja
+            pelos canais em que você a conheceu.
+          </p>
+        )
       )}
     </section>
   );

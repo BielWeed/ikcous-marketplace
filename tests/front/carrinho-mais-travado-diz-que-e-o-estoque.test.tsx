@@ -2,8 +2,9 @@
 //
 // O "+" do carrinho trava quando a quantidade já é o estoque inteiro, e até hoje
 // travava SEM dizer por quê: o aviso "Só N restantes" só aparece com estoque de
-// 3 ou menos, e a dica do botão só existia para o teto de 500. Com estoque 5 e
-// 5 no carrinho a cliente via um botão esmaecido e nenhuma explicação.
+// 5 ou menos (LIMIAR_PADRAO_DE_ESTOQUE), e a dica do botão só existia para o
+// teto de 500. Com estoque 6 e 6 no carrinho a cliente via um botão esmaecido e
+// nenhuma explicação.
 //
 // O que este arquivo prende:
 //   - o seletor explica o limite do estoque na dica do "+" (que, com o nome do
@@ -11,9 +12,9 @@
 //     e o NOME do botão continua começando por "Aumentar quantidade" (na linha
 //     do carrinho ele termina com "de <produto>"), porque telas e testes de
 //     ponta a ponta o procuram por esse nome;
-//   - a linha do carrinho escreve "Máximo disponível: N" quando o estoque (4 ou
+//   - a linha do carrinho escreve "Máximo disponível: N" quando o estoque (6 ou
 //     mais) já está todo no carrinho;
-//   - os limites: um abaixo do estoque não avisa; estoque até 3 segue só com o
+//   - os limites: um abaixo do estoque não avisa; estoque até 5 segue só com o
 //     "Só N restantes"; o teto de 500 mantém a dica própria dele; estoque zero
 //     não inventa frase.
 import { act } from "react";
@@ -138,28 +139,38 @@ describe("QuantitySelector — o '+' travado pelo estoque diz o motivo", () => {
 });
 
 describe("CartItemsList — a linha diz quando o estoque inteiro já está no carrinho", () => {
-  it("estoque 5, quantidade 5: 'Máximo disponível: 5' e o '+' travado", async () => {
-    await montarLista([{ product: produto({ stock: 5 }), quantity: 5 }]);
-    expect(texto()).toContain("Máximo disponível: 5");
+  it("estoque 6, quantidade 6: é o primeiro estoque sem 'Só N' e já ganha 'Máximo disponível: 6' com '+' travado", async () => {
+    await montarLista([{ product: produto({ stock: 6 }), quantity: 6 }]);
+    expect(texto()).not.toContain("Só ");
+    expect(texto()).toContain("Máximo disponível: 6");
     expect(mais().getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("estoque 5, quantidade 4: ainda cabe um, nenhum aviso", async () => {
-    await montarLista([{ product: produto({ stock: 5 }), quantity: 4 }]);
+  it("estoque 6, quantidade 5: ainda cabe um, nenhum aviso", async () => {
+    await montarLista([{ product: produto({ stock: 6 }), quantity: 5 }]);
     expect(texto()).not.toContain("Máximo disponível");
+    expect(texto()).not.toContain("Só ");
     expect(mais().getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("estoque 5, quantidade 5: segue só o 'Só 5 restantes' sem frase repetida e '+' travado", async () => {
+    await montarLista([{ product: produto({ stock: 5 }), quantity: 5 }]);
+    expect(texto()).toContain("Só 5 restantes");
+    expect(texto()).not.toContain("Máximo disponível");
+    expect(mais().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("estoque 4, quantidade 4: também segue no 'Só 4 restantes', sem 'Máximo disponível'", async () => {
+    await montarLista([{ product: produto({ stock: 4 }), quantity: 4 }]);
+    expect(texto()).toContain("Só 4 restantes");
+    expect(texto()).not.toContain("Máximo disponível");
+    expect(mais().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("estoque 3, quantidade 3: segue só o 'Só 3 restantes' de sempre, sem frase repetida", async () => {
     await montarLista([{ product: produto({ stock: 3 }), quantity: 3 }]);
     expect(texto()).toContain("Só 3 restantes");
     expect(texto()).not.toContain("Máximo disponível");
-  });
-
-  it("estoque 4, quantidade 4: é o primeiro estoque sem o aviso antigo e já ganha a frase nova", async () => {
-    await montarLista([{ product: produto({ stock: 4 }), quantity: 4 }]);
-    expect(texto()).not.toContain("Só ");
-    expect(texto()).toContain("Máximo disponível: 4");
   });
 
   it("estoque 800, quantidade 500 (teto por item): não é o estoque, não diz 'Máximo disponível'", async () => {

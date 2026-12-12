@@ -182,7 +182,9 @@ describe("painel: UPDATE/DELETE que não mexeu em linha nenhuma não vira sucess
       });
 
       expect(recusou).toBe(true);
-      expect(toast.error).toHaveBeenCalledWith("Erro ao excluir banner.");
+      expect(toast.error).toHaveBeenCalledWith(
+        "Este banner foi excluído em outro aparelho ou você não tem mais acesso a ele.",
+      );
       expect(toast.success).not.toHaveBeenCalled();
       expect(banners().banners.map((b) => b.id)).toEqual(["banner-1"]);
     });
@@ -233,7 +235,9 @@ describe("painel: UPDATE/DELETE que não mexeu em linha nenhuma não vira sucess
       });
 
       expect(recusou).toBe(true);
-      expect(toast.error).toHaveBeenCalledWith("Erro ao remover cupom");
+      expect(toast.error).toHaveBeenCalledWith(
+        "Este cupom já tinha sido excluído.",
+      );
       expect(toast.success).not.toHaveBeenCalledWith("Cupom removido");
     });
 

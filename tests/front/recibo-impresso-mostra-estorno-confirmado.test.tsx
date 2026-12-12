@@ -120,12 +120,17 @@ describe("recibo impresso — somente o estorno confirmado", () => {
     "mantém HTML e CSS de impressão byte a byte com estorno %s, mesmo havendo devolução manual",
     (estorno) => {
       renderizar({ ...pedido, valorDevolvidoPorDevolucao: 45 }, estorno);
-      // Capturado no recibo anterior à correção (0acb3ef4c), incluindo o CSS.
+      // Capturado no recibo anterior à correção (0acb3ef4c), incluindo o CSS; o hash
+      // foi renovado só porque este pedido tem 0 itens e agora imprime "Sem itens
+      // registrados" no lugar da lista vazia (única diferença no HTML).
+      // Renovado de novo em 12/12/2026 (1.5.312): os valores de Subtotal, Frete,
+      // Desconto e TOTAL ganharam "gap-2 / shrink-0 whitespace-nowrap" para não
+      // quebrarem nem encostarem no rótulo (commit 22e742e05) — só classes.
       const recibo = createHash("sha256")
         .update(document.body.innerHTML)
         .digest("hex");
       expect(recibo).toBe(
-        "542a1e389e13b6ec7b02354a7115a6d580969ebb7efda5c124da5421be20d40e",
+        "ad8f240ac2dfa66104955d6d398d7d9ddad0561efb2b1089e10c40fb8a29d5d5",
       );
     },
   );

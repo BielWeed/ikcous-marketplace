@@ -244,6 +244,7 @@ describe("Início do painel", () => {
     await esperarAte(() => texto(hospedeiro).includes("R$ 12.345,67"));
 
     expect(h.rpc.mock.calls.map(([nome]) => nome).sort()).toEqual([
+      "admin_desistencias_listar",
       "assinatura_da_loja_ler",
       "painel_inicio",
       "situacao_das_vendas_da_loja",
@@ -950,6 +951,7 @@ describe("Início do painel", () => {
       estilo.remove();
     }
     expect(h.rpc.mock.calls.map(([nome]) => nome).sort()).toEqual([
+      "admin_desistencias_listar",
       "assinatura_da_loja_ler",
       "painel_inicio",
       "situacao_das_vendas_da_loja",

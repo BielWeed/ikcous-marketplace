@@ -210,6 +210,8 @@ export function estaNoAr(
 ): boolean {
   return (
     banner.active &&
+    problemaDasDatas(banner.startDate, banner.endDate, agora) !==
+      "fim-antes-do-inicio" &&
     (!banner.startDate || new Date(banner.startDate) <= agora) &&
     (!banner.endDate || new Date(banner.endDate) >= agora)
   );

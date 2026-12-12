@@ -83,6 +83,7 @@ import {
 import { tomarCodigoParaCadastro } from "@/lib/codigo-para-cadastro";
 import { CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO } from "@/lib/cor-do-preco-promocional";
 import { descartarFotosDoProduto } from "@/lib/descartar-fotos-do-produto";
+import { dicaDoDescontoPorOpcao } from "@/lib/dica-desconto-por-opcao";
 import {
   type ConfigDeFrete,
   produtoTemFreteGratisPrometido,
@@ -103,7 +104,7 @@ import {
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { percentualComUmaCasa } from "@/lib/percentual";
 import { pluralizar } from "@/lib/pluralizar";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { precoDeVitrine, precosPossiveis } from "@/lib/preco-de-vitrine";
 import {
   AVISO_ESTOQUE_NAO_RESTAURADO,
   AVISO_PRODUTO_ALTERADO_DEPOIS,
@@ -133,7 +134,7 @@ import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
 import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
-import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import type { Product, ProductVariant, View } from "@/types";
 import {
   type ComEstoqueHerdado,
@@ -1407,8 +1408,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   // Fotos que estouraram o prazo ou falharam: ficam na tela com "Tentar de
   // novo"/"Remover" e NUNCA entram em `isValid` -- não impedem salvar.
   const [fotosComFalha, setFotosComFalha] = useState<FotoComFalha[]>([]);
-  // A mesma montagem reutiliza o ID após um prazo sem resposta. A próxima
-  // tela de "Novo produto" começa sem ID, assim como antes do primeiro envio.
+  // Reutiliza o ID após prazo sem resposta — inclusive após F5, recuperado do
+  // rascunho de "Novo produto". A próxima tela sem rascunho começa sem ID.
   const idDoProdutoNovoRef = useRef<string | null>(null);
   // Depois de confirmado, não publica nem escreve na chave de rascunho de novo.
   const produtoNovoJaCriadoRef = useRef(false);
@@ -2038,49 +2039,54 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [productId, limparRascunhosDoForm]);
 
   useEffect(() => {
-    if (productId) {
-      const loadProduct = async () => {
-        setIsLoading(true);
-        // PAINEL-06: distinguir "não existe" de "não consegui carregar".
-        // Antes: fetchProduct engolia erro de rede e devolvia null —
-        // a view dizia "não encontrado" e expulsava o lojista.
-        let product: ReturnType<typeof fetchProduct> extends Promise<infer T>
-          ? T
-          : never = null;
-        try {
-          product = await fetchProduct(productId);
-        } catch (err) {
-          console.error("[ProductForm] Erro ao carregar produto:", err);
-          toast.error("Erro ao carregar produto. Verifique a conexão.");
-          setIsLoading(false);
-          // B3 da 2a revisao: SEM isto, o formulario vazio renderizava
-          // normalmente — e Salvar com currentProduct null chamava
-          // updateProduct com o objeto inteiro, APAGANDO os dados do
-          // produto real (imagem_urls=[], custo=null, sold=0).
-          // B3: currentProduct ja esta null (produto nao carregou) —
-          // handleSubmit usa currentProduct para decidir update vs insert,
-          // entao um save daqui seria um INSERT vazio, nao um UPDATE
-          // destrutivo. Mas para nao deixar o lojista parado num form que
-          // parece editavel, a tela de erro deve ocupar o render inteiro.
-          return;
-        }
-        if (product) {
-          const productFields = camposDoFormularioDoProduto(product);
-          setFormData(productFields);
-          setInitialData(productFields);
-          setIsPromoActive(!!product.originalPrice);
-          setCurrentProduct(product);
-          versaoDosPrecosRef.current = product.updatedAt;
-          setConflitoDePrecosComGrade(null);
-          salvarAnteriorGravouProdutoRef.current = false;
-        } else {
-          toast.error("Produto não encontrado");
-          onNavigate("admin-products");
-        }
+    if (!productId) return;
+    let ativa = true;
+    const loadProduct = async () => {
+      setIsLoading(true);
+      // PAINEL-06: distinguir "não existe" de "não consegui carregar".
+      // Antes: fetchProduct engolia erro de rede e devolvia null —
+      // a view dizia "não encontrado" e expulsava o lojista.
+      let product: ReturnType<typeof fetchProduct> extends Promise<infer T>
+        ? T
+        : never = null;
+      try {
+        product = await fetchProduct(productId);
+      } catch (err) {
+        if (!ativa) return;
+        console.error("[ProductForm] Erro ao carregar produto:", err);
+        toast.error("Erro ao carregar produto. Verifique a conexão.");
         setIsLoading(false);
-      };
-      loadProduct();
-    }
+        // B3 da 2a revisao: SEM isto, o formulario vazio renderizava
+        // normalmente — e Salvar com currentProduct null chamava
+        // updateProduct com o objeto inteiro, APAGANDO os dados do
+        // produto real (imagem_urls=[], custo=null, sold=0).
+        // B3: currentProduct ja esta null (produto nao carregou) —
+        // handleSubmit usa currentProduct para decidir update vs insert,
+        // entao um save daqui seria um INSERT vazio, nao um UPDATE
+        // destrutivo. Mas para nao deixar o lojista parado num form que
+        // parece editavel, a tela de erro deve ocupar o render inteiro.
+        return;
+      }
+      if (!ativa) return;
+      if (product) {
+        const productFields = camposDoFormularioDoProduto(product);
+        setFormData(productFields);
+        setInitialData(productFields);
+        setIsPromoActive(!!product.originalPrice);
+        setCurrentProduct(product);
+        versaoDosPrecosRef.current = product.updatedAt;
+        setConflitoDePrecosComGrade(null);
+        salvarAnteriorGravouProdutoRef.current = false;
+      } else {
+        toast.error("Produto não encontrado");
+        onNavigate("admin-products");
+      }
+      setIsLoading(false);
+    };
+    void loadProduct();
+    return () => {
+      ativa = false;
+    };
   }, [productId, fetchProduct, onNavigate]);
   // Draft recovery on mount for new products
   useEffect(() => {
@@ -2089,6 +2095,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // só o produto NOVO sem rascunho o usa (rascunho começado vale mais).
     const codigoDoBalcao = tomarCodigoParaCadastro();
     if (!productId) {
+      idDoProdutoNovoRef.current = null;
+      produtoNovoJaCriadoRef.current = false;
+      rascunhoRecuperadoRef.current = null;
       const chaveDoRascunho = chaveDoRascunhoDoProduto(userId);
       // Rascunho com mais de 7 dias já sai daqui descartado (vira `null`).
       const savedDraft = chaveDoRascunho
@@ -2122,6 +2131,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             heightCm: parsed.heightCm || "",
             lengthCm: parsed.lengthCm || "",
           };
+          idDoProdutoNovoRef.current = lerUuidValido(parsed.idDoFormulario);
           setFormData(draftFields);
           setInitialData(draftFields);
           rascunhoRecuperadoRef.current = chaveDoRascunho;
@@ -2139,7 +2149,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               label: "Descartar",
               onClick: () => {
                 rascunhoRecuperadoRef.current = null;
-                localStorage.removeItem(chaveDoRascunho);
+                idDoProdutoNovoRef.current = null;
+                gravouRascunhoRef.current = null;
+                apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
                 const emptyFields = {
                   name: "",
                   description: "",
@@ -2178,6 +2190,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         setFormData((prev) => ({ ...prev, codigoBarras: codigoDoBalcao }));
       }
       setDraftChecked(true);
+    } else {
+      idDoProdutoNovoRef.current = null;
+      produtoNovoJaCriadoRef.current = false;
     }
   }, [productId, userId]);
 
@@ -2920,15 +2935,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     if (isPromoActive && formData.originalPrice && Number.isNaN(orig)) {
       setOriginalPriceError("Use um preço válido, como 1.250,00.");
     } else if (isPromoActive && formData.originalPrice && !Number.isNaN(orig)) {
-      // Na loja (`precoDeVitrine`), uma variação à venda mais barata que o
-      // preço base pode ter promoção válida mesmo quando "De" <= preço base.
-      const vitrineAtual = precoDeVitrine({
-        price,
-        originalPrice: orig,
-        variants: formData.variants,
-      });
+      // Mesma regra do TruthGate (opções ativas sem olhar estoque) para a variação barata esgotada não travar a edição.
       const menorPreco =
-        price > 0 ? Math.min(price, vitrineAtual.preco) : price;
+        price > 0
+          ? Math.min(
+              price,
+              ...precosPossiveis(
+                { price, originalPrice: orig, variants: formData.variants },
+                false,
+              ),
+            )
+          : price;
       if (
         acimaDoTetoDePreco(orig) &&
         valorNovoOuMexido(formData.originalPrice, initialData.originalPrice)
@@ -3015,6 +3032,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       if (chave === chaveDoRascunhoDoProduto(userId, productId)) {
         descartadoAoSairRef.current = true;
         gravarRascunhoPendenteRef.current = null;
+        if (!productId) {
+          idDoProdutoNovoRef.current = null;
+          rascunhoRecuperadoRef.current = null;
+        }
       }
     });
   }, [userId, productId]);
@@ -3081,6 +3102,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       // `gravouRascunhoRef` não afirma que gravou. A próxima edição tenta de
       // novo. Mesmo cuidado de src/hooks/useVendaPresencial.ts.
       try {
+        const idDoFormularioNovo =
+          !productId && idDoProdutoNovoRef.current
+            ? { idDoFormulario: idDoProdutoNovoRef.current }
+            : {};
         if (isDirty && draftKey) {
           // Com o carimbo de quando foi guardado: o rascunho vence em 7 dias. Na
           // edição, com o produto-base: restaurar depois só usa o que ela editou.
@@ -3091,6 +3116,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             draftKey,
             serializarRascunhoDoProduto({
               ...formData,
+              ...idDoFormularioNovo,
               ...(productId ? { baseDoRascunho: initialData } : {}),
               ...(gradePendente ? { variacoesPendentes: true } : {}),
             }),
@@ -3109,9 +3135,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             // (salvar e Descartar já apagaram a chave: aí não há o que guardar).
             localStorage.setItem(
               draftKey,
-              serializarRascunhoDoProduto({ ...formData }),
+              serializarRascunhoDoProduto({
+                ...formData,
+                ...idDoFormularioNovo,
+              }),
             );
           } else {
+            if (!productId) idDoProdutoNovoRef.current = null;
             localStorage.removeItem(draftKey);
           }
         }
@@ -4856,6 +4886,25 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               : undefined,
           }));
           idDoProdutoNovoRef.current ??= gerarUuidV4();
+          // O rascunho guarda o ID da tentativa ANTES de ela sair: se a resposta
+          // se perder, o F5 traz o mesmo ID de volta.
+          const guardarRascunhoComOId = (idDoFormulario: string) => {
+            const chaveDoRascunhoNovo = chaveDoRascunhoDoProduto(userId);
+            if (!chaveDoRascunhoNovo || descartadoAoSairRef.current) return;
+            try {
+              localStorage.setItem(
+                chaveDoRascunhoNovo,
+                serializarRascunhoDoProduto({ ...formData, idDoFormulario }),
+              );
+              gravouRascunhoRef.current = chaveDoRascunhoNovo;
+            } catch (erro) {
+              console.warn(
+                "[AdminProductFormView] Não consegui guardar o rascunho antes de publicar:",
+                erro,
+              );
+            }
+          };
+          guardarRascunhoComOId(idDoProdutoNovoRef.current);
           const criado = await addProduct(
             {
               ...productData,
@@ -4863,11 +4912,21 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               sold: 0,
               variants: variantsWithSanitizedSku,
             },
-            { idDoFormulario: idDoProdutoNovoRef.current },
+            {
+              idDoFormulario: idDoProdutoNovoRef.current,
+              // O ID do rascunho era de outra ficha (apagada ou de outro
+              // produto): o cadastro usa um novo e a tela passa a guardá-lo.
+              aoTrocarOIdDoFormulario: (idNovo) => {
+                idDoProdutoNovoRef.current = idNovo;
+                guardarRascunhoComOId(idNovo);
+              },
+            },
           );
           if (criado) {
             // Trava o auto-save antes de tirar o rascunho de "Novo produto".
             produtoNovoJaCriadoRef.current = true;
+            idDoProdutoNovoRef.current = null;
+            rascunhoRecuperadoRef.current = null;
             // A lista abre na página 1, sem filtro, para mostrar a nova ficha.
             avisarProdutoNovoCadastrado();
           }
@@ -4955,8 +5014,23 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           }
         }
 
-        if (!montadoRef.current) return;
+        if (!montadoRef.current) {
+          if (!productId) {
+            idDoProdutoNovoRef.current = null;
+            rascunhoRecuperadoRef.current = null;
+            gravouRascunhoRef.current = null;
+            const chaveParaApagar = chaveDoRascunhoDoProduto(userId);
+            if (chaveParaApagar)
+              apagarRascunhoDoProdutoPelaChave(chaveParaApagar);
+          }
+          return;
+        }
         salvouComSucesso = true;
+        if (!productId) {
+          idDoProdutoNovoRef.current = null;
+          rascunhoRecuperadoRef.current = null;
+        }
+        gravouRascunhoRef.current = null;
         setIsSubmitting(false);
         setShowSuccess(true);
         // Achado da re-revisão da #98: iguala formData/initialData depois de
@@ -5490,6 +5564,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
   const priceVal = Number.parseFloat(formData.price) || 0;
   const costPriceVal = Number.parseFloat(formData.costPrice) || 0;
+  const temCustoInformado =
+    String(formData.costPrice ?? "").trim() !== "" &&
+    Number.isFinite(Number.parseFloat(String(formData.costPrice ?? ""))) &&
+    costPriceVal >= 0;
   const originalPriceVal = Number.parseFloat(formData.originalPrice) || 0;
   // A prévia da promoção sai da MESMA função da loja (`precoDeVitrine`): o
   // preço anunciado é o menor entre as variações ativas com estoque, e o "De"
@@ -5499,6 +5577,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     originalPrice: originalPriceVal || null,
     variants: formData.variants,
   });
+  const dicaDescontoPorOpcao =
+    isPromoActive && priceVal > 0 && !originalPriceError
+      ? dicaDoDescontoPorOpcao({
+          preco: priceVal,
+          precoOriginal: originalPriceVal || null,
+          variacoes: formData.variants,
+        })
+      : null;
   // O lucro é pelo MENOR preço que a cliente paga (o da vitrine), não pelo
   // preço-base: variação com preço próprio menor muda o lucro. Preço próprio
   // zero é preço cobrado (brinde), como no servidor. Sem opção à venda (tudo
@@ -7449,12 +7535,27 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             </span>
                           )}
                         </div>
+                        {dicaDescontoPorOpcao && (
+                          <p
+                            role="note"
+                            data-testid="dica-desconto-por-opcao"
+                            className={cn(
+                              "mt-2 block break-words text-[11px] font-bold leading-tight",
+                              dicaDescontoPorOpcao.esgotada
+                                ? "text-amber-400"
+                                : "text-zinc-400",
+                            )}
+                          >
+                            {dicaDescontoPorOpcao.texto}
+                          </p>
+                        )}
                       </div>
                     )}
                   {isPromoActive &&
                     priceVal > 0 &&
                     originalPriceVal > priceVal &&
-                    vitrine.precoOriginal === null && (
+                    vitrine.precoOriginal === null &&
+                    !dicaDescontoPorOpcao?.esgotada && (
                       <p
                         data-testid="previa-promocao-sem-efeito"
                         className="ml-1 block text-[11px] font-bold leading-tight text-amber-400"
@@ -7462,6 +7563,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         Com os preços das variações, a loja não mostra promoção.
                       </p>
                     )}
+                  {dicaDescontoPorOpcao && vitrine.precoOriginal === null && (
+                    <p
+                      role="note"
+                      data-testid="dica-desconto-por-opcao"
+                      className="ml-1 block break-words text-[11px] font-bold leading-tight text-amber-400"
+                    >
+                      {dicaDescontoPorOpcao.texto}
+                    </p>
+                  )}
                 </div>
 
                 {formData.name && (
@@ -7784,7 +7894,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                     titulo="Custo e lucro"
                     aviso={avisoDeCusto}
                     resumo={
-                      priceVal > 0 && costPriceVal > 0
+                      priceVal > 0 && temCustoInformado
                         ? `${rotuloDoLucro} ${formatCurrency(lucroUnit)} · margem ${percentualComUmaCasa(marginPct)}`
                         : "opcional"
                     }
@@ -7927,7 +8037,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         </div>
                       </div>
 
-                      {priceVal > 0 && costPriceVal > 0 && (
+                      {priceVal > 0 && temCustoInformado && (
                         <div className="space-y-4 rounded-[20px] border border-admin-border bg-admin-raised p-4">
                           <div
                             className={cn(

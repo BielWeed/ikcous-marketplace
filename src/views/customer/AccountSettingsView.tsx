@@ -1,5 +1,6 @@
 import { PrivacidadeEMeusDados } from "@/components/account/PrivacidadeEMeusDados";
 import { Button } from "@/components/ui/button";
+import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import {
   Dialog,
   DialogContent,
@@ -23,8 +24,10 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { passkeyLigadoNestaLoja } from "@/lib/passkey-login";
 import { supabase } from "@/lib/supabase";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   digitosDoTelefoneDoCampo,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   MENSAGEM_SENHA_LONGA,
@@ -623,7 +626,7 @@ export function AccountSettingsView() {
 
   // WhatsApp inválido: marca o campo, mostra a frase embaixo e foca nele (como
   // o Nome acima), além do toast. Limpa assim que a pessoa volta a digitar.
-  const [whatsappErro, setWhatsappErro] = useState(false);
+  const [whatsappErro, setWhatsappErro] = useState<string | null>(null);
 
   const [passwordData, setPasswordData] = useState({
     newPassword: "",
@@ -896,7 +899,7 @@ export function AccountSettingsView() {
         digitosWhatsapp.length !== 11 ||
         !celularBrasileiroCompleto(digitosWhatsapp)
       ) {
-        setWhatsappErro(true);
+        setWhatsappErro(MENSAGEM_WHATSAPP_INVALIDO);
         toast.error("WhatsApp inválido", {
           description: MENSAGEM_WHATSAPP_INVALIDO,
         });
@@ -904,7 +907,7 @@ export function AccountSettingsView() {
         return;
       }
     }
-    setWhatsappErro(false);
+    setWhatsappErro(null);
 
     // CPF é OPCIONAL: campo vazio nunca bloqueia. Preenchido e inválido
     // marca erro NO CAMPO — mesma régua (`cpfValido`) do cadastro e do
@@ -1327,10 +1330,22 @@ export function AccountSettingsView() {
                     }}
                   >
                     {profile?.avatar_url ? (
-                      <img
+                      <ImagemComFallback
                         src={profile.avatar_url}
                         alt="Sua foto de perfil"
                         className="size-full object-cover"
+                        fallback={
+                          iniciais ? (
+                            <span
+                              aria-hidden="true"
+                              className="flex size-full items-center justify-center bg-foreground text-xl font-semibold tracking-tight text-background"
+                            >
+                              {iniciais}
+                            </span>
+                          ) : (
+                            <User className="size-7" aria-hidden="true" />
+                          )
+                        }
                       />
                     ) : iniciais ? (
                       <span
@@ -1502,8 +1517,12 @@ export function AccountSettingsView() {
                       value={profileData.phone}
                       disabled={profileLoadState !== "loaded"}
                       onChange={(e) => {
+                        if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+                          setWhatsappErro(MENSAGEM_TELEFONE_ESTRANGEIRO);
+                          return;
+                        }
                         setWhatsappEditado(true);
-                        if (whatsappErro) setWhatsappErro(false);
+                        if (whatsappErro) setWhatsappErro(null);
                         setProfileData((p) => ({
                           ...p,
                           phone: mascararWhatsappDaConta(
@@ -1512,7 +1531,7 @@ export function AccountSettingsView() {
                           ),
                         }));
                       }}
-                      aria-invalid={whatsappErro}
+                      aria-invalid={whatsappErro !== null}
                       aria-describedby={whatsappErro ? "phone-erro" : undefined}
                       className={CAMPO}
                       placeholder="(00) 00000-0000"
@@ -1522,7 +1541,7 @@ export function AccountSettingsView() {
                         id="phone-erro"
                         className="text-xs font-semibold text-red-600 dark:text-red-400"
                       >
-                        {MENSAGEM_WHATSAPP_INVALIDO}
+                        {whatsappErro}
                       </p>
                     )}
                   </div>
@@ -1932,10 +1951,25 @@ export function AccountSettingsView() {
                       <div className="flex flex-col items-center justify-center space-y-4 py-2">
                         <div className="group relative">
                           <div className="flex size-28 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-zinc-100 shadow-xl">
-                            <img
+                            <ImagemComFallback
                               src={profile.avatar_url}
                               alt="Foto customizada"
                               className="size-full object-cover duration-300 animate-in fade-in"
+                              fallback={
+                                iniciais ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-3xl font-semibold tracking-tight text-zinc-600"
+                                  >
+                                    {iniciais}
+                                  </span>
+                                ) : (
+                                  <User
+                                    aria-hidden="true"
+                                    className="size-10 text-zinc-500"
+                                  />
+                                )
+                              }
                             />
                           </div>
                           <div className="absolute -bottom-1 -right-1 flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md transition-colors hover:bg-primary/90">
@@ -2077,10 +2111,21 @@ export function AccountSettingsView() {
             data-perfil-peca="previa-da-capa"
             className="group relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-zinc-100 shadow-inner"
           >
-            <img
+            <ImagemComFallback
               src={profile?.cover_url || CAPA_PADRAO_URL}
               alt="Capa de Perfil"
               className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
+              fallback={
+                profile?.cover_url && profile.cover_url !== CAPA_PADRAO_URL ? (
+                  <img
+                    src={CAPA_PADRAO_URL}
+                    alt="Capa de Perfil"
+                    className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <div aria-hidden="true" className="size-full bg-zinc-100" />
+                )
+              }
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/30" />
             <div className="absolute inset-0 flex flex-col justify-between p-2.5">
@@ -2090,13 +2135,19 @@ export function AccountSettingsView() {
               <div className="mt-auto flex items-center gap-2 self-start">
                 <div className="flex size-6 items-center justify-center overflow-hidden rounded-lg border border-white/20 bg-white/10 text-[10px] backdrop-blur-sm">
                   {profile?.avatar_url ? (
-                    <img
+                    <ImagemComFallback
                       src={profile.avatar_url}
                       alt="Avatar"
                       className="size-full object-cover"
+                      fallback={
+                        <User
+                          aria-hidden="true"
+                          className="size-3 text-white/85"
+                        />
+                      }
                     />
                   ) : (
-                    <User className="size-3 text-white/85" />
+                    <User aria-hidden="true" className="size-3 text-white/85" />
                   )}
                 </div>
                 <div className="leading-none">

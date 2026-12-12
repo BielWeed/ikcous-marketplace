@@ -180,6 +180,7 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -215,6 +216,19 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     });
   }
 
+  async function confirmarFinalizar() {
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    const botao = botaoComTexto(hospedeiro, "Sim, finalizar");
+    expect(botao).toBeTruthy();
+    await act(async () => {
+      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
   it("mostra 'Sem valor a pagar' no lugar de 'Dinheiro' e de 'Falta receber na entrega'", async () => {
     await renderizar(pedidoFake({ id: "ped-zero", total: 0 }));
 
@@ -236,15 +250,20 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     expect(botaoComTexto(hospedeiro, "Marcar como recebido")).toBeTruthy();
   });
 
-  it("entregar um pedido de R$ 0: não pergunta 'Recebeu', registra o 'Recebi' sozinha e DEPOIS avança", async () => {
+  it("entregar um pedido de R$ 0: não pergunta 'Recebeu', pede confirmação de finalizar, registra o 'Recebi' sozinha e DEPOIS avança", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     await renderizar(
       pedidoFake({ id: "ped-zero", total: 0, status: "shipping" }),
     );
 
     await clicarAvancar();
-
     expect(hospedeiro.textContent).not.toMatch(/Recebeu/i);
     expect(botaoComTexto(hospedeiro, "Recebi")).toBeUndefined();
+    expect(onRegistrarPagamentoMock).not.toHaveBeenCalled();
+    expect(onStatusChangeMock).not.toHaveBeenCalled();
+
+    await confirmarFinalizar();
+
     expect(onRegistrarPagamentoMock).toHaveBeenCalledTimes(1);
     expect(onRegistrarPagamentoMock).toHaveBeenCalledWith("ped-zero", true);
     expect(onStatusChangeMock).toHaveBeenCalledTimes(1);
@@ -258,6 +277,7 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
   });
 
   it("se o registro do 'Recebi' falhar, o pedido NÃO é marcado como entregue", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     onRegistrarPagamentoMock.mockRejectedValueOnce(new Error("rede"));
     vi.spyOn(console, "error").mockImplementation(() => {});
     await renderizar(
@@ -265,12 +285,14 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     );
 
     await clicarAvancar();
+    await confirmarFinalizar();
 
     expect(onRegistrarPagamentoMock).toHaveBeenCalledTimes(1);
     expect(onStatusChangeMock).not.toHaveBeenCalled();
   });
 
-  it("duplo clique em 'Avançar' antes do registro responder: UM registro e UMA mudança de status", async () => {
+  it("duplo clique em confirmar finalizar antes do registro responder: UM registro e UMA mudança de status", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     let resolver: (v: unknown) => void = () => {};
     onRegistrarPagamentoMock.mockImplementation(
       (_id: string, recebido: boolean) => {
@@ -284,20 +306,27 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
       pedidoFake({ id: "ped-zero", total: 0, status: "shipping" }),
     );
 
-    const botao = botaoComTexto(hospedeiro, "Avançar");
-    expect(botao).toBeTruthy();
+    await clicarAvancar();
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    const botaoConfirmar = botaoComTexto(hospedeiro, "Sim, finalizar");
+    expect(botaoConfirmar).toBeTruthy();
     await act(async () => {
       // Dois cliques no mesmo tick (antes do re-render): trava síncrona barra o 2º.
-      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      botaoConfirmar!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      botaoConfirmar!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await Promise.resolve();
       await Promise.resolve();
     });
     // Depois do re-render o botão já fica em "Processando" enquanto grava o
-    // recebimento; novo clique no mesmo botão também é barrado.
-    expect(botao!.textContent).toContain("Processando");
+    // recebimento; novo clique no botão de avançar também é barrado.
+    const botaoProcessando = botaoComTexto(hospedeiro, "Processando");
+    expect(botaoProcessando).toBeTruthy();
     await act(async () => {
-      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      botaoProcessando!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -312,6 +341,7 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
   });
 
   it("depois de o registro FALHAR a trava é liberada: a lojista pode tentar de novo", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.spyOn(console, "error").mockImplementation(() => {});
     onRegistrarPagamentoMock.mockRejectedValueOnce(new Error("rede"));
     await renderizar(
@@ -319,9 +349,11 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     );
 
     await clicarAvancar();
+    await confirmarFinalizar();
     expect(onStatusChangeMock).not.toHaveBeenCalled();
 
     await clicarAvancar();
+    await confirmarFinalizar();
 
     expect(onRegistrarPagamentoMock).toHaveBeenCalledTimes(2);
     expect(onStatusChangeMock).toHaveBeenCalledTimes(1);
@@ -349,7 +381,8 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     expect(hospedeiro.textContent).toMatch(/Recebeu/i);
   });
 
-  it("pedido de R$ 0 que JÁ tem recebimento registrado: só avança, sem registrar de novo", async () => {
+  it("pedido de R$ 0 que JÁ tem recebimento registrado: só avança após confirmar finalizar, sem registrar de novo", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     await renderizar(
       pedidoFake({
         id: "ped-zero",
@@ -360,6 +393,7 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
     );
 
     await clicarAvancar();
+    await confirmarFinalizar();
 
     expect(onRegistrarPagamentoMock).not.toHaveBeenCalled();
     expect(onStatusChangeMock).toHaveBeenCalledWith(

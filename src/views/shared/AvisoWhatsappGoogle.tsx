@@ -1,11 +1,14 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { modoManutencao } from "@/config/configuracaoDaLoja";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useHaCamadaAberta } from "@/hooks/useHaCamadaAberta";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   type CSSProperties,
@@ -165,6 +168,7 @@ export function AvisoWhatsappGoogle({
   const emCurso = useRef(false);
   const elegivel =
     habilitado &&
+    !modoManutencao() &&
     !checkout &&
     !!user &&
     !!profile &&
@@ -243,6 +247,10 @@ export function AvisoWhatsappGoogle({
       erro={erro}
       salvando={salvando}
       aoAlterarTelefone={(valor) => {
+        if (telefoneEstrangeiroNaEntrada(valor)) {
+          setErro(MENSAGEM_TELEFONE_ESTRANGEIRO);
+          return;
+        }
         setTelefone(mascaraTelefoneDoCadastro(valor, telefone));
         setErro(null);
       }}

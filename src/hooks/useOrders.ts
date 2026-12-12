@@ -5547,6 +5547,7 @@ export function useOrders(
           }
 
           let resposta: RespostaDoCancelamento;
+          const fim = iniciarOperacaoSensivel("cancelamento-de-pedido");
           try {
             // O prazo cobre a chamada e a leitura do corpo da resposta: o
             // corpo também pode ficar pendurado. Estourou, cai no `catch`
@@ -5583,6 +5584,8 @@ export function useOrders(
                 ? MENSAGEM_CANCELAMENTO_SEM_RESPOSTA
                 : MENSAGEM_CANCELAMENTO_RECUPERAVEL,
             };
+          } finally {
+            fim();
           }
 
           if (resposta.desfecho !== "cancelado") {
@@ -6153,7 +6156,13 @@ export function useOrders(
         throw err;
       }
     },
-    [isAdmin, orders, user?.id, fetchPedidosCancelados],
+    [
+      isAdmin,
+      orders,
+      user?.id,
+      fetchPedidosCancelados,
+      iniciarOperacaoSensivel,
+    ],
   );
 
   /**

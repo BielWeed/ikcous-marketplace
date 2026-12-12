@@ -39,7 +39,7 @@ vi.mock("sonner", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -155,7 +155,9 @@ async function drenar() {
 }
 
 const cartao = () =>
-  hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]');
+  hospedeiro.querySelector<HTMLElement>(
+    '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+  );
 const janela = () => hospedeiro.querySelector<HTMLElement>('[role="dialog"]');
 const ficha = () =>
   hospedeiro.querySelector<HTMLElement>('[data-testid="detalhe-devolucao"]');
@@ -368,7 +370,7 @@ describe("Devoluções no computador — lista e ficha não modal", () => {
       contagem: {},
       itens: [],
     });
-    await montar(true, "d-1");
+    await montar(true, "00000000-0000-4000-8000-000000000001");
 
     expect(lista()?.textContent).toContain("Nenhuma devolução ainda");
     expect(ficha()?.textContent).toContain(DETALHE.protocolo);
@@ -440,7 +442,7 @@ async function escapeSinteticoDoLayout() {
 describe("Ficha da devolução — Escape sintético do AdminLayout não é do lojista", () => {
   it("ficha aberta já na montagem (Ver devolução num pedido): o Escape do layout não a fecha", async () => {
     tela(false);
-    await montar(true, "d-1");
+    await montar(true, "00000000-0000-4000-8000-000000000001");
     await drenar();
     expect(janela()).not.toBeNull();
 
@@ -453,7 +455,7 @@ describe("Ficha da devolução — Escape sintético do AdminLayout não é do l
 
   it("e o Esc de verdade do lojista, na mesma ficha, ainda fecha", async () => {
     tela(false);
-    await montar(true, "d-1");
+    await montar(true, "00000000-0000-4000-8000-000000000001");
     await drenar();
     await escapeSinteticoDoLayout();
 
@@ -471,7 +473,7 @@ describe("Ficha da devolução — Escape sintético do AdminLayout não é do l
     tela(false);
     const confirmar = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmar);
-    await montar(true, "d-1");
+    await montar(true, "00000000-0000-4000-8000-000000000001");
     await drenar();
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));

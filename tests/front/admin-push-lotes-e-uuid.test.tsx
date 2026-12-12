@@ -4,9 +4,9 @@
 // - T33-01: chunking sequencial em AdminPushView (<= 200 tokens e <= 180 KB
 //   UTF-8 reais por chamada a `send-push`, abaixo do teto de 256 KB da Edge),
 //   agregacao de entregues/falharam/mortos, preservacao do contrato de
-//   "Continuar" (nunca oferecer com entregues === 0; preservar restante exato
-//   sem duplicar lote ja entregue quando lote intermediario falha) e parada
-//   limpa ao desmontar ou trocar de conta.
+//   "Continuar" (nunca oferecer com entregues === 0; preservar apenas os lotes
+//   nunca tentados sem duplicar lote ja entregue nem o lote incerto que falhou)
+//   e parada limpa ao desmontar ou trocar de conta.
 // - T33-02: guarda de UUID valido em AdminPushView e AdminArea para impedir
 //   erro 22P02 no PostgREST e impedir queda no ramo ELSE ("todos") da RPC.
 import { act } from "react";
@@ -392,7 +392,7 @@ describe("T33-A — AdminPushView chunking (<= 200 tokens / <= 180 KB UTF-8) e g
     );
   });
 
-  it("T33-01: falha no lote 2 apos lote 1 entregar preserva restante exato para continuarEnvio sem duplicar lote 1", async () => {
+  it("T33-01: falha no lote 2 apos lote 1 entregar oferece Continuar so para o lote 3 nunca tentado, sem duplicar lote 1 nem lote 2", async () => {
     h.aparelhos = criarAlvos(450);
     h.invokeSendPush
       .mockImplementationOnce(
@@ -424,12 +424,25 @@ describe("T33-A — AdminPushView chunking (<= 200 tokens / <= 180 KB UTF-8) e g
       }
     ).body.tokens.map((t) => t.endpoint);
     expect(endpointsLote1).toHaveLength(200);
+    const endpointsLote2 = (
+      h.invokeSendPush.mock.calls[1][1] as {
+        body: { tokens: Array<{ endpoint: string }> };
+      }
+    ).body.tokens.map((t) => t.endpoint);
+    expect(endpointsLote2).toHaveLength(200);
     expect(h.ajustarLog).toHaveBeenLastCalledWith({ recipient_count: 200 });
+    expect(h.toast.warning).toHaveBeenCalledWith(
+      "Envio aceito para 200 de 450 aparelhos",
+      {
+        description:
+          "200 aparelhos podem já ter recebido esta campanha; Continuar envia só os 50 que nem foram tentados.",
+      },
+    );
 
     const continuar = botaoDeContinuar();
-    expect(continuar?.textContent).toBe("Continuar para os 250 não tentados");
+    expect(continuar?.textContent).toBe("Continuar para os 50 não tentados");
 
-    // Continua os 250 restantes: tambem fatiados em [200, 50] e sem repetir lote 1!
+    // Continua so os 50 nunca tentados (lote 3): sem repetir lote 1 nem lote 2!
     h.invokeSendPush.mockImplementation(
       async (_fn: string, opcoes: { body: { tokens: unknown[] } }) => ({
         data: {
@@ -450,34 +463,36 @@ describe("T33-A — AdminPushView chunking (<= 200 tokens / <= 180 KB UTF-8) e g
       await esperar(60);
     });
 
-    expect(h.invokeSendPush).toHaveBeenCalledTimes(4);
+    expect(h.invokeSendPush).toHaveBeenCalledTimes(3);
     const chamadasContinuacao = h.invokeSendPush.mock.calls.slice(2);
     expect(
       chamadasContinuacao.map(
         (c) => (c[1] as { body: { tokens: unknown[] } }).body.tokens.length,
       ),
-    ).toEqual([200, 50]);
+    ).toEqual([50]);
 
     const endpointsContinuacao = chamadasContinuacao.flatMap((c) =>
       (
         c[1] as { body: { tokens: Array<{ endpoint: string }> } }
       ).body.tokens.map((t) => t.endpoint),
     );
-    expect(endpointsContinuacao).toHaveLength(250);
-    const setLote1 = new Set(endpointsLote1);
+    expect(endpointsContinuacao).toHaveLength(50);
+    const setJaDisparados = new Set([...endpointsLote1, ...endpointsLote2]);
     for (const ep of endpointsContinuacao) {
-      expect(setLote1.has(ep)).toBe(false);
+      expect(setJaDisparados.has(ep)).toBe(false);
     }
-    expect(new Set([...endpointsLote1, ...endpointsContinuacao]).size).toBe(
-      450,
-    );
-    expect(h.ajustarLog).toHaveBeenLastCalledWith({ recipient_count: 450 });
+    expect(
+      new Set([...endpointsLote1, ...endpointsLote2, ...endpointsContinuacao])
+        .size,
+    ).toBe(450);
+    expect(h.ajustarLog).toHaveBeenLastCalledWith({ recipient_count: 250 });
     expect(botaoDeContinuar()).toBeUndefined();
   });
 
-  it("T33-01: continuarEnvio com 450 pendentes que falha no lote 2 atualiza log com progresso e mantem so o restante", async () => {
-    h.aparelhos = criarAlvos(650);
-    // handleSend: lote 1 (200) entrega, lote 2 falha -> sobram 450 pendentes.
+  it("T33-01: continuarEnvio com 450 pendentes que falha no lote 2 atualiza log com progresso e mantem so os nunca tentados", async () => {
+    h.aparelhos = criarAlvos(850);
+    // handleSend (850 -> [200, 200, 200, 200, 50]): lote 1 entrega, lote 2
+    // falha (incerto) -> sobram 450 nunca tentados.
     h.invokeSendPush
       .mockResolvedValueOnce({
         data: { enviados: 200, falharam: 0, naoTentados: 0, falhas: [] },
@@ -487,7 +502,8 @@ describe("T33-A — AdminPushView chunking (<= 200 tokens / <= 180 KB UTF-8) e g
         data: null,
         error: new Error("502 no handleSend"),
       })
-      // continuarEnvio (450 -> [200, 200, 50]): lote 1 (200) entrega, lote 2 falha -> sobram 250.
+      // continuarEnvio (450 -> [200, 200, 50]): lote 1 entrega, lote 2 falha
+      // (incerto) -> sobram 50 nunca tentados.
       .mockResolvedValueOnce({
         data: { enviados: 200, falharam: 0, naoTentados: 0, falhas: [] },
         error: null,
@@ -516,10 +532,12 @@ describe("T33-A — AdminPushView chunking (<= 200 tokens / <= 180 KB UTF-8) e g
     expect(h.invokeSendPush).toHaveBeenCalledTimes(4);
     expect(h.ajustarLog).toHaveBeenLastCalledWith({ recipient_count: 400 });
     expect(botaoDeContinuar()?.textContent).toBe(
-      "Continuar para os 250 não tentados",
+      "Continuar para os 50 não tentados",
     );
-    expect(hospedeiro.querySelector('[role="status"]')?.textContent).toContain(
-      "200 de 450 aparelhos",
+    const status = hospedeiro.querySelector('[role="status"]')?.textContent;
+    expect(status).toContain("200 de 450 aparelhos");
+    expect(status).toContain(
+      "200 aparelhos podem já ter recebido esta campanha; Continuar envia só os 50 que nem foram tentados.",
     );
   });
 

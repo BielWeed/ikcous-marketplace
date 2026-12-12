@@ -6,6 +6,7 @@ import {
   CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
   CLASSE_SELO_DESCONTO,
 } from "@/lib/cor-do-preco-promocional";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import type { Product } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
@@ -199,7 +200,7 @@ function CartaoOfertaCompacta({
   // Cartão largo (uma oferta só, foto ao lado): a pílula também mora na linha
   // do preço antigo; o estoque segue como texto corrido, como sempre foi.
   const temDesconto = Boolean(precoAntigo) && discount > 0;
-  const temEstoque = esgotado || product.stock <= 10;
+  const temEstoque = esgotado || product.stock <= LIMIAR_PADRAO_DE_ESTOQUE;
   const textoDoDesconto = `${aPartirDe ? "até " : ""}${discount}% OFF`;
   const textoDoEstoque = esgotado
     ? "Esgotado"

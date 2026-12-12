@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase", () => ({ supabase: { rpc } }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const detalhe = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV261103-AAAAA",
   order_id: "o-1",
   tipo: "arrependimento",

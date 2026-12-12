@@ -3,7 +3,7 @@
 // Provas que faltavam no gancho `useSearch` (caça por mutação, 24/11/2026):
 // o teto de preço guardado fora da tela, a ordem A-Z (esgotado no fim, número
 // "natural", acento e caixa sem peso) e o instante exato em que o termo e a
-// faixa de preço passam a valer (300 ms e 500 ms).
+// faixa de preço passam a valer (o termo na hora, a faixa aos 500 ms).
 import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,14 +137,11 @@ describe("useSearch — fronteiras da faixa, do nome e do debounce", () => {
       produto("b", "Saia preta", 90),
     ];
 
-    it("o termo só filtra a lista aos 300 ms, não antes", () => {
+    it("o termo filtra a lista na hora: os 300 ms de espera são do campo da tela, não do gancho", () => {
       montar({ produtos });
       act(() => {
         api.setQuery("saia");
       });
-      passar(299);
-      expect(ids()).toHaveLength(2);
-      passar(1);
       expect(ids()).toEqual(["b"]);
     });
 

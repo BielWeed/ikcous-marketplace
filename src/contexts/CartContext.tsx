@@ -13,6 +13,7 @@ import {
 } from "@/lib/catalogo-do-carrinho";
 import { haChaveDoPedidoVigente } from "@/lib/chave-do-pedido";
 import { liberarCopiasPorProduto } from "@/lib/copias-por-produto";
+import type { OrigemDaEscolhaDoEndereco } from "@/lib/endereco-de-entrega";
 import {
   chaveDaLinha,
   chaveDoItem,
@@ -328,6 +329,10 @@ export interface CartState {
    *  carrinho: é por ele que a calculadora aponta para o CEP do endereço
    *  que vai receber. Troca de conta/saída zera. */
   enderecoSelecionadoId: string | null;
+  /** O endereço marcado veio de um toque explícito da cliente (`true`) ou
+   *  foi o checkout assumindo o principal sozinho (`false`)? Só a escolha
+   *  da cliente sobrevive quando o endereço principal da conta muda. */
+  enderecoEscolhidoPelaCliente: boolean;
 }
 
 export interface CartActions {
@@ -376,7 +381,11 @@ export interface CartActions {
     origem?: OrigemDaEscolhaDoFrete,
   ) => void;
   setShippingCep: (cep: string | null) => void;
-  setEnderecoSelecionadoId: (id: string | null) => void;
+  /** `origem` padrão `automatica`: só a escolha explícita da cliente passa `cliente`. */
+  setEnderecoSelecionadoId: (
+    id: string | null,
+    origem?: OrigemDaEscolhaDoEndereco,
+  ) => void;
   /** Relê AGORA preço, estoque e situação de cada item no catálogo e deixa o
    *  carrinho como a loja está hoje (o que mudou sai em aviso). Serve a
    *  recusa "Os valores do pedido mudaram. Atualize o carrinho": o app só
@@ -807,9 +816,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const [shippingCep, setShippingCep] = React.useState<string | null>(null);
-  const [enderecoSelecionadoId, setEnderecoSelecionadoId] = React.useState<
-    string | null
-  >(null);
+  // Mesmo contrato do frete acima: o id e QUEM o escolheu mudam juntos, num
+  // estado só (um id nulo nunca é "da cliente").
+  const [escolhaDoEndereco, setEscolhaDoEndereco] = React.useState<{
+    id: string | null;
+    daCliente: boolean;
+  }>({ id: null, daCliente: false });
+  const enderecoSelecionadoId = escolhaDoEndereco.id;
+  const enderecoEscolhidoPelaCliente = escolhaDoEndereco.daCliente;
+  const setEnderecoSelecionadoId = useCallback(
+    (id: string | null, origem: OrigemDaEscolhaDoEndereco = "automatica") => {
+      setEscolhaDoEndereco({
+        id,
+        daCliente: id !== null && origem === "cliente",
+      });
+    },
+    [],
+  );
   const isInitialLoad = useRef(true);
   const syncLocked = useRef(true); // Guard for initial hydration
   const persistenciaLocalPendenteRef = useRef(false);
@@ -1106,6 +1129,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+
+  // Zera a memória quando o boot limpa o aparelho sem troca de conta.
+  useEffect(() => {
+    const aoApagar = () => {
+      if (userIdAtualRef.current) return;
+      const vazio: CartItem[] = [];
+      cartRef.current = vazio;
+      cartLimpoRef.current = vazio;
+      geracaoDoCatalogoRef.current += 1;
+      setCart(vazio);
+      definirPersistenciaLocalPendente(false);
+    };
+    window.addEventListener("ikcous:dados-da-conta-apagados", aoApagar);
+    return () => {
+      window.removeEventListener("ikcous:dados-da-conta-apagados", aoApagar);
+    };
+  }, [definirPersistenciaLocalPendente]);
 
   // Duas leituras da MESMA conta podem se sobrepor (aviso ao vivo + rede que
   // volta). Só a MAIS NOVA vale: a antiga trazia o retrato do banco e o estoque
@@ -1696,6 +1736,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [
     userId,
     syncFromDB,
+    setEnderecoSelecionadoId,
     setSelectedShippingOption,
     cancelarReleitura,
     cancelarReenvioAgendado,
@@ -2557,6 +2598,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       freteEscolhidoPelaCliente,
       shippingCep,
       enderecoSelecionadoId,
+      enderecoEscolhidoPelaCliente,
     }),
     [
       cart,
@@ -2572,6 +2614,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       freteEscolhidoPelaCliente,
       shippingCep,
       enderecoSelecionadoId,
+      enderecoEscolhidoPelaCliente,
     ],
   );
 
@@ -2599,6 +2642,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       getCartTotal,
       getCartCount,
       setSelectedShippingOption,
+      setEnderecoSelecionadoId,
       renovarPeloCatalogo,
       relerCarrinhoSalvo,
     ],

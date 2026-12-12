@@ -47,6 +47,9 @@ interface PropsDoAnularVendaDoBalcao {
   /** O Voltar do celular fecha só a pergunta. Só a tela Vender liga: na ficha e
    * na lista de pedidos o formulário segue sem entrada própria no histórico. */
   readonly voltarFechaAPergunta?: boolean;
+  // Controle opcional para o recibo fechar a pergunta antes de desmontá-la.
+  readonly aberto?: boolean;
+  readonly aoMudarAberto?: (aberto: boolean) => void;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -59,10 +62,20 @@ export function AnularVendaDoBalcao({
   prazoEncerrado = false,
   abrirAoMontar = false,
   voltarFechaAPergunta = false,
+  aberto: abertoProp,
+  aoMudarAberto,
   aoAnular,
   aoConcluir,
 }: PropsDoAnularVendaDoBalcao): ReactElement | null {
-  const [aberto, setAberto] = useState(abrirAoMontar && !prazoEncerrado);
+  const [abertoInterno, setAbertoInterno] = useState(
+    abrirAoMontar && !prazoEncerrado,
+  );
+  const controlado = abertoProp !== undefined;
+  const aberto = controlado ? abertoProp : abertoInterno;
+  function definirAberto(proximo: boolean): void {
+    if (!controlado) setAbertoInterno(proximo);
+    aoMudarAberto?.(proximo);
+  }
   const [motivo, setMotivo] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -98,7 +111,7 @@ export function AnularVendaDoBalcao({
 
   function fechar(): void {
     devolverFoco.current = true;
-    setAberto(false);
+    definirAberto(false);
     setErro(null);
   }
 
@@ -141,7 +154,7 @@ export function AnularVendaDoBalcao({
         ref={botaoRef}
         type="button"
         variant="outline"
-        onClick={() => setAberto(true)}
+        onClick={() => definirAberto(true)}
         className="pdv-secondary pdv-annul-trigger"
       >
         <Ban aria-hidden="true" className="pdv-red size-5" />

@@ -41,9 +41,11 @@ interface DefinicaoDeEtapa {
   readonly rotulo: string;
   /** Unidade por extenso — usada na barra proporcional ("13 pedidos criados"). */
   readonly unidade: string;
+  readonly unidadeSingular: string;
   /** Unidade curta — usada no cartão de etapas ("13 pedidos"), sem repetir
    * o nome da etapa duas vezes. */
   readonly unidadeCurta: string;
+  readonly unidadeCurtaSingular: string;
 }
 
 interface EtapaMedida extends DefinicaoDeEtapa {
@@ -56,25 +58,33 @@ const ETAPAS_MEDIDAS: readonly DefinicaoDeEtapa[] = [
     chave: "visitas",
     rotulo: "Visitas",
     unidade: "entradas",
+    unidadeSingular: "entrada",
     unidadeCurta: "entradas",
+    unidadeCurtaSingular: "entrada",
   },
   {
     chave: "carrinhos",
     rotulo: "Carrinhos",
     unidade: "pessoas com carrinho",
+    unidadeSingular: "pessoa com carrinho",
     unidadeCurta: "pessoas",
+    unidadeCurtaSingular: "pessoa",
   },
   {
     chave: "pedidosCriados",
     rotulo: "Pedidos criados",
     unidade: "pedidos criados",
+    unidadeSingular: "pedido criado",
     unidadeCurta: "pedidos",
+    unidadeCurtaSingular: "pedido",
   },
   {
     chave: "pedidosPagos",
     rotulo: "Pedidos pagos",
     unidade: "pedidos pagos",
+    unidadeSingular: "pedido pago",
     unidadeCurta: "pagos",
+    unidadeCurtaSingular: "pago",
   },
 ];
 
@@ -337,17 +347,21 @@ export function FunilEPedidosDoCrm({
     const valor =
       etapa.chave === "visitas" ? visitas?.visitas : funil?.[etapa.chave];
     const noLimite = etapa.chave === "visitas" && estado?.naoConfiavel;
-    return valor == null
-      ? []
-      : [
-          {
-            ...etapa,
-            valor,
-            unidadeCurta: noLimite
-              ? "entradas (contagem no limite)"
-              : etapa.unidadeCurta,
-          },
-        ];
+    if (valor == null) return [];
+    const unidadeCurta = noLimite
+      ? valor === 1
+        ? "entrada (contagem no limite)"
+        : "entradas (contagem no limite)"
+      : valor === 1
+        ? etapa.unidadeCurtaSingular
+        : etapa.unidadeCurta;
+    return [
+      {
+        ...etapa,
+        valor,
+        unidadeCurta,
+      },
+    ];
   });
   return (
     <div
@@ -462,7 +476,9 @@ export function FunilEPedidosDoCrm({
                     {!!visitas.previas && (
                       <p>
                         Fora da conta: {formatarInteiro(visitas.previas)}{" "}
-                        pré-visualizações de link e robôs
+                        {visitas.previas === 1
+                          ? "pré-visualização de link ou robô"
+                          : "pré-visualizações de link e robôs"}
                       </p>
                     )}
                   </>

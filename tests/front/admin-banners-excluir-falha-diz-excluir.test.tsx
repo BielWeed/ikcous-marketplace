@@ -211,8 +211,11 @@ describe('AdminBannersView — o aviso de falha ao excluir diz "excluir"', () =>
     ).toBe("Outro título");
   });
 
-  it("deleteBanner falhando avisa 'Erro ao excluir o banner.'", async () => {
-    deleteBanner.mockRejectedValueOnce(new Error("falha de rede"));
+  it("deleteBanner falhando não duplica o aviso na tela", async () => {
+    deleteBanner.mockImplementationOnce(async () => {
+      toastError("Erro ao excluir banner.");
+      throw new Error("falha de rede");
+    });
     vi.spyOn(console, "error").mockImplementation(() => {});
     await montar();
 
@@ -234,6 +237,8 @@ describe('AdminBannersView — o aviso de falha ao excluir diz "excluir"', () =>
     });
 
     expect(deleteBanner).toHaveBeenCalledTimes(1);
-    expect(toastError).toHaveBeenCalledWith("Erro ao excluir o banner.");
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "Erro ao excluir banner.",
+    );
   });
 });

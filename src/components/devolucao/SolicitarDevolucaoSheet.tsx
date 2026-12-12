@@ -53,6 +53,7 @@ import {
   explicacaoMetodo,
   explicacaoResolucao,
   formatarDia,
+  formatarDiaDoPrazoCurto,
   formatarReais,
   fotosObrigatorias,
   porqueMotivoIndisponivel,
@@ -1535,7 +1536,9 @@ function Prazos({
             )}
           >
             até{" "}
-            {formatarDia(linha.ate).slice(0, linha.dataCurta ? 5 : undefined)}
+            {linha.dataCurta
+              ? formatarDiaDoPrazoCurto(linha.ate)
+              : formatarDia(linha.ate)}
             {!linha.aberta && <span className="sr-only"> (encerrado)</span>}
           </time>
         </li>

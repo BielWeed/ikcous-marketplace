@@ -21,7 +21,15 @@ vi.mock("@/lib/pagamento-pelo-app-no-painel", () => ({
   usePagamentoPeloApp: () => duble.pagamentoPeloApp,
 }));
 
-import { FaixaLojaNaoAceitaPedidos } from "@/components/admin/inicio/FaixaLojaNaoAceitaPedidos";
+import {
+  FaixaLojaNaoAceitaPedidos,
+  textoDaFaixaLojaNaoAceitaPedidos,
+} from "@/components/admin/inicio/FaixaLojaNaoAceitaPedidos";
+import {
+  entradaDosSeisPassos,
+  estadoDaEntrega,
+  seisPassosDaLojaPronta,
+} from "@/lib/loja-pronta";
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -167,6 +175,78 @@ describe("Início — faixa da loja que ainda não aceita pedidos", () => {
     };
     await montar(false);
     expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_A_ENTREGA}`);
+  });
+
+  it("CEP de rua com alcance vazio (sem botão 'Está certo' em Ver os seis passos): manda confirmar em Entrega e frete com a mesma frase de loja-pronta", async () => {
+    const config = {
+      originCep: "30130-010",
+      localCepRange: "",
+      shippingCoverage: "local",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: true,
+      entregaConfirmada: false,
+    };
+    const passoEntrega = seisPassosDaLojaPronta(
+      entradaDosSeisPassos(config, {
+        pixOk: false,
+        formasNaEntrega: ["pix"],
+        produtos: [],
+        configCarregando: false,
+        produtosCarregando: false,
+        entrega: estadoDaEntrega(config, false),
+      }),
+    ).find((p) => p.chave === "entrega");
+
+    expect(passoEntrega?.aConfirmar).toBeUndefined();
+    expect(passoEntrega?.explicacaoPendente).toBe(
+      "A entrega na cidade ainda está desligada e alcançaria só CEPs que começam com 30130. Confirme em Entrega e frete.",
+    );
+
+    duble.config = config;
+    await montar();
+    expect(hospedeiro.textContent).toBe(
+      `${ABERTURA} ${passoEntrega?.explicacaoPendente}`,
+    );
+    expect(hospedeiro.textContent).not.toContain("Ver os seis passos");
+    expect(hospedeiro.textContent).not.toContain("“Como você entrega”");
+    expect(textoDaFaixaLojaNaoAceitaPedidos(config, false)).toBe(
+      `${ABERTURA} ${passoEntrega?.explicacaoPendente}`,
+    );
+  });
+
+  it("CEP de rua com alcance vazio e pagamento também pendente: manda entrega em Entrega e frete e só o pagamento em Ver os seis passos", async () => {
+    duble.config = {
+      originCep: "30130-010",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(
+      `${ABERTURA} A entrega na cidade ainda está desligada e alcançaria só CEPs que começam com 30130. Confirme em Entrega e frete. ${CONFIRME_O_PAGAMENTO}`,
+    );
+    expect(hospedeiro.textContent).not.toContain("“Como você entrega”");
+  });
+
+  it("CONTROLE: CEP de rua COM alcance preenchido (passo tem botão 'Está certo'): mantém o texto atual de Ver os seis passos", async () => {
+    duble.config = {
+      originCep: "30130-010",
+      localCepRange: "30000-000, 31999-999",
+      shippingCoverage: "local",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: true,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_A_ENTREGA}`);
+    expect(hospedeiro.textContent).not.toContain("Confirme em Entrega e frete");
+
+    duble.config = {
+      originCep: "30130-010",
+      localCepRange: "30000-000, 31999-999",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montar();
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_OS_DOIS}`);
   });
 
   it("CONTROLE: pagamento pelo app ligado com transportadora ligada, ou com frete grátis nacional por produto: sem faixa", async () => {

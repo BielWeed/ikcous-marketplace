@@ -125,9 +125,11 @@ import {
 } from "@/utils/admin-cache-generation";
 
 let cachedProductsTotal = 0;
+let cachedProductsTotalFilterKey: string | null = null;
 
 registrarLimpadorDeCachesDeAdmin(() => {
   cachedProductsTotal = 0;
+  cachedProductsTotalFilterKey = null;
 });
 
 /** Lucro em reais, igual ao resto do painel: "R$ 300,00" ou, negativo,
@@ -298,6 +300,15 @@ export const AdminProductsView = memo(function AdminProductsView({
   // lista antiga ainda está na tela. Também sai em "Ver todos".
   const [modoEstoqueBaixo, setModoEstoqueBaixo] = useState(false);
   const [estoqueBaixoPronto, setEstoqueBaixoPronto] = useState(false);
+  const chaveDoFiltroAtual = JSON.stringify([
+    modoSemCusto,
+    modoEstoqueBaixo,
+    termoDeBusca,
+    filterCategory,
+  ]);
+  const [chaveDoTotalCarregado, setChaveDoTotalCarregado] = useState<
+    string | null
+  >(() => (cachedProductsTotal > 0 ? cachedProductsTotalFilterKey : null));
   const filtrosAntesDaVisao = useRef<{
     busca: string;
     categoria: string;
@@ -490,6 +501,7 @@ export const AdminProductsView = memo(function AdminProductsView({
           if (achados || !silenciosa) setLoadError(!achados);
           if (achados) {
             setSemCusto(achados.products);
+            setChaveDoTotalCarregado(chaveDoFiltroAtual);
             ultimaCargaBemSucedida.current = Date.now();
           }
           return;
@@ -501,8 +513,12 @@ export const AdminProductsView = memo(function AdminProductsView({
           setLoadError(false);
           setErroSilencioso(false);
           setTotalProducts(result.total);
+          setChaveDoTotalCarregado(chaveDoFiltroAtual);
           // O total filtrado por estoque não é o do catálogo guardado.
-          if (!modoEstoqueBaixo) cachedProductsTotal = result.total;
+          if (!modoEstoqueBaixo) {
+            cachedProductsTotal = result.total;
+            cachedProductsTotalFilterKey = chaveDoFiltroAtual;
+          }
           if (modoEstoqueBaixo) setEstoqueBaixoPronto(true);
 
           const maxPage = Math.max(0, Math.ceil(result.total / pageSize) - 1);
@@ -518,7 +534,11 @@ export const AdminProductsView = memo(function AdminProductsView({
               if (leituraSuperada()) return;
               if (ultima) {
                 setTotalProducts(ultima.total);
-                if (!modoEstoqueBaixo) cachedProductsTotal = ultima.total;
+                setChaveDoTotalCarregado(chaveDoFiltroAtual);
+                if (!modoEstoqueBaixo) {
+                  cachedProductsTotal = ultima.total;
+                  cachedProductsTotalFilterKey = chaveDoFiltroAtual;
+                }
               } else {
                 setErroSilencioso(silenciosa);
                 if (!silenciosa) setLoadError(true);
@@ -546,6 +566,7 @@ export const AdminProductsView = memo(function AdminProductsView({
       pageSize,
       termoDeBusca,
       filterCategory,
+      chaveDoFiltroAtual,
       setCurrentPage,
     ],
   );
@@ -602,20 +623,48 @@ export const AdminProductsView = memo(function AdminProductsView({
     if (active) void loadData(currentPage);
   });
 
-  const simulatorMetrics = useMemo(() => {
-    const cost = Number.parseFloat(simCost) || 0;
-    const price = Number.parseFloat(simPrice) || 0;
-    const stock = Number.parseInt(simStock) || 0;
+  const limparEstoqueDoSimulador = useCallback((valor: string): string => {
+    const texto = valor.trim();
+    if (texto === "" || texto.startsWith("-") || texto.startsWith("−")) {
+      return "";
+    }
+    const [parteInteira = ""] = texto.split(/[.,]/);
+    return parteInteira.replace(/\D/g, "");
+  }, []);
 
-    const unitProfit = price - cost;
-    const temBase = price > 0 && cost > 0;
+  const simulatorMetrics = useMemo(() => {
+    const lerValorNaoNegativo = (texto: string): number | null => {
+      const limpo = texto.trim();
+      if (limpo === "" || limpo.startsWith("-") || limpo.startsWith("−")) {
+        return null;
+      }
+      const valor = parseValorBR(limpo);
+      return valor !== null && valor >= 0 ? valor : null;
+    };
+
+    const costValido = lerValorNaoNegativo(simCost);
+    const priceValido = lerValorNaoNegativo(simPrice);
+    const cost = costValido ?? 0;
+    const price = priceValido ?? 0;
+    const estoqueTexto = limparEstoqueDoSimulador(simStock);
+    const stockBruto =
+      estoqueTexto === "" ? 0 : Number.parseInt(estoqueTexto, 10);
+    const stock = Number.isFinite(stockBruto) ? stockBruto : 0;
+
+    const unitProfit = Math.round((price - cost) * 100) / 100;
+    const temBase =
+      priceValido !== null && priceValido > 0 && costValido !== null;
     const margin = temBase
       ? Math.round((unitProfit / price) * 10000) / 100
       : null;
-    const roi = temBase ? (unitProfit / cost) * 100 : null;
-    const totalCost = cost * stock;
-    const totalRevenue = price * stock;
-    const totalProfit = totalRevenue - totalCost;
+    const roi = temBase && cost > 0 ? (unitProfit / cost) * 100 : null;
+    const totalCostBruto = Math.round(cost * stock * 100) / 100;
+    const totalRevenueBruto = Math.round(price * stock * 100) / 100;
+    const totalCost = Number.isFinite(totalCostBruto) ? totalCostBruto : 0;
+    const totalRevenue = Number.isFinite(totalRevenueBruto)
+      ? totalRevenueBruto
+      : 0;
+    const totalProfit = Math.round((totalRevenue - totalCost) * 100) / 100;
 
     let health: "excellent" | "good" | "low" | "danger" | "indefinida";
     let healthLabel: string;
@@ -646,7 +695,7 @@ export const AdminProductsView = memo(function AdminProductsView({
       health,
       healthLabel,
     };
-  }, [simCost, simPrice, simStock]);
+  }, [simCost, simPrice, simStock, limparEstoqueDoSimulador]);
 
   const toggleHelp = (key: string) => {
     setExpandedHelp((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -901,6 +950,13 @@ export const AdminProductsView = memo(function AdminProductsView({
     return ["all", ...dbCategories.map((c) => c.name)];
   }, [dbCategories]);
 
+  const totalDoCatalogoIndisponivel =
+    loadError ||
+    (!hasLoadedOnce && totalProducts === 0) ||
+    (modoSemCusto && semCusto === null) ||
+    (modoEstoqueBaixo && !estoqueBaixoPronto) ||
+    chaveDoTotalCarregado !== chaveDoFiltroAtual;
+
   const kpiCards = useMemo<readonly MetricaDoPainel[]>(
     () => [
       {
@@ -993,10 +1049,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       {
         id: "produtos-cadastrados",
         label: "Produtos no Catálogo",
-        value:
-          modoSemCusto && semCusto === null
-            ? "—"
-            : `${totalDaLista} ${totalDaLista === 1 ? "item" : "itens"}`,
+        value: totalDoCatalogoIndisponivel
+          ? "—"
+          : `${totalDaLista} ${totalDaLista === 1 ? "item" : "itens"}`,
         icon: ShoppingBag,
         accent: "text-indigo-300",
         // PAINEL-09: o número é o total FILTRADO (total_count da RPC com
@@ -1017,9 +1072,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       financialStats,
       liquidoEstimado,
       totalDaLista,
+      totalDoCatalogoIndisponivel,
       modoSemCusto,
       modoEstoqueBaixo,
-      semCusto,
       termoDeBusca,
       filterCategory,
     ],
@@ -1099,17 +1154,24 @@ export const AdminProductsView = memo(function AdminProductsView({
       // `ativo = true` (supabase/migrations/20260822000100_...sql:187-192)
       // — sem rebuscar aqui, "Capital Alocado" continua contando um
       // produto que acabou de sair (ou entrar) do filtro do servidor, com
-      // os cartões visíveis na mesma dobra. `toggleProductStatus` resolve
-      // falsy numa falha (sem lançar) — não rebusca nesse caso, porque
-      // nada mudou de fato no catálogo do servidor.
-      const sucesso = await toggleProductStatus(id, active);
-      if (sucesso) {
-        refreshFinancialStats();
-        // Na visão "Sem custo" a lista é esta tela que guarda: sem recarregar,
-        // o produto pausado continuaria nela.
-        // Idem em "Estoque baixo": o produto pausado sai do filtro dos ativos.
-        if (modoSemCusto || modoEstoqueBaixo) recarregarAtualRef.current();
+      // os cartões visíveis na mesma dobra. `toggleProductStatus` pode
+      // resolver falsy (trava de clique repetido, sem permissão ou offline)
+      // ou relançar o erro após reverter o estado otimista e avisar no
+      // toast — em ambos os casos nada mudou no servidor, então não rebusca.
+      try {
+        const sucesso = await toggleProductStatus(id, active);
+        if (!sucesso) return;
+      } catch {
+        // O hook já mostrou o toast (`avisarFalhaDoProduto`) e reverteu o
+        // estado otimista; engolir evita rejeição não tratada sem duplicar
+        // o aviso.
+        return;
       }
+      refreshFinancialStats();
+      // Na visão "Sem custo" a lista é esta tela que guarda: sem recarregar,
+      // o produto pausado continuaria nela.
+      // Idem em "Estoque baixo": o produto pausado sai do filtro dos ativos.
+      if (modoSemCusto || modoEstoqueBaixo) recarregarAtualRef.current();
     },
     [
       toggleProductStatus,
@@ -1438,6 +1500,11 @@ export const AdminProductsView = memo(function AdminProductsView({
     refreshFinancialStats,
     setCurrentPage,
   ]);
+
+  const produtoParaExcluir =
+    productToDelete !== null
+      ? lista.find((p) => p.id === productToDelete)
+      : undefined;
 
   return (
     <div
@@ -2316,14 +2383,13 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-cost"
                           name="cost"
-                          type="number"
-                          step="0.01"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           autoComplete="off"
                           value={simCost}
                           onChange={(e) => setSimCost(e.target.value)}
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
-                          placeholder="0.00"
+                          placeholder="0,00"
                         />
                       </div>
                     </div>
@@ -2340,14 +2406,13 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-price"
                           name="price"
-                          type="number"
-                          step="0.01"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           autoComplete="off"
                           value={simPrice}
                           onChange={(e) => setSimPrice(e.target.value)}
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
-                          placeholder="0.00"
+                          placeholder="0,00"
                         />
                       </div>
                     </div>
@@ -2364,11 +2429,15 @@ export const AdminProductsView = memo(function AdminProductsView({
                         <input
                           id="sim-stock"
                           name="stock"
-                          type="number"
-                          min="0"
+                          type="text"
+                          inputMode="numeric"
                           autoComplete="off"
                           value={simStock}
-                          onChange={(e) => setSimStock(e.target.value)}
+                          onChange={(e) =>
+                            setSimStock(
+                              limparEstoqueDoSimulador(e.target.value),
+                            )
+                          }
                           className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface py-2 pl-8 pr-3 font-mono text-xs text-white transition-all focus:border-sky-300 focus:outline-none"
                           placeholder="0"
                         />
@@ -2488,7 +2557,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                       {
                         rotulo: "Capital de Lote (Custo)",
                         cor: "text-white",
-                        valor: `R$ ${simulatorMetrics.totalCost.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+                        valor: `R$ ${simulatorMetrics.totalCost.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                       },
                     ].map(({ rotulo, valor, cor }) => (
                       <div
@@ -2529,6 +2598,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                         Faturamento Potencial: R${" "}
                         {simulatorMetrics.totalRevenue.toLocaleString("pt-BR", {
                           minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
                         })}
                       </p>
                     </div>
@@ -2560,18 +2630,35 @@ export const AdminProductsView = memo(function AdminProductsView({
                 Confirmar Exclusão
               </AlertDialogTitle>
               <AlertDialogDescription className="text-xs text-zinc-400 [overflow-wrap:anywhere]">
-                “
-                {lista.find((p) => p.id === productToDelete)?.name ??
-                  "Este produto"}
-                ” sai do catálogo para sempre. Não dá para desfazer. Banners que
-                apontam para este produto ficam com o link quebrado. Revise os
-                banners após excluir.
+                “{produtoParaExcluir?.name ?? "Este produto"}” sai do catálogo e
+                não dá para desfazer. Os códigos deste produto (código interno e
+                código de barras das variações) ficam presos a ele e não poderão
+                ser usados em outro cadastro. Se você só quer tirar da vitrine
+                por um tempo, use Pausar: dá para voltar quando quiser. Banners
+                que apontam para este produto ficam com o link quebrado. Revise
+                os banners após excluir.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter className="mt-4 gap-2">
+            <AlertDialogFooter className="mt-4 !flex-col gap-2">
               <AlertDialogCancel className="produto-secundario w-full">
                 Cancelar
               </AlertDialogCancel>
+              {produtoParaExcluir?.isActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProductToDelete(null);
+                    void handleToggleStatus(
+                      produtoParaExcluir.id,
+                      produtoParaExcluir.isActive,
+                    );
+                  }}
+                  className="produto-secundario w-full"
+                >
+                  <Pause aria-hidden="true" className="mr-2 size-4" /> Pausar em
+                  vez de excluir
+                </button>
+              )}
               <AlertDialogAction
                 onClick={() => {
                   foco.marcarExclusao();

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { clearAnalyticsCache } from "@/hooks/useAnalytics";
+import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import {
   AVISO_RESGATE_ETIQUETA,
   corpoDoErroDaEdge,
-  formatarDia,
   formatarReais,
   fraseDasPecasDeProdutoExcluido,
   lerDevolucaoDetalhe,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { ehUuidValido } from "@/lib/uuid-valido";
 import type {
   ContagemPorStatus,
   DevolucaoDetalhe,
@@ -295,12 +297,14 @@ export function useDevolucoesAdmin(args: {
   };
 }
 
-/** Quantas devoluções estão em andamento (botão da tela de Pedidos). */
+/** Quantas devoluções estão em andamento e desistências por contato a conferir (botão da tela de Pedidos). */
 export function useDevolucoesAbertas(ativo = true): {
   abertas: number | null;
   solicitadas: number;
+  desistencias: number | null;
 } {
   const [contagem, setContagem] = useState<ContagemPorStatus | null>(null);
+  const [desistencias, setDesistencias] = useState<number | null>(null);
 
   useEffect(() => {
     if (!ativo) return;
@@ -308,29 +312,44 @@ export function useDevolucoesAbertas(ativo = true): {
     // Leitura mais nova atropela a mais velha: resposta atrasada não volta o
     // número no tempo (mesmo padrão do `useAvisosDoLojista`).
     let rodadaAtual = 0;
-    const ler = async () => {
+    const ler = () => {
       const rodada = ++rodadaAtual;
-      try {
-        const { data, error } = await supabase.rpc("admin_devolucoes_listar", {
-          p_limite: 1,
-        });
-        const lista = error ? null : lerListaAdmin(data);
-        if (vivo && rodada === rodadaAtual && lista) {
-          setContagem(lista.contagem);
+      void (async () => {
+        try {
+          const { data, error } = await supabase.rpc(
+            "admin_devolucoes_listar",
+            {
+              p_limite: 1,
+            },
+          );
+          const lista = error ? null : lerListaAdmin(data);
+          if (vivo && rodada === rodadaAtual && lista) {
+            setContagem(lista.contagem);
+          }
+        } catch {
+          // Botão continua existindo, só sem o número: a tela de Devoluções
+          // diz a verdade quando aberta. Na releitura, o número anterior fica.
         }
-      } catch {
-        // Botão continua existindo, só sem o número: a tela de Devoluções
-        // diz a verdade quando aberta. Na releitura, o número anterior fica.
-      }
+      })();
+      void contarDesistenciasDoPainel()
+        .then((total) => {
+          if (vivo && rodada === rodadaAtual) {
+            setDesistencias(total);
+          }
+        })
+        .catch(() => {
+          // Falha em desistências não derruba a contagem de devoluções. Na
+          // releitura, o número anterior fica.
+        });
     };
-    void ler();
+    ler();
     // A tela de Pedidos fica aberta no balcão: relê quando a página volta ao
     // foco (celular desbloqueado) e quando o painel pede recontagem (prazo de
     // devolução salvo), os mesmos gatilhos do sino. Sem apagar o número.
     const aoMudarAVisibilidade = () => {
-      if (document.visibilityState === "visible") void ler();
+      if (document.visibilityState === "visible") ler();
     };
-    const aoPedirRecontagem = () => void ler();
+    const aoPedirRecontagem = () => ler();
     document.addEventListener("visibilitychange", aoMudarAVisibilidade);
     window.addEventListener(EVENTO_RECONTAR_AVISOS, aoPedirRecontagem);
     return () => {
@@ -343,6 +362,7 @@ export function useDevolucoesAbertas(ativo = true): {
   return {
     abertas: contagem ? totalAbertas(contagem) : null,
     solicitadas: contagem?.solicitada ?? 0,
+    desistencias,
   };
 }
 
@@ -364,6 +384,7 @@ export interface FichaDaDevolucao {
   fotos: ReadonlyMap<string, string | null>;
   carregando: boolean;
   erro: boolean;
+  naoEncontrada: boolean;
   emVoo: AcaoEmVoo | null;
   recarregar: () => Promise<void>;
   aprovar: (args: {
@@ -448,6 +469,7 @@ export function useDevolucaoAdmin(
   );
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(false);
+  const [naoEncontrada, setNaoEncontrada] = useState(false);
   const [emVoo, setEmVoo] = useState<AcaoEmVoo | null>(null);
   const [avisoDaEtiqueta, setAvisoDaEtiqueta] =
     useState<AvisoDaEtiquetaReversa | null>(null);
@@ -475,13 +497,24 @@ export function useDevolucaoAdmin(
   }, [id, aoMudar]);
 
   const carregar = useCallback(async () => {
-    if (!montadoRef.current || !id || idRef.current !== id) return;
+    if (!montadoRef.current || id === null || idRef.current !== id) return;
     const rodada = ++rodadaRef.current;
+    if (!ehUuidValido(id)) {
+      ultimaLidaRef.current = null;
+      setDetalhe(null);
+      setFotos(new Map());
+      setErro(false);
+      setNaoEncontrada(true);
+      setCarregando(false);
+      return;
+    }
     const valeAinda = () =>
       montadoRef.current &&
       idRef.current === id &&
       rodada === rodadaRef.current;
     setCarregando(true);
+    setErro(false);
+    setNaoEncontrada(false);
     try {
       const { data, error } = await aguardarComPrazo(
         Promise.resolve(supabase.rpc("devolucao_detalhe", { p_id: id })),
@@ -489,6 +522,18 @@ export function useDevolucaoAdmin(
         () => erroDeConsultaSemResposta(),
       );
       if (!valeAinda()) return;
+      const codigoErro =
+        error && typeof error === "object" && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+      if (codigoErro === "P0002" || (!error && data == null)) {
+        ultimaLidaRef.current = null;
+        setDetalhe(null);
+        setFotos(new Map());
+        setErro(false);
+        setNaoEncontrada(true);
+        return;
+      }
       const lida = error ? null : lerDevolucaoDetalhe(data);
       if (!lida) {
         setErro(true);
@@ -497,6 +542,7 @@ export function useDevolucaoAdmin(
       ultimaLidaRef.current = lida;
       setDetalhe(lida);
       setErro(false);
+      setNaoEncontrada(false);
       const assinadas = await assinarFotos(lida.fotos);
       if (valeAinda()) setFotos(assinadas);
     } catch {
@@ -517,8 +563,9 @@ export function useDevolucaoAdmin(
     setDetalhe(null);
     setFotos(new Map());
     setErro(false);
+    setNaoEncontrada(false);
     setCarregando(false);
-    if (id) void carregar();
+    if (id !== null) void carregar();
     return () => {
       rodadaRef.current += 1;
     };
@@ -831,6 +878,7 @@ export function useDevolucaoAdmin(
       }
       const { codigo_postagem, ja_existia, validade_ate, aviso } =
         resposta.dados;
+      const validade = formatarDataHoraBrasilia(validade_ate);
       // Achado N1 (revisão de risco, rodada 2): "o cliente já vê no pedido"
       // é falso quando o `aviso` diz que a devolução deixou de estar
       // aprovada durante o checkout (achado A1) — o cliente pode nem ver
@@ -838,7 +886,7 @@ export function useDevolucaoAdmin(
       toast.success(
         ja_existia
           ? `Este pedido já tinha código de postagem: ${codigo_postagem}.`
-          : `Código de postagem gerado: ${codigo_postagem}${validade_ate ? ` (vale até ${formatarDia(validade_ate)})` : ""}.${aviso ? "" : " O cliente já vê no pedido."}`,
+          : `Código de postagem gerado: ${codigo_postagem}${validade ? ` (vale até ${validade})` : ""}.${aviso ? "" : " O cliente já vê no pedido."}`,
       );
       // Achado A2 (revisão de risco de 26/09/2026): a edge nunca devolve
       // `ok: true` mudo — DC-e pendente (R6), código vencido (R8) ou a
@@ -1002,6 +1050,9 @@ export function useDevolucaoAdmin(
                 toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
               }
             }
+            // A conclusão do reembolso muda estoque e lucro: limpa o cache de
+            // novo depois da chamada ao Mercado Pago.
+            clearAnalyticsCache();
             if (ehAcaoAtual()) await relerFicha();
           } else if (r.reembolso_manual && origemSaida !== undefined) {
             toast.success(
@@ -1057,6 +1108,7 @@ export function useDevolucaoAdmin(
     fotos,
     carregando,
     erro,
+    naoEncontrada,
     emVoo,
     recarregar: carregar,
     aprovar,

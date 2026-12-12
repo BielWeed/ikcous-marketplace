@@ -7,9 +7,11 @@ import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { gravarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   limparTelefoneBrasileiro,
   mascaraWhatsappBr,
   telefoneDaLojaParaExibicao,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import { cn } from "@/lib/utils";
 import type { Order, View } from "@/types";
@@ -107,8 +109,10 @@ export function OrderSearch({
   const idFragmento = `${idBase}-fragmento`;
   const idDicaFragmento = `${idBase}-fragmento-dica`;
   const idErroCodigo = `${idBase}-codigo-erro`;
+  const idErroWhatsapp = `${idBase}-whatsapp-erro`;
   const [email, setEmail] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
+  const [whatsappEstrangeiroErro, setWhatsappEstrangeiroErro] = useState(false);
   const [orderFragment, setOrderFragment] = useState("");
   const [otp, setOtp] = useState("");
   const [codigoIncompleto, setCodigoIncompleto] = useState(false);
@@ -183,6 +187,11 @@ export function OrderSearch({
   }, [idDaConta]);
 
   const handleWhatsappChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+      setWhatsappEstrangeiroErro(true);
+      return;
+    }
+    if (whatsappEstrangeiroErro) setWhatsappEstrangeiroErro(false);
     const formatted = mascaraWhatsappBr(e.target.value, whatsapp);
     setWhatsapp(formatted);
   };
@@ -556,12 +565,25 @@ export function OrderSearch({
                           required
                           autoComplete="tel"
                           inputMode="tel"
+                          aria-invalid={whatsappEstrangeiroErro || undefined}
+                          aria-describedby={
+                            whatsappEstrangeiroErro ? idErroWhatsapp : undefined
+                          }
                           placeholder="SEU WHATSAPP"
                           value={whatsapp}
                           onChange={handleWhatsappChange}
                           className={campo}
                         />
                       </div>
+                      {whatsappEstrangeiroErro && (
+                        <p
+                          id={idErroWhatsapp}
+                          role="alert"
+                          className="text-sm text-destructive"
+                        >
+                          {MENSAGEM_TELEFONE_ESTRANGEIRO}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">

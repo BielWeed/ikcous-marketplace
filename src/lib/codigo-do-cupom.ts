@@ -1,8 +1,40 @@
 import { caractereSemDesenho } from "@/lib/nome-visivel";
 
-/** Primeira consulta do checkout: compõe sinais colados sem tirar o acento. */
+// Aspas e pontuação coladas das pontas de uma mensagem (WhatsApp, e-mail).
+// Só a 2ª tentativa do checkout as apara — a 1ª consulta continua fiel ao que
+// foi digitado (um cupom legado pode ter pontuação).
+const PONTUACAO_NAS_PONTAS = new Set([
+  '"',
+  "'",
+  "\u201c",
+  "\u201d",
+  "\u2018",
+  "\u2019",
+  "\u00ab",
+  "\u00bb",
+  ".",
+  ",",
+  "!",
+  "?",
+  ";",
+  ":",
+  "(",
+  ")",
+  "[",
+  "]",
+]);
+
+/**
+ * Primeira consulta do checkout: tira caracteres invisíveis colados (WhatsApp,
+ * Word...) e compõe sinais, sem tirar acento, espaço do meio nem pontuação.
+ */
 export function codigoDigitadoDoCupom(valor: string): string {
-  return valor.trim().toUpperCase().normalize("NFC");
+  return Array.from(valor)
+    .filter((caractere) => caractere === " " || !caractereSemDesenho(caractere))
+    .join("")
+    .trim()
+    .toUpperCase()
+    .normalize("NFC");
 }
 
 /**
@@ -28,6 +60,29 @@ export function normalizarCodigoDoCupom(
     .toUpperCase()
     .trim()
     .replace(/\s+/g, "");
+}
+
+/**
+ * Segunda tentativa do checkout: o código normalizado (sem invisíveis, sem
+ * acento, sem espaço e em maiúsculas) com aspas e pontuação aparadas SÓ das
+ * pontas (`"BEMVINDA10"`, `BEMVINDA10.`). Pontuação do meio fica intacta.
+ */
+export function codigoAlternativoDoCupom(
+  valor: string | null | undefined,
+): string {
+  const normalizado = normalizarCodigoDoCupom(valor);
+  let inicio = 0;
+  let fim = normalizado.length;
+  while (inicio < fim && PONTUACAO_NAS_PONTAS.has(normalizado.charAt(inicio))) {
+    inicio += 1;
+  }
+  while (
+    fim > inicio &&
+    PONTUACAO_NAS_PONTAS.has(normalizado.charAt(fim - 1))
+  ) {
+    fim -= 1;
+  }
+  return normalizado.slice(inicio, fim);
 }
 
 /**

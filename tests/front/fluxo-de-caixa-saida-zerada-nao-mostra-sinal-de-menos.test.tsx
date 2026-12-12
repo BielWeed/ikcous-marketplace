@@ -50,6 +50,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-17T15:00:00Z"));
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);

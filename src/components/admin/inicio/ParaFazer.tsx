@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Wallet,
 } from "lucide-react";
+import { useState } from "react";
 import {
   CARTAO_LISTA_INICIO,
   LINHA_INICIO,
@@ -51,6 +52,7 @@ export function lojaSemVendasAinda(painel: PainelInicio | null): boolean {
  */
 export function ParaFazer({
   painel,
+  desistenciasPorContato,
   carregando,
   onNavigate,
   aoAbrirCancelados,
@@ -61,6 +63,7 @@ export function ParaFazer({
   aoRecarregarCatalogo,
 }: Readonly<{
   painel: PainelInicio | null;
+  desistenciasPorContato?: number | null;
   carregando: boolean;
   onNavigate: (view: View, id?: string) => void;
   aoAbrirCancelados?: () => void;
@@ -70,11 +73,13 @@ export function ParaFazer({
   catalogoFalhou?: boolean;
   aoRecarregarCatalogo?: () => void;
 }>) {
+  const [esgotadasExpandidas, setEsgotadasExpandidas] = useState(false);
   const esgotadas = variacoesEsgotadas(produtos);
   const catalogoPendente = catalogoCarregando || catalogoFalhou;
   const pend = painel?.pendencias;
   const preparar = pend?.pedidosParaPreparar ?? null;
   const devolucoes = pend?.devolucoesAbertas ?? null;
+  const desistencias = Math.max(0, desistenciasPorContato ?? 0);
   const vencidas = painel?.contasVencidas ?? null;
   const estoque = pend?.estoqueBaixo ?? null;
   const caixaAberto = pend?.caixaAberto ?? false;
@@ -143,6 +148,19 @@ export function ParaFazer({
       descricao: "Ver devoluções",
       contagem: devolucoes,
       pendente: (devolucoes ?? 0) > 0,
+      destino: "admin-devolucoes",
+    },
+    {
+      chave: "desistencias",
+      icone: RotateCcw,
+      tomDoIcone: "atencao",
+      tomDoValor: "atencao",
+      tomDaDescricao: "neutro",
+      rotulo: "Desistências por contato",
+      titulo: `${formatarInteiro(desistencias)} ${desistencias === 1 ? "desistência por contato a conferir" : "desistências por contato a conferir"}`,
+      descricao: "Conferir em Devoluções",
+      contagem: desistencias,
+      pendente: desistencias > 0,
       destino: "admin-devolucoes",
     },
     {
@@ -334,22 +352,43 @@ export function ParaFazer({
                 </button>
               </li>
             ))}
-            {esgotadas.slice(0, 3).map((aviso) => (
-              <li key={aviso.id}>
+            {(esgotadasExpandidas ? esgotadas : esgotadas.slice(0, 3)).map(
+              (aviso) => (
+                <li key={aviso.id}>
+                  <button
+                    type="button"
+                    className={`${LINHA_INICIO} text-sm text-zinc-400`}
+                    onClick={() =>
+                      onNavigate("admin-product-form", aviso.produtoId)
+                    }
+                  >
+                    {aviso.texto} ({aviso.detalhe})
+                  </button>
+                </li>
+              ),
+            )}
+            {esgotadas.length > 3 ? (
+              <li>
                 <button
                   type="button"
-                  className={`${LINHA_INICIO} text-sm text-zinc-400`}
-                  onClick={() =>
-                    onNavigate("admin-product-form", aviso.produtoId)
-                  }
+                  aria-expanded={esgotadasExpandidas}
+                  onClick={() => setEsgotadasExpandidas((aberta) => !aberta)}
+                  className={cn(
+                    LINHA_INICIO,
+                    "justify-between text-sm font-medium text-zinc-300",
+                  )}
                 >
-                  {aviso.texto} ({aviso.detalhe})
+                  {esgotadasExpandidas ? (
+                    <span>Mostrar menos</span>
+                  ) : (
+                    <>
+                      <span>{`e mais ${esgotadas.length - 3}`}</span>
+                      <span className="shrink-0 text-xs font-semibold text-white">
+                        Ver todas
+                      </span>
+                    </>
+                  )}
                 </button>
-              </li>
-            ))}
-            {esgotadas.length > 3 ? (
-              <li className="py-3 text-sm text-zinc-400">
-                e mais {esgotadas.length - 3}
               </li>
             ) : null}
           </ul>

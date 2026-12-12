@@ -176,6 +176,57 @@ describe("Sair: chaves esquecidas que ficariam para a próxima pessoa", () => {
     ).toBeNull();
   });
 
+  it("apaga o rastro de navegação (recomendações, registros LRU, histórico PWA e Markov) e preserva tema e rascunho por usuário", async () => {
+    const { getRecsCache } = await import("@/hooks/useRecomendacoesDeProduto");
+    localStorage.setItem(
+      "ikcous_recs_v2_cache_abc",
+      JSON.stringify([{ id: "rec-1" }]),
+    );
+    // Hidrata o mapa em memória (`memoryRecsCache`) antes do Sair.
+    expect(getRecsCache("abc")).toEqual([{ id: "rec-1" }]);
+    localStorage.setItem(
+      "ikcous_lru:ikcous_recs_v2_cache_",
+      JSON.stringify(["ikcous_recs_v2_cache_abc"]),
+    );
+    localStorage.setItem(
+      "ikcous_lru:ikcous_reviews_cache_",
+      JSON.stringify(["ikcous_reviews_cache_abc"]),
+    );
+    localStorage.setItem("pwa_nav_history", JSON.stringify(["/", "/cart"]));
+    localStorage.setItem("markov_/cart", JSON.stringify({ "/checkout": 2 }));
+    localStorage.setItem("ikcous_theme", "dark");
+    localStorage.setItem("admin_pdv_venda_draft:user-a", '{"itens":[]}');
+    // Vizinhos que NÃO são rastro de quem saiu: a lista branca `pwa_` segue
+    // protegendo o resto do PWA, o apagamento é por chave/prefixo exato, e
+    // favoritos e a chave da devolução não entram nesta limpeza.
+    localStorage.setItem("pwa_last_update_check_at", "123");
+    localStorage.setItem("xmarkov_/cart", "{}");
+    localStorage.setItem("ikcous_favorites", '["p1"]');
+    localStorage.setItem("ikcous-chave-da-devolucao:ped-1", "chave");
+
+    await act(async () => {
+      await aoMudarAuth("SIGNED_OUT", null);
+      await esperar();
+    });
+
+    expect(localStorage.getItem("pwa_last_update_check_at")).toBe("123");
+    expect(localStorage.getItem("xmarkov_/cart")).toBe("{}");
+    expect(localStorage.getItem("ikcous_favorites")).toBe('["p1"]');
+    expect(localStorage.getItem("ikcous-chave-da-devolucao:ped-1")).toBe(
+      "chave",
+    );
+    expect(localStorage.getItem("ikcous_recs_v2_cache_abc")).toBeNull();
+    expect(localStorage.getItem("ikcous_lru:ikcous_recs_v2_cache_")).toBeNull();
+    expect(localStorage.getItem("ikcous_lru:ikcous_reviews_cache_")).toBeNull();
+    expect(localStorage.getItem("pwa_nav_history")).toBeNull();
+    expect(localStorage.getItem("markov_/cart")).toBeNull();
+    expect(getRecsCache("abc")).toBeNull();
+    expect(localStorage.getItem("ikcous_theme")).toBe("dark");
+    expect(localStorage.getItem("admin_pdv_venda_draft:user-a")).toBe(
+      '{"itens":[]}',
+    );
+  });
+
   it("controle: o que não é da conta fica (tema, rascunho por usuário, filtro de lista)", async () => {
     localStorage.setItem("ikcous_theme", "dark");
     localStorage.setItem("admin_pdv_venda_draft:user-a", '{"itens":[]}');

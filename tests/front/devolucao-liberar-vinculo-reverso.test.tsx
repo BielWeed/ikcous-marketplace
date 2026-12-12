@@ -59,7 +59,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-preso",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-PRESO",
   order_id: "o-preso",
   cliente_nome: "João",
@@ -183,7 +183,9 @@ async function clicar(el: HTMLElement | null | undefined) {
 async function abrirFicha() {
   await montar();
   await clicar(
-    hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-preso"]'),
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
   );
   expect(
     hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
@@ -250,7 +252,7 @@ describe("painel de devoluções — liberar vínculo reverso preso (achado 1, r
 
   it("o botão só habilita DEPOIS de marcar a confirmação, e chama a RPC com p_conferi_no_melhor_envio: true", async () => {
     respostas.set("admin_devolucao_liberar_vinculo_reverso", {
-      id: "d-preso",
+      id: "00000000-0000-4000-8000-000000000001",
       me_reverse_id_liberado: "me-rev-preso-1",
     });
     await abrirFicha();
@@ -272,7 +274,10 @@ describe("painel de devoluções — liberar vínculo reverso preso (achado 1, r
 
     expect(rpc).toHaveBeenCalledWith(
       "admin_devolucao_liberar_vinculo_reverso",
-      { p_id: "d-preso", p_conferi_no_melhor_envio: true },
+      {
+        p_id: "00000000-0000-4000-8000-000000000001",
+        p_conferi_no_melhor_envio: true,
+      },
     );
     expect(toast.success).toHaveBeenCalled();
   });
@@ -409,7 +414,7 @@ describe("painel de devoluções — liberar vínculo reverso preso (achado 1, r
   // (scratchpad rev79/ta4f/tests/front/revisor-6b-checkbox.test.tsx).
   it("achado 1 (rodada 6c): liberar o vínculo A não deixa a confirmação marcada para um vínculo B novo que aparece na MESMA ficha", async () => {
     respostas.set("admin_devolucao_liberar_vinculo_reverso", {
-      id: "d-preso",
+      id: "00000000-0000-4000-8000-000000000001",
       me_reverse_id_liberado: "me-rev-preso-1",
     });
     rpc.mockImplementation((nome: string) => {
@@ -492,7 +497,7 @@ describe("painel de devoluções — liberar vínculo reverso preso (achado 1, r
 
   it("sucesso: toast avisa, a ficha relê e a ação some (vínculo já não está mais preso)", async () => {
     respostas.set("admin_devolucao_liberar_vinculo_reverso", {
-      id: "d-preso",
+      id: "00000000-0000-4000-8000-000000000001",
       me_reverse_id_liberado: "me-rev-preso-1",
     });
     rpc.mockImplementation((nome: string) => {

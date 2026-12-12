@@ -63,7 +63,7 @@ function detalheComFrete(
   over: Partial<DevolucaoDetalhe> = {},
 ): DevolucaoDetalhe {
   return {
-    id: "dev-frete-1",
+    id: "00000000-0000-4000-8000-000000000001",
     protocolo: "DV261201-FRETE",
     order_id: "ord-frete-1",
     tipo: "arrependimento",
@@ -166,6 +166,7 @@ describe("Devolução no painel — vale-troca e troca nunca somam o frete de id
       fotos: new Map(),
       carregando: false,
       erro: false,
+      naoEncontrada: false,
       emVoo: null,
       recarregar: vi.fn(),
       aprovar: vi.fn(),
@@ -250,7 +251,7 @@ describe("Devolução no painel — vale-troca e troca nunca somam o frete de id
     await act(async () => {
       raiz.render(
         <DetalheDaDevolucao
-          id="dev-frete-1"
+          id="00000000-0000-4000-8000-000000000001"
           onFechar={vi.fn()}
           onMudou={vi.fn()}
           onSujoMudou={vi.fn()}
@@ -319,7 +320,7 @@ describe("Devolução no painel — vale-troca e troca nunca somam o frete de id
       await act(async () => {
         raiz.render(
           <DetalheDaDevolucao
-            id="dev-frete-1"
+            id="00000000-0000-4000-8000-000000000001"
             onFechar={vi.fn()}
             onMudou={vi.fn()}
             onSujoMudou={vi.fn()}
