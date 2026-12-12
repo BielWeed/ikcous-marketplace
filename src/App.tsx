@@ -849,6 +849,7 @@ const AppContent = () => {
   const irAoCarrinhoRelidoRef = useRef<((ir: () => void) => void) | null>(null);
   const comprandoRapidoRef = useRef(false);
   const teveItensNaCompraRapidaRef = useRef(false);
+  const chaveDaCompraRapidaRef = useRef<string | null>(null);
   const rodadaDeCompraRapidaRef = useRef(0);
   const compraRapidaConsumidaRef = useRef(0);
   const [compraRapidaPronta, setCompraRapidaPronta] = useState(0);
@@ -3924,6 +3925,7 @@ const AppContent = () => {
     rodadaDeCompraRapidaRef.current += 1;
     comprandoRapidoRef.current = false;
     teveItensNaCompraRapidaRef.current = false;
+    chaveDaCompraRapidaRef.current = null;
   }, [currentView, selectedProductId]);
 
   // Decide ir ao checkout no commit SEGUINTE ao fim da releitura, depois que
@@ -3938,12 +3940,22 @@ const AppContent = () => {
     compraRapidaConsumidaRef.current = compraRapidaPronta;
     const estavaEmCurso = comprandoRapidoRef.current;
     const teveItens = teveItensNaCompraRapidaRef.current;
+    const chaveClicada = chaveDaCompraRapidaRef.current;
     comprandoRapidoRef.current = false;
     teveItensNaCompraRapidaRef.current = false;
+    chaveDaCompraRapidaRef.current = null;
     if (!estavaEmCurso) return;
     // Se a releitura removeu tudo (item pausado ou esgotado), não abre um
     // checkout vazio — o CartContext já avisou a cliente.
     if (teveItens && carrinhoAtualRef.current.length === 0) return;
+    // Oferta clicada saiu na releitura: não abre o pagamento só com o resto.
+    if (
+      teveItens &&
+      chaveClicada &&
+      !carrinhoAtualRef.current.some((i) => chaveDoItem(i) === chaveClicada)
+    ) {
+      return;
+    }
     void handleNavigate("checkout");
   }, [compraRapidaPronta, handleNavigate]);
 
@@ -3951,11 +3963,13 @@ const AppContent = () => {
     // Pedido em curso: não relê para não girar a chave do pedido (mesma regra
     // do botão Finalizar compra em CartView.tsx).
     if (haChaveDoPedidoVigente(userIdParaCompraRapidaRef.current)) {
+      chaveDaCompraRapidaRef.current = null;
       void handleNavigate("checkout");
       return;
     }
     const reler = irAoCarrinhoRelidoRef.current;
     if (!reler) {
+      chaveDaCompraRapidaRef.current = null;
       void handleNavigate("checkout");
       return;
     }
@@ -3993,6 +4007,7 @@ const AppContent = () => {
           carrinho.filter((item) => chaveDoItem(item) !== chave),
         );
         if (linha.quantity >= cabe) {
+          chaveDaCompraRapidaRef.current = chave;
           irAoCheckoutDepoisDeReler();
           return;
         }
@@ -4002,6 +4017,7 @@ const AppContent = () => {
       // na vitrine com o aviso do addToCart, em vez de abrir um checkout vazio.
       if (entrou <= 0 && !linha) return;
       if (entrou > 0) haptic.success();
+      chaveDaCompraRapidaRef.current = chave;
       irAoCheckoutDepoisDeReler();
     },
     [addToCart, irAoCheckoutDepoisDeReler],
