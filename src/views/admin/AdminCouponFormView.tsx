@@ -1,5 +1,6 @@
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { CupomNaoEncontrado } from "@/components/admin/coupons/CupomNaoEncontrado";
 import { QuemPodeUsarOCupom } from "@/components/admin/coupons/QuemPodeUsarOCupom";
 import {
   CAMPO,
@@ -222,6 +223,11 @@ function semPermissaoDeAdmin(erro: unknown): boolean {
   return (erro as { code?: string } | null)?.code === "42501";
 }
 
+function mesmoIdDeCupom(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 export const AdminCouponFormView = memo(function AdminCouponFormView(
   props: AdminCouponFormViewProps,
 ) {
@@ -238,6 +244,7 @@ function FormularioDoCupom({
   const {
     coupons,
     loading,
+    erroDaListagem,
     addCoupon,
     updateCoupon,
     alcanceSuportado,
@@ -400,9 +407,18 @@ function FormularioDoCupom({
     "nao_se_aplica" | "carregando" | "ok" | "falhou"
   >("nao_se_aplica");
   const [tentativaDaLista, setTentativaDaLista] = useState(0);
+  const [cupomCarregadoParaId, setCupomCarregadoParaId] = useState<
+    string | null
+  >(null);
   const editingCoupon = couponId
-    ? coupons.find((c) => c.id === couponId)
+    ? coupons.find((c) => mesmoIdDeCupom(c.id, couponId))
     : null;
+  const cupomNaoEncontrado =
+    isEditing &&
+    !loading &&
+    !erroDaListagem &&
+    !editingCoupon &&
+    cupomCarregadoParaId !== couponId;
 
   // Laudo 0109 (A5): o efeito antigo dependia de `[couponId, coupons]` e
   // fazia `setFormData(data)` sem guarda — abrir o form, digitar rápido e a
@@ -419,7 +435,7 @@ function FormularioDoCupom({
   useEffect(() => {
     if (!couponId || coupons.length === 0) return;
     if (cupomInicializadoRef.current === couponId) return;
-    const editing = coupons.find((c) => c.id === couponId);
+    const editing = coupons.find((c) => mesmoIdDeCupom(c.id, couponId));
     if (!editing) return;
     const carregado = {
       code: editing.code,
@@ -460,6 +476,7 @@ function FormularioDoCupom({
     // enquanto a lista de clientes era gravada.
     setInitialData(carregado);
     cupomInicializadoRef.current = couponId;
+    setCupomCarregadoParaId(couponId);
     // `formData` entra de propósito: a mesclagem precisa do que o lojista
     // já digitou nesta tela antes da carga chegar.
   }, [couponId, coupons, formData]);
@@ -467,8 +484,13 @@ function FormularioDoCupom({
   // Lista do exclusivo: depende só de VALORES (id e alcance gravado) — um
   // array novo de `coupons` (o fetch do hook chegando) não cancela a carga.
   const alcanceGravado = editingCoupon?.alcance;
+  const idDoCupomEditado = editingCoupon?.id;
   useEffect(() => {
-    if (!couponId || !alcanceSuportado || alcanceGravado !== "exclusivo") {
+    if (
+      !idDoCupomEditado ||
+      !alcanceSuportado ||
+      alcanceGravado !== "exclusivo"
+    ) {
       // O alcance deixou de ser exclusivo (inclusive o otimista revertido de
       // um salvar que falhou) ou o banco desta loja nem tem o "quem pode
       // usar": a lista não se aplica e nada fica travado (revisão, 2ª
@@ -478,7 +500,7 @@ function FormularioDoCupom({
     }
     let vivo = true;
     setListaDoExclusivo("carregando");
-    listarClientesDoCupom(couponId)
+    listarClientesDoCupom(idDoCupomEditado)
       .then((lista) => {
         if (!vivo) return;
         setClientes(lista);
@@ -500,7 +522,7 @@ function FormularioDoCupom({
       vivo = false;
     };
   }, [
-    couponId,
+    idDoCupomEditado,
     alcanceGravado,
     alcanceSuportado,
     listarClientesDoCupom,
@@ -539,8 +561,8 @@ function FormularioDoCupom({
     clientesMudaram;
 
   useEffect(() => {
-    onSetDirtyRef.current?.(isDirty);
-  }, [isDirty]);
+    onSetDirtyRef.current?.(cupomNaoEncontrado ? false : isDirty);
+  }, [cupomNaoEncontrado, isDirty]);
 
   useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
@@ -587,7 +609,7 @@ function FormularioDoCupom({
         (!isEditing || cleanCode !== initialData.code) &&
         coupons.some(
           (cupom) =>
-            cupom.id !== couponId &&
+            !mesmoIdDeCupom(cupom.id, couponId) &&
             normalizarCodigoDoCupom(cupom.code) === codigoNormalizado,
         )
       ) {
@@ -1070,6 +1092,10 @@ function FormularioDoCupom({
             usageCount: editingCoupon?.usageCount,
           });
   const previaEstaAtiva = rotuloDaPrevia === "Ativo";
+
+  if (cupomNaoEncontrado) {
+    return <CupomNaoEncontrado onVoltar={() => onNavigate("admin-coupons")} />;
+  }
 
   return (
     <RascunhosBufferizados.Provider value={registroDeRascunho}>

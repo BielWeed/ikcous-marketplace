@@ -71,6 +71,7 @@ import { supabase } from "@/lib/supabase";
 import { telefoneDaLojaParaExibicao } from "@/lib/telefone-br";
 import { classeDoTexto, tomDoValor } from "@/lib/tons-de-estado";
 import { formatCurrency } from "@/lib/utils";
+import { ehUuidValido } from "@/lib/uuid-valido";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Address, CartItem, Order, View } from "@/types";
 import { avatarSeguroDoPainel } from "@/utils/avatars";
@@ -210,6 +211,14 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     async (silenciosa?: boolean) => {
       if (!isAdmin) return;
       const consulta = ++consultaVoz.current;
+      if (!ehUuidValido(userId)) {
+        vozCarregadaRef.current = false;
+        setVozErro(null);
+        setAvaliacoes([]);
+        setPerguntas([]);
+        setVozCarregando(false);
+        return;
+      }
       if (!silenciosa) {
         vozCarregadaRef.current = false;
         setVozCarregando(true);
@@ -343,6 +352,28 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     async (silenciosa?: boolean) => {
       if (!isAdmin) return;
       const consulta = ++consultaFicha.current;
+      if (!ehUuidValido(userId)) {
+        operacaoCarrinhoRef.current += 1;
+        remocaoEmAndamentoRef.current = false;
+        limpezaEmAndamentoRef.current = false;
+        setRemocaoEmAndamento(false);
+        setLimpezaEmAndamento(false);
+        setLoadFailed(false);
+        setIdCarregado(null);
+        setProfile(null);
+        setOrders([]);
+        setIdsPagosDaConta(null);
+        setBalcao(lerBalcaoDoMesmoWhatsapp(null));
+        setAddresses([]);
+        setCartItems([]);
+        setCartItemToRemove(null);
+        setIdsParaLimpar(null);
+        limparCopiaTimer();
+        setCopiedField(null);
+        setNaoEncontrado(true);
+        setLoading(false);
+        return;
+      }
       if (!silenciosa) {
         operacaoCarrinhoRef.current += 1;
         remocaoEmAndamentoRef.current = false;

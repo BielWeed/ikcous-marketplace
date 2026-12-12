@@ -655,10 +655,12 @@ export const AdminPushView = memo(function AdminPushView({
   // carregar o histórico" antes mesmo de a resposta chegar.
   const [history, setHistory] = useState<any[] | null>(null);
   const [historyFalhou, setHistoryFalhou] = useState(false);
-  const [targetUserName, setTargetUserName] = useState<{
-    id: string;
-    nome: string | null;
-  } | null>(null);
+  const [targetUserName, setTargetUserName] = useState<
+    | { id: string; status: "encontrado"; nome: string | null }
+    | { id: string; status: "nao_encontrado" }
+    | { id: string; status: "erro" }
+    | null
+  >(null);
   const [destType, setDestType] = useState<string>("home");
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [customPath, setCustomPath] = useState<string>("");
@@ -851,16 +853,33 @@ export const AdminPushView = memo(function AdminPushView({
             PRAZO_DA_CONSULTA_DO_PAINEL_MS,
             () => erroDeConsultaSemResposta(),
           );
-          if (error) throw error;
-          if (!superada) {
+          if (superada) return;
+          if (error) {
+            const codigo =
+              typeof error === "object" && "code" in error
+                ? (error as { code?: unknown }).code
+                : undefined;
             setTargetUserName({
               id: destinatarioValido,
-              nome: data?.full_name ?? null,
+              status: codigo === "PGRST116" ? "nao_encontrado" : "erro",
             });
+            return;
           }
+          if (!data) {
+            setTargetUserName({
+              id: destinatarioValido,
+              status: "nao_encontrado",
+            });
+            return;
+          }
+          setTargetUserName({
+            id: destinatarioValido,
+            status: "encontrado",
+            nome: data.full_name ?? null,
+          });
         } catch {
           if (!superada) {
-            setTargetUserName({ id: destinatarioValido, nome: null });
+            setTargetUserName({ id: destinatarioValido, status: "erro" });
           }
         }
       };
@@ -872,6 +891,13 @@ export const AdminPushView = memo(function AdminPushView({
       superada = true;
     };
   }, [destinatarioValido]);
+
+  const destinatarioAtual =
+    destinatarioValido && targetUserName?.id === destinatarioValido
+      ? targetUserName
+      : null;
+  const destinatarioNaoEncontrado =
+    destinatarioAtual?.status === "nao_encontrado";
 
   const fetchSubscribers = useCallback(async () => {
     // Leituras sobrepostas (montagem, foco, fim de envio): a que COMEÇOU por
@@ -1307,6 +1333,10 @@ export const AdminPushView = memo(function AdminPushView({
   };
 
   const handleSend = async () => {
+    if (destinatarioNaoEncontrado) {
+      toast.error("Cliente não encontrado");
+      return;
+    }
     if (isOffline) {
       toast.error("Você está offline", {
         description: "Não é possível enviar notificações push sem conexão.",
@@ -1950,7 +1980,9 @@ export const AdminPushView = memo(function AdminPushView({
   // nenhum. Só essa porta abre; todo o resto continua fechado como antes.
   const reachDesconhecido = reachExibido === null;
   const podeGravarAvisoSemPush =
-    Boolean(destinatarioValido) && reachExibido === 0;
+    Boolean(destinatarioValido) &&
+    !destinatarioNaoEncontrado &&
+    reachExibido === 0;
   // O texto ainda tem o marcador do modelo pronto no lugar do código do cupom:
   // enviar mandaria "[CÓDIGO DO SEU CUPOM]" para os clientes.
   const marcadorDoCupomPendente = temMarcadorPendente(
@@ -1960,6 +1992,7 @@ export const AdminPushView = memo(function AdminPushView({
   const botaoEnviarDesabilitado =
     loading ||
     isOffline ||
+    destinatarioNaoEncontrado ||
     marcadorDoCupomPendente ||
     reachDesconhecido ||
     (effectiveReach === 0 && !podeGravarAvisoSemPush);
@@ -2242,21 +2275,34 @@ export const AdminPushView = memo(function AdminPushView({
               {destinatarioValido ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-admin-border-strong bg-admin-card p-4">
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="size-4 text-admin-accent" />
+                    {destinatarioNaoEncontrado ? (
+                      <AlertCircle className="size-4 text-red-400" />
+                    ) : (
+                      <CheckCircle2 className="size-4 text-admin-accent" />
+                    )}
                     <div>
                       <p className="text-[11px] font-black uppercase tracking-wider text-zinc-300 leading-tight">
                         Mensagem para Cliente Específico
                       </p>
-                      <p className="text-xs font-bold text-white mt-0.5">
-                        Cliente:{" "}
-                        {targetUserName?.id === destinatarioValido
-                          ? (targetUserName.nome ??
-                            "Não foi possível carregar o nome. Confira a conexão e abra esta tela de novo.")
-                          : "Carregando..."}
-                      </p>
+                      {destinatarioNaoEncontrado ? (
+                        <p className="mt-0.5 text-xs font-bold text-red-300">
+                          Cliente não encontrado
+                        </p>
+                      ) : (
+                        <p className="text-xs font-bold text-white mt-0.5">
+                          Cliente:{" "}
+                          {destinatarioAtual === null
+                            ? "Carregando..."
+                            : destinatarioAtual.status === "encontrado"
+                              ? destinatarioAtual.nome?.trim() ||
+                                "Sem nome cadastrado"
+                              : "Não foi possível carregar o nome. Confira a conexão e abra esta tela de novo."}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => onNavigate("admin-push")}
                     disabled={isOffline || loading}
                     className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"

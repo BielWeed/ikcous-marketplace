@@ -44,7 +44,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -139,7 +139,7 @@ beforeEach(() => {
   });
   respostas.set("devolucao_detalhe", DETALHE);
   respostas.set("admin_devolucao_concluir", {
-    id: "d-1",
+    id: "00000000-0000-4000-8000-000000000001",
     status: "concluida",
     resolucao: "reembolso",
     valor_reembolso: 219.8,
@@ -212,7 +212,11 @@ async function clicar(el: HTMLElement | null | undefined) {
 
 async function abrirEConcluirComoNova() {
   await montar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
   expect(
     hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
   ).not.toBeNull();
@@ -235,7 +239,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
     expect(hospedeiro.textContent).toContain("Recebidas1");
 
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     const ficha = hospedeiro.querySelector('[data-testid="detalhe-devolucao"]');
     expect(ficha?.textContent).toContain("Ficou apertado.");
@@ -270,7 +276,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
     });
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     const ficha = hospedeiro.querySelector('[data-testid="detalhe-devolucao"]');
     const texto = (ficha?.textContent ?? "").replace(/\s/g, " ");
@@ -295,7 +303,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
     });
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     const ficha = hospedeiro.querySelector('[data-testid="detalhe-devolucao"]');
     const texto = (ficha?.textContent ?? "").replace(/\s/g, " ");
@@ -313,7 +323,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
       },
     });
     respostas.set("admin_devolucao_concluir_com_origem", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "reembolso",
       valor_reembolso: 219.8,
@@ -339,7 +349,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
       ),
     );
     expect(rpc).toHaveBeenCalledWith("admin_devolucao_concluir_com_origem", {
-      p_id: "d-1",
+      p_id: "00000000-0000-4000-8000-000000000001",
       p_resolucao: "reembolso",
       p_itens: [{ item_id: "di-1", condicao: "nova", reestocar: true }],
       p_valor_reembolso: 219.8,
@@ -360,7 +370,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
       expect.stringContaining("pelo Mercado Pago"),
     );
     expect(rpc).toHaveBeenCalledWith("admin_devolucao_concluir", {
-      p_id: "d-1",
+      p_id: "00000000-0000-4000-8000-000000000001",
       p_resolucao: "reembolso",
       p_itens: [{ item_id: "di-1", condicao: "nova", reestocar: true }],
       // Padrão: itens + frete de ida (o pedido inteiro foi reembolsado).
@@ -393,7 +403,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
 
   it("reembolso manual: avisa o valor confirmado pelo servidor, em mãos ou por PIX, sem chamar a edge", async () => {
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "reembolso",
       valor_reembolso: 179.35,
@@ -417,7 +427,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("o card da ficha do pedido abre AQUELA devolução na tela de Devoluções", async () => {
     respostas.set("devolucoes_do_pedido", [
       {
-        id: "d-1",
+        id: "00000000-0000-4000-8000-000000000001",
         protocolo: "DV260926-ABCDE",
         status: "solicitada",
         tipo: "arrependimento",
@@ -451,35 +461,43 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
     );
     expect(card?.textContent).toContain("Aguardando a sua resposta");
     await clicar(card?.querySelector("button"));
-    expect(onAbrirDevolucoes).toHaveBeenCalledExactlyOnceWith("d-1");
+    expect(onAbrirDevolucoes).toHaveBeenCalledExactlyOnceWith(
+      "00000000-0000-4000-8000-000000000001",
+    );
 
     // A tela de Devoluções nasce com a ficha pedida já aberta.
-    await montar("d-1");
+    await montar("00000000-0000-4000-8000-000000000001");
     expect(
       hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
     ).not.toBeNull();
-    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", { p_id: "d-1" });
+    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", {
+      p_id: "00000000-0000-4000-8000-000000000001",
+    });
   });
 
   it("restaura a ficha só com o id da rota, inclusive após remontar sem memória do pedido", async () => {
-    await montar("d-1");
+    await montar("00000000-0000-4000-8000-000000000001");
     expect(
       hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
     ).not.toBeNull();
     await act(async () => raiz.unmount());
     raiz = createRoot(hospedeiro);
     rpc.mockClear();
-    await montar("d-1");
+    await montar("00000000-0000-4000-8000-000000000001");
     expect(
       hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
     ).not.toBeNull();
-    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", { p_id: "d-1" });
+    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", {
+      p_id: "00000000-0000-4000-8000-000000000001",
+    });
   });
 
   it("acompanha a troca de id pela rota e a volta para a lista sem id", async () => {
-    await montar("d-1");
-    await montar("d-2");
-    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", { p_id: "d-2" });
+    await montar("00000000-0000-4000-8000-000000000001");
+    await montar("00000000-0000-4000-8000-000000000002");
+    expect(rpc).toHaveBeenCalledWith("devolucao_detalhe", {
+      p_id: "00000000-0000-4000-8000-000000000002",
+    });
     await montar(null);
     expect(
       hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
@@ -489,11 +507,13 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("abrir pela lista também leva o id à navegação", async () => {
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     expect(onNavigate).toHaveBeenLastCalledWith(
       "admin-devolucoes",
-      "d-1",
+      "00000000-0000-4000-8000-000000000001",
       true,
     );
   });
@@ -501,7 +521,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("sem condição do item, não chama a RPC e explica", async () => {
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     await clicar(botao("Concluir"));
     await clicar(botao("Concluir devolução"));
@@ -523,7 +545,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("ficha limpa: o Voltar do aparelho fecha a ficha sem perguntar", async () => {
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     const registro = onSetBackOverride.mock.calls
       .map((c) => c[0])
@@ -549,7 +573,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("formulário tocado liga onSetDirty e solta o Voltar da ficha: quem avisa é o App", async () => {
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     expect(
       typeof onSetBackOverride.mock.calls.at(-1)?.[0],
@@ -567,7 +593,9 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   it("Fechar com rascunho confirma antes de descartar", async () => {
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));
@@ -586,7 +614,7 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
   });
 
   it("recusar o descarte mantém a ficha e não navega para uma URL sem id", async () => {
-    await montar("d-1");
+    await montar("00000000-0000-4000-8000-000000000001");
     await clicar(botao("Concluir"));
     await clicar(botao("Nova, sem uso"));
     vi.mocked(globalThis.confirm).mockReturnValue(false);

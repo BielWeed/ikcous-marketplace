@@ -29,7 +29,7 @@ function pendente() {
 }
 
 const RECEBIDA = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -96,7 +96,9 @@ beforeEach(async () => {
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
   raiz = createRoot(hospedeiro);
-  await act(async () => raiz.render(<Sonda id="dev-a" />));
+  await act(async () =>
+    raiz.render(<Sonda id="00000000-0000-4000-8000-00000000000a" />),
+  );
 });
 
 afterEach(() => {
@@ -116,7 +118,7 @@ describe("origem do reembolso na devolução", () => {
     async ({ origem, rpcEsperada }) => {
       rpc.mockResolvedValueOnce({
         data: {
-          id: "dev-a",
+          id: "00000000-0000-4000-8000-00000000000a",
           status: "concluida",
           resolucao: "reembolso",
           valor_reembolso: 25,
@@ -140,7 +142,7 @@ describe("origem do reembolso na devolução", () => {
       });
 
       expect(rpc).toHaveBeenNthCalledWith(1, rpcEsperada, {
-        p_id: "dev-a",
+        p_id: "00000000-0000-4000-8000-00000000000a",
         p_resolucao: "reembolso",
         p_itens: [],
         p_valor_reembolso: 25,
@@ -165,7 +167,7 @@ describe("origem do reembolso na devolução", () => {
       });
 
       expect(rpc).toHaveBeenCalledExactlyOnceWith(rpcEsperada, {
-        p_devolucao_id: "dev-a",
+        p_devolucao_id: "00000000-0000-4000-8000-00000000000a",
         p_refund_esperado: "refund-ficticio",
         ...(origem === undefined ? {} : { p_origem_saida: origem }),
       });
@@ -189,7 +191,7 @@ describe("detalhe admin aceita apenas a leitura mais recente", () => {
         data:
           nome === "admin_devolucao_concluir"
             ? {
-                id: "dev-a",
+                id: "00000000-0000-4000-8000-00000000000a",
                 status: "concluida",
                 resolucao: "troca",
                 valor_reembolso: null,

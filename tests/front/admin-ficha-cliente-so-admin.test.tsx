@@ -80,7 +80,7 @@ describe("AdminUserDetailView — a ficha do cliente é só de administrador", (
       Promise.resolve({
         data: {
           profile: {
-            id: "cliente-1",
+            id: "00000000-0000-4000-8000-000000000001",
             full_name: NOME_DO_CLIENTE,
             role: "customer",
             created_at: "2026-02-07T00:00:00Z",
@@ -124,7 +124,7 @@ describe("AdminUserDetailView — a ficha do cliente é só de administrador", (
     await act(async () => {
       raiz.render(
         <AdminUserDetailView
-          userId="cliente-1"
+          userId="00000000-0000-4000-8000-000000000001"
           onBack={aoVoltar}
           onNavigate={vi.fn()}
         />,

@@ -71,7 +71,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV261129-TROCA",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -156,7 +156,7 @@ const variacao = (
 });
 
 const CONCLUIDA_COM_G = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   status: "concluida",
   resolucao: "troca",
   valor_reembolso: null,
@@ -279,7 +279,11 @@ async function clicar(el: HTMLElement | null | undefined) {
 
 async function abrirConclusao() {
   await montar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
   await clicar(botao("Concluir"));
   await clicar(botao("Nova, sem uso"));
 }
@@ -339,7 +343,7 @@ describe("troca: a peça entregue sai do estoque", () => {
     expect(chamadasDaConclusao()).toHaveLength(1);
     expect(chamadasDaConclusao()[0][1]).toEqual(
       expect.objectContaining({
-        p_id: "d-1",
+        p_id: "00000000-0000-4000-8000-000000000001",
         p_resolucao: "troca",
         p_entregues: [{ product_id: "p-1", variant_id: "v-g", quantidade: 1 }],
       }),
@@ -430,7 +434,9 @@ describe("troca: a peça entregue sai do estoque", () => {
     ]);
     await montar();
     await clicar(
-      hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'),
+      hospedeiro.querySelector<HTMLElement>(
+        '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+      ),
     );
     await clicar(botao("Concluir"));
 
@@ -591,7 +597,7 @@ describe("troca: a peça entregue sai do estoque", () => {
 
 describe("lerResultadoConclusaoDoPainel: a lista 'entregues'", () => {
   const base = {
-    id: "d-1",
+    id: "00000000-0000-4000-8000-000000000001",
     status: "concluida",
     resolucao: "troca",
     reestocados: 0,

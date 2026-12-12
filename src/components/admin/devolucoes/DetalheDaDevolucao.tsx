@@ -124,6 +124,7 @@ export function DetalheDaDevolucao({
 }>) {
   const ficha = useDevolucaoAdmin(id, onMudou);
   const { detalhe, fotos, carregando, erro } = ficha;
+  const naoEncontrada = Boolean(ficha.naoEncontrada);
   const aoSujar = useCallback((s: boolean) => onSujoMudou(s), [onSujoMudou]);
   const [resolucaoEmConclusao, setResolucaoEmConclusao] = useState<{
     id: string;
@@ -246,7 +247,15 @@ export function DetalheDaDevolucao({
           </div>
         )}
 
-        {!detalhe && erro && (
+        {!detalhe && naoEncontrada && (
+          <div data-devolucoes-secao="nao-encontrada" className={SECAO}>
+            <p className="text-xs font-bold text-zinc-200">
+              Devolução não encontrada
+            </p>
+          </div>
+        )}
+
+        {!detalhe && !naoEncontrada && erro && (
           <div data-devolucoes-secao="erro" className={SECAO}>
             <p className="text-xs font-bold text-red-300">
               Não consegui carregar esta devolução.

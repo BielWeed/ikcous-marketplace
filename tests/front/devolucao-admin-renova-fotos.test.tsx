@@ -23,7 +23,7 @@ vi.mock("sonner", () => ({
 const OITO_MIN = 8 * 60 * 1000;
 
 const COM_FOTOS = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -61,7 +61,11 @@ const COM_FOTOS = {
   pedido: null,
 };
 const SEM_FOTOS = { ...COM_FOTOS, fotos: [] };
-const OUTRA_FICHA = { ...COM_FOTOS, id: "dev-b", fotos: ["c.jpg"] };
+const OUTRA_FICHA = {
+  ...COM_FOTOS,
+  id: "00000000-0000-4000-8000-00000000000b",
+  fotos: ["c.jpg"],
+};
 
 let raiz: Root;
 let hospedeiro: HTMLDivElement;
@@ -100,7 +104,10 @@ async function passar(ms: number) {
   });
 }
 
-async function abrir(ficha: unknown, id = "dev-a") {
+async function abrir(
+  ficha: unknown,
+  id = "00000000-0000-4000-8000-00000000000a",
+) {
   rpc.mockResolvedValue({ data: ficha, error: null });
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -232,8 +239,10 @@ describe("ficha do painel renova as fotos da cliente antes de expirarem", () => 
 
     assinaturasNumeradas();
     rpc.mockResolvedValue({ data: OUTRA_FICHA, error: null });
-    await act(async () => raiz.render(<Sonda id="dev-b" />));
-    expect(leitura.detalhe?.id).toBe("dev-b");
+    await act(async () =>
+      raiz.render(<Sonda id="00000000-0000-4000-8000-00000000000b" />),
+    );
+    expect(leitura.detalhe?.id).toBe("00000000-0000-4000-8000-00000000000b");
     expect(leitura.fotos.get("c.jpg")).toMatch(/foto\.test\/c\.jpg\?v=/);
 
     await act(async () => {

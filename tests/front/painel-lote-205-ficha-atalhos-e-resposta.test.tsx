@@ -48,7 +48,7 @@ describe("ficha do cliente — id que não existe", () => {
     await act(async () => {
       raiz.render(
         <AdminUserDetailView
-          userId="id-que-nao-existe"
+          userId="00000000-0000-4000-8000-000000000404"
           onBack={onBack}
           onNavigate={vi.fn()}
         />,

@@ -32,6 +32,7 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { ehUuidValido } from "@/lib/uuid-valido";
 import type {
   ContagemPorStatus,
   DevolucaoDetalhe,
@@ -383,6 +384,7 @@ export interface FichaDaDevolucao {
   fotos: ReadonlyMap<string, string | null>;
   carregando: boolean;
   erro: boolean;
+  naoEncontrada: boolean;
   emVoo: AcaoEmVoo | null;
   recarregar: () => Promise<void>;
   aprovar: (args: {
@@ -467,6 +469,7 @@ export function useDevolucaoAdmin(
   );
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(false);
+  const [naoEncontrada, setNaoEncontrada] = useState(false);
   const [emVoo, setEmVoo] = useState<AcaoEmVoo | null>(null);
   const [avisoDaEtiqueta, setAvisoDaEtiqueta] =
     useState<AvisoDaEtiquetaReversa | null>(null);
@@ -494,13 +497,24 @@ export function useDevolucaoAdmin(
   }, [id, aoMudar]);
 
   const carregar = useCallback(async () => {
-    if (!montadoRef.current || !id || idRef.current !== id) return;
+    if (!montadoRef.current || id === null || idRef.current !== id) return;
     const rodada = ++rodadaRef.current;
+    if (!ehUuidValido(id)) {
+      ultimaLidaRef.current = null;
+      setDetalhe(null);
+      setFotos(new Map());
+      setErro(false);
+      setNaoEncontrada(true);
+      setCarregando(false);
+      return;
+    }
     const valeAinda = () =>
       montadoRef.current &&
       idRef.current === id &&
       rodada === rodadaRef.current;
     setCarregando(true);
+    setErro(false);
+    setNaoEncontrada(false);
     try {
       const { data, error } = await aguardarComPrazo(
         Promise.resolve(supabase.rpc("devolucao_detalhe", { p_id: id })),
@@ -508,6 +522,18 @@ export function useDevolucaoAdmin(
         () => erroDeConsultaSemResposta(),
       );
       if (!valeAinda()) return;
+      const codigoErro =
+        error && typeof error === "object" && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+      if (codigoErro === "P0002" || (!error && data == null)) {
+        ultimaLidaRef.current = null;
+        setDetalhe(null);
+        setFotos(new Map());
+        setErro(false);
+        setNaoEncontrada(true);
+        return;
+      }
       const lida = error ? null : lerDevolucaoDetalhe(data);
       if (!lida) {
         setErro(true);
@@ -516,6 +542,7 @@ export function useDevolucaoAdmin(
       ultimaLidaRef.current = lida;
       setDetalhe(lida);
       setErro(false);
+      setNaoEncontrada(false);
       const assinadas = await assinarFotos(lida.fotos);
       if (valeAinda()) setFotos(assinadas);
     } catch {
@@ -536,8 +563,9 @@ export function useDevolucaoAdmin(
     setDetalhe(null);
     setFotos(new Map());
     setErro(false);
+    setNaoEncontrada(false);
     setCarregando(false);
-    if (id) void carregar();
+    if (id !== null) void carregar();
     return () => {
       rodadaRef.current += 1;
     };
@@ -1080,6 +1108,7 @@ export function useDevolucaoAdmin(
     fotos,
     carregando,
     erro,
+    naoEncontrada,
     emVoo,
     recarregar: carregar,
     aprovar,

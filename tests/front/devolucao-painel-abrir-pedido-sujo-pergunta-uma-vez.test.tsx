@@ -41,7 +41,7 @@ vi.mock("sonner", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -204,7 +204,11 @@ async function abrirFicha() {
     );
   });
   await drenar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
   expect(
     hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
   ).not.toBeNull();

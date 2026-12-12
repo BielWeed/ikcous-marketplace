@@ -52,7 +52,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-1",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-ABCDE",
   order_id: "o-1",
   cliente_nome: "Maria",
@@ -207,7 +207,11 @@ async function clicar(el: HTMLElement | null | undefined) {
 
 async function abrirFicha() {
   await montar();
-  await clicar(hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-1"]'));
+  await clicar(
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
+  );
 }
 
 it("Pedido em, coleta e histórico mostram Brasília num aparelho em UTC", async () => {
@@ -382,7 +386,7 @@ describe("item 2 — pagamento com mais de 180 dias não volta pelo Mercado Pago
 
   it("depois de concluir como manual, o aviso não afirma que 'o pedido não foi pago pelo app'", async () => {
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "reembolso",
       valor_reembolso: 219.8,
@@ -527,7 +531,7 @@ describe("item 8 — valor sugerido limitado ao saldo ainda devolvível", () => 
   it("saldo menor que itens + frete: o campo abre com o saldo e a RPC recebe o saldo", async () => {
     respostas.set("pedido_reembolsos_e_saldo", SALDO(189.8));
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "reembolso",
       valor_reembolso: 189.8,
@@ -560,7 +564,7 @@ describe("item 8 — valor sugerido limitado ao saldo ainda devolvível", () => 
   it("o saldo que chega depois NÃO suja o formulário (nada foi digitado) e o valor digitado vence o padrão", async () => {
     respostas.set("pedido_reembolsos_e_saldo", SALDO(189.8));
     respostas.set("admin_devolucao_concluir", {
-      id: "d-1",
+      id: "00000000-0000-4000-8000-000000000001",
       status: "concluida",
       resolucao: "reembolso",
       valor_reembolso: 90,

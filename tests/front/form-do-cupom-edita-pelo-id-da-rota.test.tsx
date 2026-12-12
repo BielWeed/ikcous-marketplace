@@ -52,7 +52,8 @@ const onNavigate = vi.fn();
 let estadoCoupons: {
   coupons: Record<string, unknown>[];
   loading: boolean;
-} = { coupons: [], loading: true };
+  erroDaListagem?: string | null;
+} = { coupons: [], loading: true, erroDaListagem: null };
 
 vi.mock("@/hooks/useCoupons", () => ({
   useCoupons: () => ({ ...estadoCoupons, addCoupon, updateCoupon }),
@@ -286,7 +287,11 @@ describe("código do cupom no painel", () => {
 
 describe("form de cupom — A4: a decisão é do couponId da rota", () => {
   it("cupom da rota que o fetch não trouxe NÃO vira INSERT", async () => {
-    estadoCoupons = { coupons: [], loading: false };
+    estadoCoupons = {
+      coupons: [],
+      loading: false,
+      erroDaListagem: "Erro ao carregar cupons.",
+    };
     await montar("cupom-1");
     await digitarCodigo("NATAL");
     await digitarValor("15");

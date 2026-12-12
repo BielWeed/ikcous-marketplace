@@ -31,7 +31,7 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("sonner", () => ({ toast }));
 
 const APROVADA = {
-  id: "dev-etiqueta-343",
+  id: "00000000-0000-4000-8000-000000000343",
   protocolo: "DV-ETIQUETA-343",
   order_id: "pedido-etiqueta-343",
   tipo: "arrependimento",
@@ -77,7 +77,10 @@ let hospedeiro: HTMLDivElement;
 let ficha: ReturnType<typeof useDevolucaoAdmin>;
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-etiqueta-343", vi.fn());
+  const lida = useDevolucaoAdmin(
+    "00000000-0000-4000-8000-000000000343",
+    vi.fn(),
+  );
   useEffect(() => {
     ficha = lida;
   });

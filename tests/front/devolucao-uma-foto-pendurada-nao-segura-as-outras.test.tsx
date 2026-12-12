@@ -19,7 +19,7 @@ vi.mock("sonner", () => ({
 const OITO_MIN = 8 * 60 * 1000;
 
 const COM_FOTOS = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   protocolo: "DV-A",
   order_id: "pedido-a",
   tipo: "arrependimento",
@@ -86,7 +86,10 @@ async function passar(ms: number) {
   });
 }
 
-async function abrir(ficha: unknown, id = "dev-a") {
+async function abrir(
+  ficha: unknown,
+  id = "00000000-0000-4000-8000-00000000000a",
+) {
   rpc.mockResolvedValue({ data: ficha, error: null });
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);

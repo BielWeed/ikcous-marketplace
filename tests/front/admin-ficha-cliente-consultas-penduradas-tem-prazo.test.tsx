@@ -65,7 +65,7 @@ vi.mock("@/lib/supabase", () => ({
       return Promise.resolve({
         data: {
           profile: {
-            id: "cliente-1",
+            id: "00000000-0000-4000-8000-000000000001",
             full_name: "Cliente de Prova",
             role: "customer",
             created_at: "2026-02-07T00:00:00Z",
@@ -162,7 +162,7 @@ describe("Ficha do cliente — consulta e gravação penduradas têm prazo", () 
     h.linhas = [
       {
         id: "linha-1",
-        user_id: "cliente-1",
+        user_id: "00000000-0000-4000-8000-000000000001",
         product_id: "produto-1",
         quantity: 1,
         variant_id: null,
@@ -183,7 +183,11 @@ describe("Ficha do cliente — consulta e gravação penduradas têm prazo", () 
   async function abrirFicha() {
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await passar(50);

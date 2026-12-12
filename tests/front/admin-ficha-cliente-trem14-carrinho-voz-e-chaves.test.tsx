@@ -94,6 +94,9 @@ function adiar() {
   return { promessa, resolver };
 }
 
+const CLIENTE_A = "00000000-0000-4000-8000-00000000000a";
+const CLIENTE_B = "00000000-0000-4000-8000-00000000000b";
+
 function fichaComItens(
   userId: string,
   itens: Array<{
@@ -206,7 +209,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
 
   const esperar = (ms = 20) => new Promise<void>((r) => setTimeout(r, ms));
 
-  async function abrirFicha(userId = "A") {
+  async function abrirFicha(userId = CLIENTE_A) {
     await act(async () => {
       raiz.render(
         <TelaFicha userId={userId} onBack={vi.fn()} onNavigate={vi.fn()} />,
@@ -264,7 +267,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
     const exclusao = adiar();
     mocks.apagar.mockReturnValueOnce(exclusao.promessa);
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     await abrirAba("Carrinho");
 
     await act(async () => {
@@ -318,7 +321,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
         .mockReturnValueOnce(operacaoA.promessa)
         .mockReturnValueOnce(operacaoB.promessa);
 
-      await abrirFicha("A");
+      await abrirFicha(CLIENTE_A);
       await abrirAba("Carrinho");
 
       if (operacao === "remoção") {
@@ -339,7 +342,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
       expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
       // Troca para o cliente B com a operação de A ainda pendente.
-      await abrirFicha("B");
+      await abrirFicha(CLIENTE_B);
       await abrirAba("Carrinho");
 
       // Em B as travas precisam nascer soltas mesmo com A ainda em voo.
@@ -387,14 +390,14 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
 
   it("deduplica productIds enviados para vw_produtos_admin quando há múltiplas variações do mesmo produto", async () => {
     mocks.rpc.mockResolvedValue(
-      fichaComItens("A", [
+      fichaComItens(CLIENTE_A, [
         { id: "l1", product_id: "prod-1", quantity: 1, variant_id: "var-a" },
         { id: "l2", product_id: "prod-1", quantity: 2, variant_id: "var-b" },
         { id: "l3", product_id: "prod-2", quantity: 1, variant_id: null },
       ]),
     );
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
 
     expect(mocks.produtos).toHaveBeenCalledTimes(1);
     expect(mocks.produtos).toHaveBeenCalledWith(["prod-1", "prod-2"]);
@@ -402,13 +405,13 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
 
   it("usa key={item.id} nas linhas do carrinho, preservando o nó DOM do 2º item quando o 1º é removido", async () => {
     mocks.rpc.mockResolvedValueOnce(
-      fichaComItens("A", [
+      fichaComItens(CLIENTE_A, [
         { id: "l1", product_id: "prod-1", quantity: 1, variant_id: null },
         { id: "l2", product_id: "prod-2", quantity: 1, variant_id: null },
       ]),
     );
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     await abrirAba("Carrinho");
 
     const linhasAntes = [
@@ -420,7 +423,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
 
     // Remove o 1º item e devolve apenas o 2º item na releitura.
     mocks.rpc.mockResolvedValueOnce(
-      fichaComItens("A", [
+      fichaComItens(CLIENTE_A, [
         { id: "l2", product_id: "prod-2", quantity: 1, variant_id: null },
       ]),
     );
@@ -460,7 +463,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
       }),
     );
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     await abrirAba("Voz");
     expect(hospedeiro.textContent).toContain("Avaliação inicial");
 
@@ -517,7 +520,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
     });
     mocks.voz.mockResolvedValueOnce({ data: [], error: null });
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     await abrirAba("Voz");
     expect(hospedeiro.textContent).toContain(
       "Não conseguimos carregar o que este cliente escreveu.",
@@ -552,7 +555,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
     });
     mocks.voz.mockResolvedValueOnce({ data: [], error: null });
 
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     await abrirAba("Voz");
     expect(hospedeiro.textContent).toContain(
       "Não conseguimos carregar o que este cliente escreveu.",
@@ -593,7 +596,7 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
   });
 
   it("useRevalidarAoVoltar mantém trava emVoo ativa até fetchUserData(true) e carregarVoz(true) terminarem", async () => {
-    await abrirFicha("A");
+    await abrirFicha(CLIENTE_A);
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     expect(mocks.voz).toHaveBeenCalledTimes(2);
 

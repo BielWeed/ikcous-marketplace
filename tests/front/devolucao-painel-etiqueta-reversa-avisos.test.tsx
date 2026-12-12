@@ -42,7 +42,7 @@ vi.mock("sonner", () => ({ toast }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINHA = {
-  id: "d-rev",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV260926-REVER",
   order_id: "o-rev",
   cliente_nome: "João",
@@ -170,7 +170,9 @@ async function clicar(el: HTMLElement | null | undefined) {
 async function abrirFicha() {
   await montar();
   await clicar(
-    hospedeiro.querySelector<HTMLElement>('[data-devolucao="d-rev"]'),
+    hospedeiro.querySelector<HTMLElement>(
+      '[data-devolucao="00000000-0000-4000-8000-000000000001"]',
+    ),
   );
   expect(
     hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
@@ -230,7 +232,7 @@ describe("painel de devoluções — avisos da etiqueta reversa (achado A2)", ()
       expect.objectContaining({
         body: expect.objectContaining({
           action: "gerar_devolucao_reversa",
-          devolucao_id: "d-rev",
+          devolucao_id: "00000000-0000-4000-8000-000000000001",
         }),
       }),
     );

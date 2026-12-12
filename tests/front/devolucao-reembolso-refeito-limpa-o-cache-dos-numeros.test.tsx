@@ -47,7 +47,7 @@ vi.mock("@/hooks/useAnalytics", () => ({ clearAnalyticsCache: limparCache }));
 
 function detalhe(extra: Record<string, unknown> = {}) {
   return {
-    id: "dev-a",
+    id: "00000000-0000-4000-8000-00000000000a",
     protocolo: "DV-dev-a",
     order_id: "pedido-a",
     tipo: "arrependimento",
@@ -115,7 +115,7 @@ function saldoCom(linhas: unknown[]) {
 }
 
 const CONCLUSAO_PELO_APP = {
-  id: "dev-a",
+  id: "00000000-0000-4000-8000-00000000000a",
   status: "concluida",
   resolucao: "reembolso",
   valor_reembolso: 120,
@@ -129,7 +129,10 @@ let hospedeiro: HTMLDivElement;
 let ficha: ReturnType<typeof useDevolucaoAdmin>;
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-a", vi.fn());
+  const lida = useDevolucaoAdmin(
+    "00000000-0000-4000-8000-00000000000a",
+    vi.fn(),
+  );
   useEffect(() => {
     ficha = lida;
   });
@@ -209,7 +212,7 @@ describe("reembolso refeito ou por fora na devolução limpa o cache dos número
     await act(async () => {
       raiz.render(
         <DetalheDaDevolucao
-          id="dev-a"
+          id="00000000-0000-4000-8000-00000000000a"
           onFechar={vi.fn()}
           onMudou={onMudou}
           onSujoMudou={vi.fn()}
@@ -259,7 +262,7 @@ describe("reembolso refeito ou por fora na devolução limpa o cache dos número
     await act(async () => {
       raiz.render(
         <DetalheDaDevolucao
-          id="dev-a"
+          id="00000000-0000-4000-8000-00000000000a"
           onFechar={vi.fn()}
           onMudou={onMudou}
           onSujoMudou={vi.fn()}
@@ -327,7 +330,7 @@ describe("reembolso refeito ou por fora na devolução limpa o cache dos número
     await act(async () => {
       raiz.render(
         <DetalheDaDevolucao
-          id="dev-a"
+          id="00000000-0000-4000-8000-00000000000a"
           onFechar={vi.fn()}
           onMudou={onMudou}
           onSujoMudou={vi.fn()}

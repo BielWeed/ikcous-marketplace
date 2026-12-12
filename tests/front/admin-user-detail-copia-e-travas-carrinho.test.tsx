@@ -111,6 +111,9 @@ function adiar() {
   return { promessa, resolver };
 }
 
+const CLIENTE_1 = "00000000-0000-4000-8000-000000000001";
+const CLIENTE_2 = "00000000-0000-4000-8000-000000000002";
+
 function criarFicha(userId: string): Resultado {
   return {
     data: {
@@ -186,7 +189,7 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
     vi.useRealTimers();
   });
 
-  async function abrirFicha(userId = "cliente-1") {
+  async function abrirFicha(userId = CLIENTE_1) {
     await act(async () => {
       raiz.render(
         <TelaFicha userId={userId} onBack={vi.fn()} onNavigate={vi.fn()} />,
@@ -318,7 +321,7 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
   });
 
   it("troca de cliente (fetchUserData) cancela o timer pendente de cópia", async () => {
-    await abrirFicha("cliente-1");
+    await abrirFicha(CLIENTE_1);
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
 
@@ -334,7 +337,7 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
     expect(temCheck(botaoPorAria("Copiar e-mail"))).toBe(true);
     clearTimeoutSpy.mockClear();
 
-    await abrirFicha("cliente-2");
+    await abrirFicha(CLIENTE_2);
     expect(clearTimeoutSpy).toHaveBeenCalledWith(idDoTimer);
     expect(temCheck(botaoPorAria("Copiar e-mail"))).toBe(false);
   });
@@ -473,7 +476,7 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
 
     // Releitura termina -> diálogo fecha e remocaoEmAndamentoRef solta.
     await act(async () => {
-      releitura.resolver(criarFicha("cliente-1"));
+      releitura.resolver(criarFicha(CLIENTE_1));
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();

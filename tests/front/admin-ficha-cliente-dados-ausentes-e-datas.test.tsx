@@ -100,7 +100,11 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
   async function abrirFicha() {
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="cliente-1" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {
@@ -111,7 +115,7 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
 
   it("sem e-mail, WhatsApp e data de cadastro: 'Não informado' e '—', nunca 'N/A'", async () => {
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: "Cliente de Prova",
       role: "customer",
     };
@@ -125,7 +129,7 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
     const url = "https://exemplo.invalid/x.png";
     const carregar = vi.spyOn(HTMLImageElement.prototype, "src", "set");
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: "Ana Luz",
       role: "customer",
       avatar_url: url,
@@ -139,7 +143,7 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
 
   it("o rótulo é 'E-mail', como no resto do painel", async () => {
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: "Cliente de Prova",
       role: "customer",
       email: "prova@exemplo.com",
@@ -151,7 +155,7 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
 
   it("toda data da ficha sai em dd/MM/aaaa", async () => {
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: "Cliente de Prova",
       role: "customer",
       created_at: "2026-02-08T02:30:00Z",
@@ -168,7 +172,7 @@ describe("AdminUserDetailView — dado ausente e datas", () => {
 
   it("produto do carrinho que sumiu do catálogo diz 'Excluído', não 'Deletado'", async () => {
     estado.profile = {
-      id: "cliente-1",
+      id: "00000000-0000-4000-8000-000000000001",
       full_name: "Cliente de Prova",
       role: "customer",
     };

@@ -87,13 +87,16 @@ function adiar() {
 }
 
 const PEDIDO = "aaaa1111-0000-0000-0000-00000000a001";
+const CLIENTE_A = "00000000-0000-4000-8000-00000000000a";
+const CLIENTE_B = "00000000-0000-4000-8000-00000000000b";
 
 function ficha(id: string, pagamento: string, comCarrinho = false): Resultado {
+  const rotulo = id === CLIENTE_A ? "A" : id === CLIENTE_B ? "B" : id;
   return {
     data: {
       profile: {
         id,
-        full_name: `Cliente ${id}`,
+        full_name: `Cliente ${rotulo}`,
         role: "customer",
         created_at: "2026-02-07T00:00:00Z",
         email: "prova@exemplo.com",
@@ -150,7 +153,7 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
     vi.useRealTimers();
   });
 
-  async function abrirFicha(userId = "A") {
+  async function abrirFicha(userId = CLIENTE_A) {
     await act(async () => {
       raiz.render(
         <TelaFicha userId={userId} onBack={vi.fn()} onNavigate={vi.fn()} />,
@@ -185,13 +188,13 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
   }
 
   it("voltar depois de 30 s relê: o selo velho de 'Aguardando' vira 'Pago'", async () => {
-    mocks.rpc.mockResolvedValue(ficha("A", "aguardando"));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "aguardando"));
     await abrirFicha();
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     expect(textoDa(linhaDoPedido())).toMatch(/Aguardando pgto\./);
 
     // A cliente pagou em outro lugar enquanto a ficha ficou aberta.
-    mocks.rpc.mockResolvedValue(ficha("A", "pago"));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "pago"));
     passar(30_000);
     await voltarAoApp();
 
@@ -202,10 +205,10 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
   });
 
   it("voltar antes de 30 s não relê", async () => {
-    mocks.rpc.mockResolvedValue(ficha("A", "aguardando"));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "aguardando"));
     await abrirFicha();
 
-    mocks.rpc.mockResolvedValue(ficha("A", "pago"));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "pago"));
     passar(29_999);
     await voltarAoApp();
 
@@ -242,7 +245,7 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
     await abrirFicha();
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
 
-    mocks.rpc.mockResolvedValue(ficha("A", "pago"));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "pago"));
     passar(30_000);
     await voltarAoApp();
 
@@ -250,7 +253,7 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
   });
 
   it("com a janela de remover item aberta, voltar não relê", async () => {
-    mocks.rpc.mockResolvedValue(ficha("A", "aguardando", true));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "aguardando", true));
     await abrirFicha();
     await clicarNaLixeira();
 
@@ -262,7 +265,7 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
 
   it("com a remoção do item ainda em voo, voltar não relê nem perde o aviso", async () => {
     const { toast } = await import("sonner");
-    mocks.rpc.mockResolvedValue(ficha("A", "aguardando", true));
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "aguardando", true));
     await abrirFicha();
     await clicarNaLixeira();
 
@@ -299,27 +302,27 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
   });
 
   it("a resposta atrasada de uma releitura não grava por cima da ficha nova", async () => {
-    mocks.rpc.mockResolvedValue(ficha("A", "aguardando"));
-    await abrirFicha("A");
+    mocks.rpc.mockResolvedValue(ficha(CLIENTE_A, "aguardando"));
+    await abrirFicha(CLIENTE_A);
 
     // A releitura de A fica pendurada na rede...
     const releituraDeA = adiar();
     mocks.rpc.mockImplementation((_nome, { p_user_id }) =>
-      p_user_id === "A"
+      p_user_id === CLIENTE_A
         ? releituraDeA.promessa
-        : Promise.resolve(ficha("B", "aguardando")),
+        : Promise.resolve(ficha(CLIENTE_B, "aguardando")),
     );
     passar(30_000);
     await voltarAoApp();
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
 
     // ...a lojista abre a ficha de B, que chega primeiro...
-    await abrirFicha("B");
+    await abrirFicha(CLIENTE_B);
     expect(textoDa(hospedeiro)).toContain("Cliente B");
 
     // ...e a resposta velha de A, quando chega, é descartada.
     await act(async () => {
-      releituraDeA.resolver(ficha("A", "pago"));
+      releituraDeA.resolver(ficha(CLIENTE_A, "pago"));
       await esperar(50);
     });
     expect(textoDa(hospedeiro)).toContain("Cliente B");

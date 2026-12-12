@@ -42,7 +42,7 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("sonner", () => ({ toast }));
 
 const APROVADA = {
-  id: "dev-etiqueta",
+  id: "00000000-0000-4000-8000-000000000001",
   protocolo: "DV-ETIQUETA",
   order_id: "pedido-etiqueta",
   tipo: "arrependimento",
@@ -86,7 +86,10 @@ let ficha: ReturnType<typeof useDevolucaoAdmin>;
 const aoMudar = vi.fn();
 
 function Sonda() {
-  const lida = useDevolucaoAdmin("dev-etiqueta", aoMudar);
+  const lida = useDevolucaoAdmin(
+    "00000000-0000-4000-8000-000000000001",
+    aoMudar,
+  );
   useEffect(() => {
     ficha = lida;
   });
@@ -135,7 +138,7 @@ it("a conex√£o caiu: avisa para conferir na ficha (pode ter sido cobrado) e rel√
   expect(aviso).toContain(AVISO_RESGATE_ETIQUETA);
   expect(rpc.mock.calls.length).toBe(leiturasAntes + 1);
   expect(rpc).toHaveBeenLastCalledWith("devolucao_detalhe", {
-    p_id: "dev-etiqueta",
+    p_id: "00000000-0000-4000-8000-000000000001",
   });
   expect(ficha.detalhe?.codigo_postagem).toBe("PX777BR");
   expect(ficha.emVoo).toBeNull();
