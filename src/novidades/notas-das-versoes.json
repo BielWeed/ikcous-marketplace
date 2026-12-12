@@ -4,7 +4,7 @@
     "novidades": [],
     "correcoes": [
       "Nos Banners, tocar em \"Descartar\" agora apaga de verdade o rascunho: ele não volta mais como \"Deseja recuperar?\".",
-      "Nos Banners, editar ou salvar um banner não apaga mais o rascunho guardado de outro banner, e o rascunho antigo não é sobrescrito enquanto você não decide recuperar ou descartar.",
+      "Nos Banners, o rascunho antigo não é mais sobrescrito enquanto você não decide entre recuperar ou descartar, e salvar um banner não apaga o rascunho de outro banner.",
       "Ao sair da conta de lojista, os banners do painel (pausados, agendados e vencidos) também saem do aparelho.",
       "A página do produto não quebra mais se as recomendações guardadas no aparelho estiverem com formato estranho.",
       "O carrinho e a página do produto mostram a quantidade de 3 dígitos (100 a 500) sem cortar o número.",
