@@ -110,7 +110,8 @@ describe("Extrato em blocos", () => {
 
   it("Ver mais soma outro bloco até acabar, e o botão some", async () => {
     await clicar("Ver mais");
-    expect(linhasNaTela()).toBe(204);
+    // 108 ja desenhadas + 100 = limite 208 -> 18 dias de 12 = 216.
+    expect(linhasNaTela()).toBe(216);
     await clicar("Ver mais");
     expect(linhasNaTela()).toBe(252);
     expect(botao("Ver mais")).toBeUndefined();
@@ -125,14 +126,14 @@ describe("Extrato em blocos", () => {
 
   it("trocar o filtro volta ao primeiro bloco", async () => {
     await clicar("Ver mais");
-    expect(linhasNaTela()).toBe(204);
+    expect(linhasNaTela()).toBe(216);
     await clicar("Entradas");
     expect(linhasNaTela()).toBe(108);
   });
 
   it("trocar o período volta ao primeiro bloco", async () => {
     await clicar("Ver mais");
-    expect(linhasNaTela()).toBe(204);
+    expect(linhasNaTela()).toBe(216);
     await act(async () => {
       raiz.render(tela("2026-09-01"));
     });
@@ -148,5 +149,58 @@ describe("Extrato em blocos", () => {
     await esperar();
     expect(linhasNaTela()).toBe(30);
     expect(botao("Ver mais")).toBeUndefined();
+  });
+
+  it("dia com mais de 250 lançamentos: um clique em Ver mais já aumenta as linhas desenhadas", async () => {
+    // 260 lancamentos no dia mais recente + 60, 60 e 20 nos dias anteriores =
+    // 400 lancamentos de R$ 10,00 (R$ 4.000,00 no total).
+    const porDia: readonly (readonly [string, number])[] = [
+      ["2026-10-20", 260],
+      ["2026-10-19", 60],
+      ["2026-10-18", 60],
+      ["2026-10-17", 20],
+    ];
+    let indice = 0;
+    const dados = porDia.flatMap(([data, qtd]) =>
+      Array.from({ length: qtd }, () => {
+        const id = `lotado-${indice++}`;
+        return {
+          id,
+          origem: "manual",
+          tipo: "entrada",
+          status: "realizado",
+          valor: 10,
+          data,
+          conta_id: CONTA_BANCARIA,
+          conta_nome: "Conta bancária",
+          categoria_nome: "Vendas",
+          descricao: `Lançamento ${id}`,
+          editavel: false,
+        };
+      }),
+    );
+
+    rpcFalso.mockResolvedValue({ data: dados, error: null });
+    await act(async () => {
+      raiz.render(tela("2026-07-01"));
+    });
+    await esperar();
+
+    const topoAntes = topo();
+    expect(topoAntes).toContain("4.000,00");
+    expect(linhasNaTela()).toBe(260);
+    expect(botao("Ver mais")?.textContent).toContain("140");
+
+    // 1o clique parte das 260 desenhadas (+100 = limite 360) e traz os dois dias
+    // seguintes (260 + 60 + 60 = 380); antes ficava preso em 260.
+    await clicar("Ver mais");
+    expect(linhasNaTela()).toBe(380);
+    expect(botao("Ver mais")?.textContent).toContain("20");
+    expect(topo()).toBe(topoAntes);
+
+    await clicar("Ver mais");
+    expect(linhasNaTela()).toBe(400);
+    expect(botao("Ver mais")).toBeUndefined();
+    expect(topo()).toBe(topoAntes);
   });
 });

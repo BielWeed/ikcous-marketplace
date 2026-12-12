@@ -241,4 +241,24 @@ describe("useRevalidarAoVoltar — releitura silenciosa ao voltar ao app", () =>
 
     expect(reler).not.toHaveBeenCalled();
   });
+
+  it("relógio do aparelho voltando 1 hora para trás permite revalidar e atualiza a marca", async () => {
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+    const reler = vi.fn();
+    await montar({ reler });
+
+    // Relógio recua 1 hora (ex.: ajuste NTP ou manual): trata como janela vencida.
+    vi.setSystemTime(Date.now() - 60 * 60 * 1000);
+    await voltarPelaAba();
+    expect(reler).toHaveBeenCalledTimes(1);
+
+    // Marca atualizada para o novo relógio: volta a respeitar os 30 s.
+    vi.advanceTimersByTime(29_999);
+    await voltarPelaAba();
+    expect(reler).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
+    await voltarPelaAba();
+    expect(reler).toHaveBeenCalledTimes(2);
+  });
 });

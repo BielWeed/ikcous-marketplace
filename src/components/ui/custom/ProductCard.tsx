@@ -444,7 +444,7 @@ export const ProductCard = memo(function ProductCard({
   // guarda [marcador, foto real] e o cartão cinza aparecia aqui. Sem foto real,
   // fica o marcador que o mapper devolve ("Sem foto").
   const capaDoProduto = soFotosReais(product.images)[0] ?? product.images[0];
-  const srcImagem = imagemDaVariante || capaDoProduto;
+  const srcImagem = imagemDaVariante || fotoDaCor || capaDoProduto;
 
   // A quantidade nunca passa do estoque do item VIVO: trocar a variação com
   // quantidade 5 na mão para uma com estoque 3 tem que descer para 3 — sem
@@ -675,7 +675,7 @@ export const ProductCard = memo(function ProductCard({
     const variantNames = Array.from(selecionadas)
       .map(([nome, valor]) => `${nome}: ${valor}`)
       .join(", ");
-    const imgSrc = imagemDaVariante || capaDoProduto || "";
+    const imgSrc = imagemDaVariante || fotoDaCor || capaDoProduto || "";
 
     const entrou = onAddToCartWithVariants?.(
       product,

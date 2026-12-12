@@ -972,7 +972,11 @@ export function FavoritesProvider({
         if (haBalde && filaNoDisco) {
           setLocalFavoritesRaw([]);
           if (typeof window !== "undefined") {
-            localStorage.removeItem(FAVORITES_KEY);
+            try {
+              localStorage.removeItem(FAVORITES_KEY);
+            } catch {
+              // Armazenamento bloqueado (ex.: modo privado): a fila da conta já foi salva e o estado em memória foi limpo.
+            }
           }
         }
 
@@ -1005,7 +1009,11 @@ export function FavoritesProvider({
             if (naoSincronizadosIds.length === 0) {
               setLocalFavoritesRaw([]);
               if (typeof window !== "undefined") {
-                localStorage.removeItem(FAVORITES_KEY);
+                try {
+                  localStorage.removeItem(FAVORITES_KEY);
+                } catch {
+                  // Armazenamento bloqueado (ex.: modo privado): segue para o aviso de sucesso e a releitura.
+                }
               }
               toast.success(
                 total === 1

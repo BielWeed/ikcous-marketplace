@@ -223,6 +223,13 @@ const LITERAIS_DO_RASTREIO_SALVO_AGORA = new Set([
   "break-all text-xs text-admin-gold lg:max-w-lg",
 ]);
 
+// 1.5.310-A: icone de pacote no item sem foto da ficha (no lugar do LazyImage
+// sem src). Literais NOVOS, fora da lista de 189.
+const LITERAIS_DO_ITEM_SEM_FOTO = new Set([
+  "flex size-12 shrink-0 items-center justify-center rounded-xl border border-indigo-300/20 bg-indigo-300/10 text-indigo-300",
+  "size-6",
+]);
+
 function conferirPreservacao(texto: string) {
   // Este parágrafo condicional é novo: não existia na lista de 180 literais.
   // A lista original continua protegida pelo mesmo hash, sem mudar a base.
@@ -236,7 +243,8 @@ function conferirPreservacao(texto: string) {
         literal !== classeDoAvisoDeRastreio &&
         !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal) &&
         !LITERAIS_DO_ALVO_DE_TOQUE.has(literal) &&
-        !LITERAIS_DO_RASTREIO_SALVO_AGORA.has(literal),
+        !LITERAIS_DO_RASTREIO_SALVO_AGORA.has(literal) &&
+        !LITERAIS_DO_ITEM_SEM_FOTO.has(literal),
     )
     .map(classesDoCelular);
   expect(lista, "A quantidade de literais de className mudou").toHaveLength(

@@ -618,19 +618,23 @@ async function sincronizarFilaDoUsuario(
   paradasPelaRede.delete(chaveDaFila);
   falhasPassageirasDaFila.delete(chaveDaFila);
   if (typeof window === "undefined" || !navigator.onLine) return false;
-  const queueStr = localStorage.getItem(chaveDaFila);
-  if (!queueStr) return false;
 
-  const desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
   // Declarado fora do try: se o storage falhar na ESCRITA, depois dos envios,
   // o catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
   let toastId: string | number | undefined;
   let concluida = false;
+  let desmarcar: (() => void) | undefined;
   const estaAtiva = controleDaTrava.ativa;
   const paradaPelaRedeNaSessao = () => {
     if (!concluida && estaAtiva()) paradasPelaRede.add(chaveDaFila);
   };
   try {
+    // A leitura vive dentro do try: armazenamento bloqueado (SecurityError) é
+    // "a sincronização não concluiu", nunca uma promessa rejeitada.
+    const queueStr = localStorage.getItem(chaveDaFila);
+    if (!queueStr) return false;
+
+    desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
     const filaBruta = JSON.parse(queueStr);
     if (!Array.isArray(filaBruta) || filaBruta.length === 0) return false;
 
@@ -1112,7 +1116,7 @@ async function sincronizarFilaDoUsuario(
     return false;
   } finally {
     concluida = true;
-    desmarcar();
+    desmarcar?.();
   }
 }
 

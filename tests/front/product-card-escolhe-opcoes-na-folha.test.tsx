@@ -171,6 +171,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
         variantNames: string,
         quantity?: number,
       ) => void;
+      priority?: boolean;
     } = {},
   ) {
     const { ProductCard } = await import("@/components/ui/custom/ProductCard");
@@ -182,6 +183,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
           onToggleFavorite={() => {}}
           onClick={props.onProductClick ?? vi.fn()}
           showRating={false}
+          priority={props.priority}
           onAddToCartWithVariants={props.onAddToCartWithVariants}
         />,
       );
@@ -660,6 +662,38 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     });
   }
 
+  const produtoGradeAzulP = () =>
+    criarProduto({
+      images: ["https://example.com/capa.png"],
+      variants: [
+        {
+          id: "azul-p",
+          productId: "prod-caderno",
+          name: "Cor / Tamanho",
+          value: "Azul / P",
+          stockIncrement: 5,
+          imageUrl: "https://example.com/azul.png",
+          active: true,
+        },
+        {
+          id: "azul-g",
+          productId: "prod-caderno",
+          name: "Cor / Tamanho",
+          value: "Azul / G",
+          stockIncrement: 5,
+          active: true,
+        },
+        {
+          id: "preto-p",
+          productId: "prod-caderno",
+          name: "Cor / Tamanho",
+          value: "Preto / P",
+          stockIncrement: 5,
+          active: true,
+        },
+      ],
+    });
+
   describe("bolinha do carrinho no caminho da folha", () => {
     let alvoDoCarrinho: HTMLElement;
 
@@ -871,6 +905,27 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
       expect(voos()).toHaveLength(1);
       expect(document.activeElement).toBe(botao);
     });
+
+    it("grade Cor x Tamanho onde só Azul/P tem foto: escolher Azul/G faz a bolinha voar com a foto Azul", async () => {
+      await renderizarCard(produtoGradeAzulP(), {
+        onAddToCartWithVariants: vi.fn(),
+        priority: true,
+      });
+      fotoDoCardVisivel();
+      await abrirFolha();
+      await act(async () => chip("G").click());
+      await act(async () => chip("Azul").click());
+      await act(async () => ctaDaFolha().click());
+      await esperarAFolhaFechar();
+
+      expect(folha()).toBeNull();
+      expect(voos()).toHaveLength(1);
+      const bolinha = voos()[0]!.querySelector("img");
+      expect(bolinha?.getAttribute("src")).toBe("https://example.com/azul.png");
+      expect(fotoDoCard().querySelector("img")?.getAttribute("src")).toBe(
+        "https://example.com/azul.png",
+      );
+    });
   });
 
   it("card SEM variação: o voo continua saindo na hora, do botão do card (caminho direto preservado)", async () => {
@@ -1005,6 +1060,26 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     expect(foto.getAttribute("src")).toContain("azul.png");
     expect(foto.getAttribute("style")).toContain("contain");
     expect(ctaDaFolha().textContent).toContain("60,00");
+  });
+
+  it("compacta: grade Cor x Tamanho onde só Azul/P tem foto mantém a foto Azul no cartão após fechar com Azul/G", async () => {
+    await renderizarCard(produtoGradeAzulP(), {
+      onAddToCartWithVariants: vi.fn(),
+      priority: true,
+    });
+    expect(fotoDoCard().querySelector("img")?.getAttribute("src")).toBe(
+      "https://example.com/capa.png",
+    );
+
+    await abrirFolha();
+    await act(async () => chip("G").click());
+    await act(async () => chip("Azul").click());
+    await act(async () => alcaDaFolha().click());
+
+    expect(folha()).toBeNull();
+    expect(fotoDoCard().querySelector("img")?.getAttribute("src")).toBe(
+      "https://example.com/azul.png",
+    );
   });
 
   it("compacta: escolher recolhe e foca CTA com total; tocar marcado não desmarca", async () => {

@@ -48,6 +48,11 @@ import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
 import { chaveDaLinha, separarChave } from "@/lib/escolhas-do-item";
+import {
+  capaDeReservaDoItem,
+  fotoDoItemDoCarrinho,
+} from "@/lib/foto-do-item-do-carrinho";
+import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
 import { mapOrderFromDB, mapProductFromDB } from "@/lib/mappers";
 import { nomeOuReserva } from "@/lib/nome-visivel";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
@@ -1548,6 +1553,12 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                   isVariantMissing,
                                   unitPrice,
                                 } = linha;
+                                const fotoDaLinha = fotoDoItemDoCarrinho(item);
+                                const fotoReal =
+                                  fotoDaLinha?.trim() &&
+                                  !ehMarcadorDeFoto(fotoDaLinha)
+                                    ? fotoDaLinha
+                                    : capaDeReservaDoItem(item, fotoDaLinha);
                                 return (
                                   <tr
                                     key={
@@ -1564,7 +1575,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                       <div className="flex min-w-0 items-center gap-3">
                                         <Avatar className="size-10 shrink-0 rounded-lg border border-admin-border shadow-xl">
                                           <AvatarImage
-                                            src={item.product.images[0]}
+                                            src={fotoReal}
                                             className="object-cover"
                                           />
                                           <AvatarFallback className="bg-zinc-900 font-black text-zinc-600">
