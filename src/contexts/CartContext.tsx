@@ -1107,6 +1107,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  // Zera a memória quando o boot limpa o aparelho sem troca de conta.
+  useEffect(() => {
+    const aoApagar = () => {
+      if (userIdAtualRef.current) return;
+      const vazio: CartItem[] = [];
+      cartRef.current = vazio;
+      cartLimpoRef.current = vazio;
+      geracaoDoCatalogoRef.current += 1;
+      setCart(vazio);
+      definirPersistenciaLocalPendente(false);
+    };
+    window.addEventListener("ikcous:dados-da-conta-apagados", aoApagar);
+    return () => {
+      window.removeEventListener("ikcous:dados-da-conta-apagados", aoApagar);
+    };
+  }, [definirPersistenciaLocalPendente]);
+
   // Duas leituras da MESMA conta podem se sobrepor (aviso ao vivo + rede que
   // volta). Só a MAIS NOVA vale: a antiga trazia o retrato do banco e o estoque
   // de antes e, ao terminar depois, cortava a quantidade e devolvia a linha que

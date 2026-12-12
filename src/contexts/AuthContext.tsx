@@ -636,6 +636,10 @@ function clearLocalUserData() {
   // precisa delas para salvar igual sem lançar em dobro.
   esquecerRastreioDeConvidado();
   esquecerDadosLocaisDaConta();
+  // Avisa o carrinho já montado quando o aparelho é limpo sem troca de conta.
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("ikcous:dados-da-conta-apagados"));
+  }
 }
 
 // A parte da limpeza que mora no `localStorage` do aparelho (carrinho, CEP,
