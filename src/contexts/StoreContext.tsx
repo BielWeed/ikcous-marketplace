@@ -479,6 +479,9 @@ function componhaShareText(
 // falha: crescente e com TETO de 3 -- o tamanho desta lista é o limite, não
 // existe laço. Toque manual em "Tentar de novo" zera a contagem.
 const ESPERAS_DO_CATALOGO_MS: readonly number[] = [2000, 5000, 10000];
+// Quem já vê a cópia do aparelho ganha UMA releitura automática, e sem pressa:
+// cada uma baixa o catálogo inteiro de um servidor que já não está respondendo.
+const ESPERA_DA_RELEITURA_DA_COPIA_MS = 30_000;
 
 // O catálogo é lido em páginas de 200 produtos, até acabar. Antes era um corte
 // seco em 200 (`.limit(200)`): a loja que passava disso perdia os produtos
@@ -853,11 +856,16 @@ export function StoreProvider({
   // Novas tentativas automáticas do catálogo (rede ruim na 1ª visita): no
   // máximo ESPERAS_DO_CATALOGO_MS.length, com espera crescente, e só se ainda
   // não há nada na tela quando a espera termina -- quem tem cópia salva no
-  // aparelho já vê a loja e segue com o comportamento de sempre (uma consulta
-  // de fundo, sem insistir).
+  // aparelho já vê a loja e fica fora desta fila: a releitura dele é uma só
+  // (ver `copiaSemConferencia`).
   const tentativasDoCatalogoRef = useRef(0);
   const timerDoCatalogoRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consultaDoCatalogoRef = useRef(0);
+  // Última consulta MAIS NOVA que já terminou: diferente da de cima = há uma
+  // em voo (a cópia do aparelho não liga `loadingProducts` para dizer isso).
+  const consultaDoCatalogoEncerradaRef = useRef(0);
+  // A releitura automática da cópia do aparelho já saiu? Um sucesso a devolve.
+  const releituraDaCopiaFeitaRef = useRef(false);
   // Produtos que o TEMPO REAL tocou enquanto a consulta MAIS NOVA do catálogo
   // está em voo (id -> registro do cofre, ou `null` se foi excluído). A resposta
   // sai do servidor antes desses eventos e trocaria a lista inteira pela cópia
@@ -1711,6 +1719,7 @@ export function StoreProvider({
 
       // Resposta de verdade (lista vazia inclusive): a falha acabou.
       tentativasDoCatalogoRef.current = 0;
+      releituraDaCopiaFeitaRef.current = false;
       paginasJaLidasRef.current = null;
       if (timerDoCatalogoRef.current) {
         clearTimeout(timerDoCatalogoRef.current);
@@ -1791,6 +1800,7 @@ export function StoreProvider({
         produtosTocadosNaConsultaRef.current = null;
       }
       if (minhaConsulta === consultaDoCatalogoRef.current) {
+        consultaDoCatalogoEncerradaRef.current = minhaConsulta;
         setLoadingProducts(false);
       }
     }
@@ -1815,22 +1825,51 @@ export function StoreProvider({
     await buscarProdutos();
   }, [buscarProdutos]);
 
+  // CÓPIA SEM CONFERÊNCIA (12/12/2026): há catálogo na tela e a consulta
+  // falhou (servidor que não responde, com o aparelho "com internet"). A tela
+  // avisa (HomeView) e aqui sai UMA releitura moderada. Por efeito, e não no
+  // `catch`, porque a cópia do cofre pode chegar DEPOIS da falha.
+  const copiaSemConferencia =
+    catalogoErro && !catalogoParcial && products.length > 0;
+  useEffect(() => {
+    if (!copiaSemConferencia || releituraDaCopiaFeitaRef.current) return;
+    const relogio = setTimeout(() => {
+      // Consulta em voo responde sozinha; sem internet, o `online` cuida.
+      if (
+        consultaDoCatalogoEncerradaRef.current !==
+          consultaDoCatalogoRef.current ||
+        navigator.onLine === false
+      ) {
+        return;
+      }
+      releituraDaCopiaFeitaRef.current = true;
+      void buscarProdutosRef.current();
+    }, ESPERA_DA_RELEITURA_DA_COPIA_MS);
+    return () => clearTimeout(relogio);
+  }, [copiaSemConferencia]);
+
   // Rede que VOLTA com a lista incompleta (1ª página na tela e uma página
-  // seguinte falhou): retoma sozinha, uma vez por volta, de onde parou. O
-  // ouvinte só existe nesse estado -- com a lista inteira, ou com uma consulta
-  // em voo (`loadingProducts`), o evento não faz nada. Evento direto, e não
+  // seguinte falhou: retoma de onde parou) ou com a cópia sem conferência:
+  // consulta sozinha, uma vez por volta. O ouvinte só existe nesses estados, e
+  // com uma consulta em voo o evento não faz nada. Evento direto, e não
   // `useOnlineStatus`, que liga uma sonda de latência (mesma escolha de
   // `useRecomendacoesDeProduto`).
   const listaIncompletaSemConsulta =
     catalogoParcial && catalogoErro && !loadingProducts;
+  const releNaVoltaDaRede = listaIncompletaSemConsulta || copiaSemConferencia;
   useEffect(() => {
-    if (!listaIncompletaSemConsulta) return;
+    if (!releNaVoltaDaRede) return;
     const aoVoltarARede = () => {
+      if (
+        consultaDoCatalogoEncerradaRef.current !== consultaDoCatalogoRef.current
+      ) {
+        return;
+      }
       void fetchProducts();
     };
     window.addEventListener("online", aoVoltarARede);
     return () => window.removeEventListener("online", aoVoltarARede);
-  }, [listaIncompletaSemConsulta, fetchProducts]);
+  }, [releNaVoltaDaRede, fetchProducts]);
 
   const relerProduto = useCallback(
     async (id: string) => {
@@ -2409,6 +2448,7 @@ export function StoreProvider({
         // as tentativas automáticas (mesmo padrão de `store_config` acima).
         if (freshProducts.length > 0) {
           tentativasDoCatalogoRef.current = 0;
+          releituraDaCopiaFeitaRef.current = false;
           if (timerDoCatalogoRef.current) {
             clearTimeout(timerDoCatalogoRef.current);
             timerDoCatalogoRef.current = null;

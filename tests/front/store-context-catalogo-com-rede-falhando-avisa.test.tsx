@@ -5,7 +5,8 @@
 // vazia -- a vitrine dizia "Nenhum produto agora" como se a loja não vendesse
 // nada. O conserto acrescenta ao contexto `catalogoErro` (a falha NÃO é mais
 // invisível), faz até 3 novas tentativas automáticas com espera crescente
-// (nunca laço infinito) e mantém igual quem já tem cópia salva no aparelho.
+// (nunca laço infinito). Quem já tem cópia salva no aparelho continua vendo os
+// produtos e, sem resposta do servidor, ganha UMA releitura moderada (12/12/2026).
 //
 // Render de verdade do StoreProvider (react-dom/client + jsdom), mesmo padrão
 // de store-context-vitrine-nao-declara-sucesso-sem-conferir.test.tsx: dublê de
@@ -38,13 +39,20 @@ const rede = vi.hoisted(() => ({
   proxima: null as Promise<unknown> | null,
   // Cópia salva no aparelho (IndexedDB) -- o que o cliente que já visitou vê.
   copiaSalva: [] as unknown[],
+  // Cofre lento: a cópia só chega depois deste tempo (0 = na hora).
+  atrasoDaCopiaMs: 0,
 }));
 
 vi.mock("@/lib/dataVault", () => ({
   DataVault: {
     init: vi.fn().mockImplementation(async () => ({
       getById: vi.fn().mockResolvedValue(null),
-      getAll: vi.fn().mockImplementation(async () => rede.copiaSalva),
+      getAll: vi.fn().mockImplementation(async () => {
+        if (rede.atrasoDaCopiaMs > 0) {
+          await new Promise((r) => setTimeout(r, rede.atrasoDaCopiaMs));
+        }
+        return rede.copiaSalva;
+      }),
       put: vi.fn().mockResolvedValue(undefined),
       replaceAll: vi.fn().mockResolvedValue(undefined),
       setLastSync: vi.fn().mockResolvedValue(undefined),
@@ -167,6 +175,7 @@ describe("StoreContext — rede falhando na consulta do catálogo", () => {
     rede.consultas = [];
     rede.proxima = null;
     rede.copiaSalva = [];
+    rede.atrasoDaCopiaMs = 0;
     retrato = { atual: null };
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -316,15 +325,135 @@ describe("StoreContext — rede falhando na consulta do catálogo", () => {
     },
   );
 
-  it("cliente com cópia salva no aparelho: a vitrine segue igual (sem tentativas extras)", async () => {
-    rede.copiaSalva = [{ id: "velho", name: "Produto salvo" }];
-    await montar();
-    await avancar(10 * 60_000);
+  describe("cópia do aparelho e servidor sem responder", () => {
+    // Conecta e nunca responde: só o prazo da página (25 s) encerra.
+    const PENDURADO = new Promise<never>(() => {}) as never;
+    const copia = [{ id: "velho", name: "Produto salvo" }];
 
-    expect(retrato.atual?.products.map((p) => p.id)).toEqual(["velho"]);
-    expect(retrato.atual?.loadingProducts).toBe(false);
-    // uma única consulta de fundo, como sempre foi
-    expect(rede.consultas.length).toBe(1);
+    beforeEach(() => {
+      rede.copiaSalva = copia;
+      rede.resposta = PENDURADO;
+    });
+
+    const ids = () => retrato.atual?.products.map((p) => p.id);
+
+    it("a cópia fica na tela, a falha é avisada e há UMA releitura automática, nunca mais", async () => {
+      await montar();
+      await avancar(26_000);
+      expect(ids()).toEqual(["velho"]);
+      expect(retrato.atual?.catalogoErro).toBe(true);
+      expect(rede.consultas.length).toBe(1);
+
+      // a releitura espera: não sai em cima da falha
+      await avancar(20_000);
+      expect(rede.consultas.length).toBe(1);
+      await avancar(15_000);
+      expect(rede.consultas.length).toBe(2);
+
+      await avancar(10 * 60_000);
+      expect(rede.consultas.length).toBe(2);
+      expect(ids()).toEqual(["velho"]);
+      expect(retrato.atual?.catalogoErro).toBe(true);
+    });
+
+    it("o servidor volta na releitura: preço novo entra e o aviso some", async () => {
+      await montar();
+      await avancar(26_000);
+      rede.resposta = { data: [produtoDoBanco("p1")], error: null };
+      await avancar(31_000);
+
+      expect(ids()).toEqual(["p1"]);
+      expect(retrato.atual?.catalogoErro).toBe(false);
+    });
+
+    it("a cópia chega DEPOIS da falha rápida: a releitura acontece do mesmo jeito", async () => {
+      rede.resposta = { data: null, error: FALHA_DE_REDE };
+      rede.atrasoDaCopiaMs = 500;
+      await montar();
+      // em dois passos: o React só monta o relógio quando o `act` fecha
+      await avancar(1_000);
+      expect(ids()).toEqual(["velho"]);
+      await avancar(10 * 60_000);
+
+      expect(ids()).toEqual(["velho"]);
+      expect(rede.consultas.length).toBe(2);
+    });
+
+    it("depois de um sucesso, uma falha nova ganha de novo a sua releitura", async () => {
+      await montar();
+      await avancar(26_000);
+      rede.resposta = { data: [produtoDoBanco("p1")], error: null };
+      await avancar(31_000);
+      expect(rede.consultas.length).toBe(2);
+
+      rede.resposta = { data: null, error: FALHA_DE_REDE };
+      await act(async () => {
+        await retrato.atual?.fetchProducts();
+      });
+      await avancar(10 * 60_000);
+      // 2 + a manual que falhou + UMA automática
+      expect(rede.consultas.length).toBe(4);
+    });
+
+    it("rede que volta (`online`) relê na hora, sem esperar", async () => {
+      await montar();
+      await avancar(26_000);
+      rede.resposta = { data: [produtoDoBanco("p1")], error: null };
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await avancar(50);
+
+      expect(rede.consultas.length).toBe(2);
+      expect(ids()).toEqual(["p1"]);
+      // o que deu certo cancela a releitura que estava marcada
+      await avancar(10 * 60_000);
+      expect(rede.consultas.length).toBe(2);
+    });
+
+    it("`online` repetido e relógio não empilham consultas sobre uma em voo", async () => {
+      await montar();
+      await avancar(26_000);
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => {
+          window.dispatchEvent(new Event("online"));
+        });
+      }
+      expect(rede.consultas.length).toBe(2);
+    });
+
+    it("toque manual em voo na hora do relógio: não sai uma segunda consulta por cima", async () => {
+      await montar();
+      await avancar(26_000);
+      await avancar(20_000);
+      await act(async () => {
+        void retrato.atual?.fetchProducts();
+      });
+      expect(rede.consultas.length).toBe(2);
+      // o relógio da releitura vence com a manual ainda pendurada
+      await avancar(15_000);
+      expect(rede.consultas.length).toBe(2);
+    });
+
+    it("aparelho sem internet na hora da releitura: não consulta à toa", async () => {
+      await montar();
+      await avancar(26_000);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      await avancar(10 * 60_000);
+      expect(rede.consultas.length).toBe(1);
+    });
+
+    it("desmontar cancela a releitura marcada", async () => {
+      await montar();
+      await avancar(26_000);
+      act(() => {
+        raiz.unmount();
+      });
+      await avancar(10 * 60_000);
+
+      expect(rede.consultas.length).toBe(1);
+      raiz = createRoot(hospedeiro);
+    });
   });
 
   it("desmontar o provider cancela a nova tentativa pendente", async () => {
