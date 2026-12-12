@@ -7,6 +7,7 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { memoryRecsCache } from "@/lib/recomendacoes-em-memoria";
 import type { Product } from "@/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -18,7 +19,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // chaves velhas ficam órfãs no aparelho, sem ninguém que as leia).
 const RECS_CACHE_KEY_PREFIX = PREFIXO_DE_RECOMENDACOES;
 const LIMITE_EM_MEMORIA = 50;
-const memoryRecsCache = new Map<string, Product[]>();
 
 const gravarRecsNaMemoria = (productId: string, lista: Product[]) => {
   memoryRecsCache.delete(productId);

@@ -73,12 +73,18 @@ describe("cache de avaliações — a limpeza do aparelho", () => {
     expect(localStorage).toHaveLength(3);
   });
 
-  it("esquecer também esvazia a memória: a leitura seguinte não acha nada", () => {
+  it("esquecer também esvazia a memória e apaga o registro LRU: a leitura seguinte não acha nada", () => {
     updateReviewsCache("p1", [avaliacao("r1")]);
+    expect(
+      localStorage.getItem(`ikcous_lru:${REVIEWS_CACHE_KEY_PREFIX}`),
+    ).not.toBeNull();
 
     esquecerAvaliacoesGuardadas();
 
     expect(getReviewsCache("p1")).toBeNull();
+    expect(
+      localStorage.getItem(`ikcous_lru:${REVIEWS_CACHE_KEY_PREFIX}`),
+    ).toBeNull();
   });
 
   it("esvaziar em memória esvazia SÓ a memória: o aparelho segue com a cópia", () => {

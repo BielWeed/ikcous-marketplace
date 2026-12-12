@@ -21,6 +21,7 @@ import {
   esquecerCofreDeQuemSaiu,
   haMarcaDeLojistaNoAparelho,
 } from "@/lib/cofre-de-quem-saiu";
+import { liberarCopiasPorProduto } from "@/lib/copias-por-produto";
 import { cpfValido } from "@/lib/cpf";
 import {
   gravarCpfDaConta,
@@ -88,6 +89,7 @@ import {
   esquecerReciboDoCheckout,
   lerReciboDoCheckout,
 } from "@/lib/recibo-do-checkout";
+import { esquecerRecomendacoesEmMemoria } from "@/lib/recomendacoes-em-memoria";
 import {
   esquecerRecuperacao,
   garantirRecuperacao,
@@ -653,6 +655,7 @@ function clearLocalUserData() {
 // a troca de conta (a tela ficava presa no carregamento).
 function esquecerDadosLocaisDaConta() {
   esquecerPerguntasGuardadas();
+  esquecerRecomendacoesEmMemoria();
   try {
     apagarDadosLocaisDaConta();
   } catch (erro) {
@@ -818,6 +821,13 @@ function apagarDadosLocaisDaConta() {
   localStorage.removeItem("marketplace_cart_confirmado_v1");
   localStorage.removeItem("ikcous_recently_viewed");
   localStorage.removeItem("ikcous_is_admin");
+  // Rastro de navegação da pessoa anterior (useBehavioralPrefetch): telas
+  // visitadas e transições Markov. Apagamento explícito aqui — a lista branca
+  // de purga (`pwa_`) segue protegendo outras rotinas.
+  localStorage.removeItem("pwa_nav_history");
+  // Cópias por produto (recomendações, avaliações, perguntas e seus registros
+  // de ordem `ikcous_lru:*`) entregam os últimos 20 produtos abertos.
+  liberarCopiasPorProduto();
   // Revisão de contexto limpo do diff (achado 2) — o CEP também é PII do
   // usuário logado: `ikcous_last_shipping_cep` (apagado no topo desta função) é
   // lido na montagem do checkout e do calculador de frete, e
@@ -831,6 +841,7 @@ function apagarDadosLocaisDaConta() {
       key?.startsWith("ikcous_orders_cache_") ||
       key?.startsWith("ikcous_addresses_cache_") ||
       key?.startsWith("ikcous_shipping_cache_") ||
+      key?.startsWith("markov_") ||
       // Uma compra da conta pode ter chegado mesmo sem a resposta. A chave
       // vigente e sem CEP em claro só será lida pela mesma conta ao voltar;
       // qualquer outra (convidado, vencida, impressão em claro) sai aqui.
