@@ -144,8 +144,10 @@ export function LazyImage({
     return () => observer.disconnect();
   }, [priority]);
 
+  const semFoto = !src?.trim() || ehMarcadorDeFoto(src);
+
   useEffect(() => {
-    if (isLoaded || hasError) {
+    if (isLoaded || hasError || semFoto) {
       setShowSkeleton(false);
       return;
     }
@@ -156,7 +158,7 @@ export function LazyImage({
       }, 150);
       return () => clearTimeout(timer);
     }
-  }, [isInView, isLoaded, hasError]);
+  }, [isInView, isLoaded, hasError, semFoto]);
 
   // Só redimensiona quando o chamador declarou `sizes` — sem isso o navegador
   // não teria como escolher a variante certa do srcSet.
@@ -186,10 +188,10 @@ export function LazyImage({
   if (width !== undefined) style.width = width;
   if (height !== undefined) style.height = height;
 
-  // Foto de reserva ("Sem Imagem" de placehold.co): desenhada aqui, sem pedir
-  // nada à rede. Sem internet o pedido falhava e a cliente via "Toque para
-  // tentar de novo" num produto que nem tem foto.
-  if (ehMarcadorDeFoto(src)) {
+  // Foto ausente (vazio ou só espaços) ou de reserva ("Sem Imagem" de
+  // placehold.co): desenhada aqui, sem pedir nada à rede nem piscar para
+  // sempre (React 19 não grava src="").
+  if (semFoto) {
     return (
       <div
         ref={imgRef}

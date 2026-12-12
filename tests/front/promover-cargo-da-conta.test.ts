@@ -268,6 +268,19 @@ describe("definirCargo: cada erro", () => {
     });
   });
 
+  it("40P01 (deadlock) vira a frase genérica", async () => {
+    h.rpc.mockResolvedValue({
+      data: null,
+      error: { code: "40P01", message: "deadlock detected" },
+    });
+    expect(await definirCargo(ID, "admin")).toEqual({
+      ok: false,
+      codigo: "40P01",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
+    });
+  });
+
   it.each(["", "   "])(
     "mensagem vazia (%j) devolve a frase genérica",
     async (msg) => {

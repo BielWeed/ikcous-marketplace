@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 describe("definirCargo — 57014 só é 'demorou demais' quando é tempo esgotado", () => {
-  it("57014 de consulta cancelada a pedido: mostra o que o banco disse", async () => {
+  it("57014 cancelado a pedido vira frase genérica", async () => {
     h.rpc.mockResolvedValue({
       data: null,
       error: {
@@ -41,7 +41,8 @@ describe("definirCargo — 57014 só é 'demorou demais' quando é tempo esgotad
     expect(await definirCargo(ID, "admin")).toEqual({
       ok: false,
       codigo: "57014",
-      mensagem: "canceling statement due to user request",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
     });
   });
 
@@ -61,13 +62,14 @@ describe("definirCargo — 57014 só é 'demorou demais' quando é tempo esgotad
     });
   });
 
-  it("'statement timeout' sem o código 57014 NÃO vira 'demorou demais'", async () => {
+  it("'statement timeout' sem 57014 não vira 'demorou demais'", async () => {
     h.rpc.mockResolvedValue({
       data: null,
       error: { code: "XX000", message: "statement timeout" },
     });
     expect(await definirCargo(ID, "admin")).toMatchObject({
-      mensagem: "statement timeout",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
     });
   });
 });

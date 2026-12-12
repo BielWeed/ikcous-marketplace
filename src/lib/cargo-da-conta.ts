@@ -48,6 +48,9 @@ const RE_REDE =
   /failed to fetch|networkerror|network request failed|load failed/i;
 const RE_ERRO_TECNICO =
   /jwt|pgrst|does not exist|permission denied|invalid input|violates|syntax|constraint|admin ou customer/i;
+// `definir_cargo` só gera frases próprias em português com estes códigos;
+// qualquer outro erro do banco (ex.: 40P01 deadlock) vira a frase genérica.
+const CODIGOS_MENSAGEM_DO_SERVIDOR = new Set(["42501", "P0002", "22023"]);
 
 // O cliente do Supabase ainda não conhece esta função nos tipos gerados
 // (src/types/database.types.ts é gerado e compartilhado): tipo mínimo local.
@@ -106,7 +109,10 @@ function falha(erro: unknown): ResultadoDoCargo {
     ok: false,
     codigo,
     mensagem:
-      !mensagem || RE_ERRO_TECNICO.test(mensagem)
+      !mensagem ||
+      !codigo ||
+      !CODIGOS_MENSAGEM_DO_SERVIDOR.has(codigo) ||
+      RE_ERRO_TECNICO.test(mensagem)
         ? MENSAGEM_GENERICA
         : mensagem,
   };

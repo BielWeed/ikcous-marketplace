@@ -56,4 +56,24 @@ describe("LazyImage — foto de reserva desenhada localmente", () => {
     expect(hospedeiro.querySelector("img")).not.toBeNull();
     expect(hospedeiro.textContent).not.toContain("Sem foto");
   });
+
+  it.each(["", "   "])(
+    "src %j desenha 'Sem foto' sem <img> nem esqueleto",
+    (src) => {
+      montar(src);
+      expect(hospedeiro.querySelector("img")).toBeNull();
+      expect(hospedeiro.querySelector("button")).toBeNull();
+      expect(hospedeiro.querySelector(".animate-pulse")).toBeNull();
+      expect(hospedeiro.textContent).toContain("Sem foto");
+      expect(hospedeiro.textContent).not.toContain("tentar de novo");
+    },
+  );
+
+  it("trocar src vazio por foto válida passa a desenhar <img>", () => {
+    montar("");
+    expect(hospedeiro.textContent).toContain("Sem foto");
+    montar("https://loja.test/produto.webp");
+    expect(hospedeiro.querySelector("img")).not.toBeNull();
+    expect(hospedeiro.textContent).not.toContain("Sem foto");
+  });
 });

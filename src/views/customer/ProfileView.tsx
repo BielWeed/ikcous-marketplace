@@ -918,10 +918,21 @@ export function ProfileView({
         data-perfil-peca="capa"
         className="relative h-[120px] w-full overflow-hidden bg-muted lg:rounded-3xl"
       >
-        <img
+        <ImagemComFallback
           src={profile?.cover_url || CAPA_PADRAO_URL}
           alt="Capa de Perfil"
           className="size-full object-cover"
+          fallback={
+            profile?.cover_url && profile.cover_url !== CAPA_PADRAO_URL ? (
+              <img
+                src={CAPA_PADRAO_URL}
+                alt="Capa de Perfil"
+                className="size-full object-cover"
+              />
+            ) : (
+              <div aria-hidden="true" className="size-full bg-muted" />
+            )
+          }
         />
 
         {/* Trocar capa: chip com texto (antes era só um ícone) */}
@@ -1742,10 +1753,21 @@ export function ProfileView({
             data-perfil-peca="previa-da-capa"
             className="relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-border"
           >
-            <img
+            <ImagemComFallback
               src={profile?.cover_url || CAPA_PADRAO_URL}
               alt="Capa de Perfil"
               className="size-full object-cover"
+              fallback={
+                profile?.cover_url && profile.cover_url !== CAPA_PADRAO_URL ? (
+                  <img
+                    src={CAPA_PADRAO_URL}
+                    alt="Capa de Perfil"
+                    className="size-full object-cover"
+                  />
+                ) : (
+                  <div aria-hidden="true" className="size-full bg-muted" />
+                )
+              }
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/30" />
             <div className="absolute inset-0 flex flex-col justify-between p-2.5">

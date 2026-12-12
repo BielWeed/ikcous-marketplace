@@ -118,7 +118,8 @@ describe("definirCargo — texto e código do erro chegam limpos", () => {
     expect(await definirCargo(ID, "admin")).toEqual({
       ok: false,
       codigo: null,
-      mensagem: "algo deu errado",
+      mensagem:
+        "Não foi possível mudar o acesso agora. Tente de novo em instantes.",
     });
   });
 });
