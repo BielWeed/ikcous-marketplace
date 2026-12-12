@@ -4880,15 +4880,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               : undefined,
           }));
           idDoProdutoNovoRef.current ??= gerarUuidV4();
-          const chaveDoRascunhoNovo = chaveDoRascunhoDoProduto(userId);
-          if (chaveDoRascunhoNovo && !descartadoAoSairRef.current) {
+          // O rascunho guarda o ID da tentativa ANTES de ela sair: se a resposta
+          // se perder, o F5 traz o mesmo ID de volta.
+          const guardarRascunhoComOId = (idDoFormulario: string) => {
+            const chaveDoRascunhoNovo = chaveDoRascunhoDoProduto(userId);
+            if (!chaveDoRascunhoNovo || descartadoAoSairRef.current) return;
             try {
               localStorage.setItem(
                 chaveDoRascunhoNovo,
-                serializarRascunhoDoProduto({
-                  ...formData,
-                  idDoFormulario: idDoProdutoNovoRef.current,
-                }),
+                serializarRascunhoDoProduto({ ...formData, idDoFormulario }),
               );
               gravouRascunhoRef.current = chaveDoRascunhoNovo;
             } catch (erro) {
@@ -4897,7 +4897,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 erro,
               );
             }
-          }
+          };
+          guardarRascunhoComOId(idDoProdutoNovoRef.current);
           const criado = await addProduct(
             {
               ...productData,
@@ -4905,7 +4906,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               sold: 0,
               variants: variantsWithSanitizedSku,
             },
-            { idDoFormulario: idDoProdutoNovoRef.current },
+            {
+              idDoFormulario: idDoProdutoNovoRef.current,
+              // O ID do rascunho era de outra ficha (apagada ou de outro
+              // produto): o cadastro usa um novo e a tela passa a guardá-lo.
+              aoTrocarOIdDoFormulario: (idNovo) => {
+                idDoProdutoNovoRef.current = idNovo;
+                guardarRascunhoComOId(idNovo);
+              },
+            },
           );
           if (criado) {
             // Trava o auto-save antes de tirar o rascunho de "Novo produto".

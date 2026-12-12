@@ -1686,6 +1686,31 @@ function prepararVariantesParaTrocaDeUnicos(
   return limpezas.length > 0 ? [...limpezas, ...dbVariants] : dbVariants;
 }
 
+/**
+ * Duas fichas são a MESMA criação quando nome (sem acento, caixa e espaços
+ * repetidos) e preço batem. Na dúvida é "outra": errar para esse lado cria uma
+ * ficha a mais (que ela vê na lista); errar para o outro sobrescreveria um
+ * produto que já existia.
+ */
+function ehAMesmaCriacao(
+  existente: Pick<Product, "name" | "price">,
+  enviado: Pick<Product, "name" | "price">,
+): boolean {
+  const nome = (texto: string | null | undefined) =>
+    (texto ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  const nomeEnviado = nome(enviado.name);
+  return (
+    nomeEnviado !== "" &&
+    nome(existente.name) === nomeEnviado &&
+    Math.abs(Number(existente.price) - Number(enviado.price)) < 0.005
+  );
+}
+
 export function useProducts({
   autoFetch = true,
   onSincronizado,
@@ -2341,7 +2366,15 @@ export function useProducts({
       // `avisarSucesso: false` = quem chama dá o próprio aviso de sucesso (a
       // duplicação diz "Produto Duplicado"): sem isto saíam dois avisos. O aviso
       // de FALHA nunca se cala.
-      opcoes?: { avisarSucesso?: boolean; idDoFormulario?: string },
+      //
+      // `aoTrocarOIdDoFormulario`: avisa quem chama que o ID do formulário foi
+      // trocado por um novo (o antigo era de outra ficha). Vem ANTES da nova
+      // tentativa, para o rascunho já guardar o ID certo se a resposta se perder.
+      opcoes?: {
+        avisarSucesso?: boolean;
+        idDoFormulario?: string;
+        aoTrocarOIdDoFormulario?: (idNovo: string) => void;
+      },
     ): Promise<
       | (Product & {
           recuperadoAposConflito?: true;
@@ -2381,51 +2414,53 @@ export function useProducts({
         // O prazo solta a tela, não cancela o INSERT. O mesmo formulário
         // pode tentar de novo, mas sempre com a mesma chave primária.
         const idDoFormulario = opcoes?.idDoFormulario;
-        const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            supabase
-              .from("vw_produtos_admin")
-              .insert({
-                ...(idDoFormulario ? { id: idDoFormulario } : {}),
-                nome: productData.name,
-                descricao: productData.description,
-                preco_venda: productData.price,
-                // null = sem custo medido, 0 = custo zero de propósito (a
-                // migration 20261024000000 derrubou o NOT NULL de produtos.custo).
-                // O `|| 0` daqui fundia os dois — era a origem da ambiguidade do
-                // achado 8 (gatilho em AdminProductsView, hasCost).
-                custo: productData.costPrice ?? null,
-                preco_original: productData.originalPrice,
-                estoque: productData.stock,
-                // `undefined` fica de fora (o banco aplica o padrão da coluna);
-                // `null` e zero vão como estão.
-                ...(productData.estoqueMinimo !== undefined
-                  ? { estoque_minimo: productData.estoqueMinimo }
-                  : {}),
-                categoria: productData.category,
-                imagem_url: productData.images[0] || null,
-                imagem_urls: productData.images,
-                // Nunca aparece na loja antes de a grade entrar.
-                ativo: variantes.length === 0 && productData.isActive,
-                is_bestseller: productData.isBestseller,
-                frete_gratis: productData.freeShipping,
-                meta_title: productData.metaTitle,
-                meta_description: productData.metaDescription,
-                tags: productData.tags || [],
-                codigo: productData.sku || null,
-                codigo_barras: productData.codigoBarras || null,
-                sold: 0,
-                peso_kg: productData.weightKg,
-                largura_cm: productData.widthCm,
-                altura_cm: productData.heightCm,
-                comprimento_cm: productData.lengthCm,
-              } as any)
-              .select()
-              .single(),
-          ),
-          PRAZO_DE_GRAVAR_O_PRODUTO_MS,
-          () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
-        );
+        const gravarFicha = (id: string | undefined) =>
+          aguardarComPrazo(
+            Promise.resolve(
+              supabase
+                .from("vw_produtos_admin")
+                .insert({
+                  ...(id ? { id } : {}),
+                  nome: productData.name,
+                  descricao: productData.description,
+                  preco_venda: productData.price,
+                  // null = sem custo medido, 0 = custo zero de propósito (a
+                  // migration 20261024000000 derrubou o NOT NULL de produtos.custo).
+                  // O `|| 0` daqui fundia os dois — era a origem da ambiguidade do
+                  // achado 8 (gatilho em AdminProductsView, hasCost).
+                  custo: productData.costPrice ?? null,
+                  preco_original: productData.originalPrice,
+                  estoque: productData.stock,
+                  // `undefined` fica de fora (o banco aplica o padrão da coluna);
+                  // `null` e zero vão como estão.
+                  ...(productData.estoqueMinimo !== undefined
+                    ? { estoque_minimo: productData.estoqueMinimo }
+                    : {}),
+                  categoria: productData.category,
+                  imagem_url: productData.images[0] || null,
+                  imagem_urls: productData.images,
+                  // Nunca aparece na loja antes de a grade entrar.
+                  ativo: variantes.length === 0 && productData.isActive,
+                  is_bestseller: productData.isBestseller,
+                  frete_gratis: productData.freeShipping,
+                  meta_title: productData.metaTitle,
+                  meta_description: productData.metaDescription,
+                  tags: productData.tags || [],
+                  codigo: productData.sku || null,
+                  codigo_barras: productData.codigoBarras || null,
+                  sold: 0,
+                  peso_kg: productData.weightKg,
+                  largura_cm: productData.widthCm,
+                  altura_cm: productData.heightCm,
+                  comprimento_cm: productData.lengthCm,
+                } as any)
+                .select()
+                .single(),
+            ),
+            PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+            () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
+          );
+        let { data, error } = await gravarFicha(idDoFormulario);
 
         let recuperado: Product | null = null;
         if (error) {
@@ -2434,9 +2469,21 @@ export function useProducts({
             error.code === "23505" &&
             error.message.includes('"produtos_pkey"')
           ) {
-            recuperado = await fetchProduct(idDoFormulario);
+            const existente = await fetchProduct(idDoFormulario);
+            if (existente && ehAMesmaCriacao(existente, productData)) {
+              recuperado = existente;
+            } else {
+              // O ID do rascunho é de uma ficha que não é ESTA criação: ela foi
+              // apagada (o banco guarda a linha e segue recusando o ID, e a
+              // releitura não a vê) ou é de outro produto (a lojista digitou por
+              // cima de um rascunho velho). Reconhecê-la sobrescreveria o que já
+              // existe; insistir no ID travaria o cadastro. ID novo, UMA vez.
+              const idNovo = gerarUuidV4();
+              opcoes?.aoTrocarOIdDoFormulario?.(idNovo);
+              ({ data, error } = await gravarFicha(idNovo));
+            }
           }
-          if (!recuperado) throw error;
+          if (!recuperado && error) throw error;
         }
 
         const produto = recuperado ?? (data ? mapProductFromDB(data) : null);
