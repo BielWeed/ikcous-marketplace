@@ -90,6 +90,15 @@ export function chavesParaPrefetchAll(
   return chaves.filter((chave) => !chave.startsWith("admin"));
 }
 
+/**
+ * Só permite aquecer telas cujo nome começa com "admin" quando o usuário já é
+ * admin confirmado — evita que histórico `markov_*` deixado por um lojista
+ * faça o próximo cliente pré-baixar chunks do painel.
+ */
+export function podeAquecerView(view: string, isAdmin: boolean): boolean {
+  return isAdmin || !view.startsWith("admin");
+}
+
 function atualizacaoEmCurso(): boolean {
   const fase = obterEstadoDaAtualizacao().fase;
   return fase === "aguardando" || fase === "instalando";

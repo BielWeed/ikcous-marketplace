@@ -348,8 +348,14 @@ describe("configurar uma versão sem substituir a outra", () => {
     });
     h.update.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await clicar("Salvar Banner");
-    await clicar("Cancelar");
-    await descartarNaPergunta();
+    // Simula fechar/recarregar a aba depois da queda sem resposta ("Descartar"
+    // na pergunta agora apaga o rascunho de propósito).
+    act(() => root.unmount());
+    root = createRoot(host);
+    const { AdminBannersView } = await import("@/views/admin/AdminBannersView");
+    await act(async () =>
+      root.render(<AdminBannersView active onNavigate={vi.fn()} />),
+    );
     const editar = document.querySelector<HTMLButtonElement>(
       'button[title="Editar Banner"], button[title="Editar"]',
     )!;

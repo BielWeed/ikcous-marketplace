@@ -106,6 +106,7 @@ import {
   type RascunhoDoBanner,
   bannerMudouDepoisDoRascunho,
   baseDoRascunho,
+  descartarRascunhoDoBanner,
   rascunhoSobreOBannerDeHoje,
   situacaoDoRascunhoDoBanner,
 } from "@/lib/rascunho-do-banner";
@@ -1941,7 +1942,16 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   // Debounced auto-save effect
   useEffect(() => {
-    if (!isDialogOpen || isSavedRef.current || !chaveDoRascunho) return;
+    // O rascunho antigo ainda espera a decisão dela: gravar agora o
+    // sobrescreveria. Quando ela decidir, este efeito roda de novo.
+    if (
+      !isDialogOpen ||
+      isSavedRef.current ||
+      !chaveDoRascunho ||
+      draftToRecover !== null
+    ) {
+      return;
+    }
 
     const defaultPosition =
       editingBanner?.position ||
@@ -1990,6 +2000,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     banners,
     selectedTab,
     chaveDoRascunho,
+    draftToRecover,
   ]);
 
   // O toque no alternador troca o modo E o lembra neste aparelho. Abrir o
@@ -2656,8 +2667,42 @@ export const AdminBannersView = memo(function AdminBannersView({
       setTemRascunhoPendente(false);
       setEdicaoPendenteAposSalvar(false);
       // Depois de o banner estar salvo: apagar o rascunho nunca vira "erro ao
-      // salvar" (o armazenamento pode estar bloqueado).
-      if (chaveDoRascunho) apagarRascunhoDoBanner(chaveDoRascunho);
+      // salvar" (o armazenamento pode estar bloqueado). Só apaga se o rascunho
+      // guardado for deste banner (ou já tiver vencido); o de outro banner fica.
+      if (chaveDoRascunho) {
+        let salvo: string | null = null;
+        try {
+          salvo = localStorage.getItem(chaveDoRascunho);
+        } catch {
+          salvo = null;
+        }
+        if (salvo) {
+          let apagar = true;
+          try {
+            const rascunhoGuardado: unknown = JSON.parse(salvo);
+            // Um banner NOVO ganha id no meio do caminho (queda sem resposta,
+            // edição durante o envio): o rascunho gravado antes disso ainda não
+            // traz id. Por isso vale o id do banner de AGORA e também o de
+            // quando o editor abriu.
+            const idAoAbrir = formularioAoAbrir.current?.id || undefined;
+            const ehRascunho =
+              typeof rascunhoGuardado === "object" &&
+              rascunhoGuardado !== null &&
+              !Array.isArray(rascunhoGuardado);
+            apagar =
+              !ehRascunho ||
+              situacaoDoRascunhoDoBanner(
+                rascunhoGuardado,
+                editingBanner?.id || undefined,
+              ) !== "ignorar" ||
+              situacaoDoRascunhoDoBanner(rascunhoGuardado, idAoAbrir) !==
+                "ignorar";
+          } catch {
+            // Rascunho ilegível não é de outro banner: sai, como sempre saiu.
+          }
+          if (apagar) apagarRascunhoDoBanner(chaveDoRascunho);
+        }
+      }
       setIsDialogOpen(false);
     } catch (error) {
       console.error("Erro ao salvar banner:", error);
@@ -4343,6 +4388,9 @@ export const AdminBannersView = memo(function AdminBannersView({
                   const descartarEtapa = descarteDaEtapaRef.current;
                   descarteDaEtapaRef.current = null;
                   if (!descartarEtapa) {
+                    if (!isSubmittingRef.current) {
+                      descartarRascunhoDoBanner(user?.id);
+                    }
                     handleCloseDialog();
                     return;
                   }

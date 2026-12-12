@@ -51,6 +51,7 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { descartarRascunhoDeTexto } from "@/lib/rascunho-de-texto";
+import { descartarRascunhoDoBanner } from "@/lib/rascunho-do-banner";
 import { descartarRascunhoDoProduto } from "@/lib/rascunho-do-produto";
 import {
   instalarReceptorDoPedidoDoAviso,
@@ -104,7 +105,10 @@ import { useFavorites } from "@/hooks/useFavorites";
 import { useIrAoCarrinhoRelido } from "@/hooks/useIrAoCarrinhoRelido";
 import { useNetworkAdaptive } from "@/hooks/useNetworkAdaptive";
 import { usePredictiveNavigation } from "@/hooks/usePredictiveNavigation";
-import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
+import {
+  podeAquecerView,
+  usePrefetchOnHover,
+} from "@/hooks/usePrefetchOnHover";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import {
@@ -2016,7 +2020,15 @@ const AppContent = () => {
     return isSlow() ? 0.22 : 0.34;
   }, [isSlow]);
   usePredictiveNavigation(currentView);
-  useBehavioralPrefetch(currentView, prefetchView);
+  const prefetchComportamental = useCallback(
+    (view: string) => {
+      if (podeAquecerView(view, isAdmin)) {
+        prefetchView(view);
+      }
+    },
+    [isAdmin, prefetchView],
+  );
+  useBehavioralPrefetch(currentView, prefetchComportamental);
   useWebVitals();
 
   // Prefetch por hover/touch das views admin é feito dentro do AdminLayout
@@ -4822,13 +4834,15 @@ const AppContent = () => {
                       (antes.get(currentView) ?? 0) + 1,
                     ),
                   );
-                  // "Descartar" é descartar: o rascunho do produto que ela está
-                  // deixando sai do aparelho, senão voltaria como "Restaurar?".
+                  // "Descartar" é descartar: o rascunho do produto (ou banner) que ela
+                  // está deixando sai do aparelho, senão voltaria como "Restaurar?".
                   if (currentView === "admin-product-form") {
                     descartarRascunhoDoProduto(
                       user?.id,
                       selectedProductId || undefined,
                     );
+                  } else if (currentView === "admin-banners") {
+                    descartarRascunhoDoBanner(user?.id);
                   }
                   // O mesmo para os textos longos com rascunho: a descrição de
                   // Minha loja (e o apelido Atendimento) e, em Ajustes, a política.

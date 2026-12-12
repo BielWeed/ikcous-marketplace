@@ -15,9 +15,11 @@ const LINHAS_DO_RESUMO_DE_VENDAS = [
  * DevTools. Dele saem:
  *  - `coupons`: sempre. Nada lê essa gaveta (o motor de sincronização nem a
  *    grava mais); só pode sobrar o resíduo de versões antigas.
- *  - `products` e `product_variants`: quando quem saiu era LOJISTA — o
- *    catálogo de admin vem com custo e com produto pausado. Cliente comum
- *    guarda só o catálogo PÚBLICO, que o app oferece offline: esse FICA.
+ *  - `products`, `product_variants` e `banners`: quando quem saiu era
+ *    LOJISTA — o catálogo de admin vem com custo e com produto pausado, e os
+ *    banners do painel trazem campanhas pausadas, agendadas e vencidas que só
+ *    o admin enxerga. Cliente comum guarda só o catálogo e os banners
+ *    PÚBLICOS, que o app oferece offline: esses FICAM.
  *    Contrapartida conhecida: lojista que sai e recarrega o app SEM rede vê a
  *    vitrine vazia (com "Tentar de novo") até a rede voltar; o catálogo
  *    público volta inteiro na primeira consulta com rede.
@@ -31,7 +33,7 @@ const LINHAS_DO_RESUMO_DE_VENDAS = [
 export function esquecerCofreDeQuemSaiu(eraLojista: boolean): void {
   const gavetas: StoreName[] = ["coupons"];
   if (eraLojista) {
-    gavetas.push("products", "product_variants");
+    gavetas.push("products", "product_variants", "banners");
     // K1: uma rodada de sincronização que já estava a caminho (catálogo de
     // admin, com custo) terminaria DEPOIS da limpeza abaixo e regravaria tudo.
     // O aviso é síncrono, antes de qualquer espera: na troca direta de conta o

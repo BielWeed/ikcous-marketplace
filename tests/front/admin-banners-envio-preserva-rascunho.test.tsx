@@ -266,7 +266,15 @@ describe("AdminBannersView — envio preserva edição posterior", () => {
       await abrirMaisOpcoes();
       await titulo("Título B", descarregar);
       const chave = "admin_banner_form_draft:lojista-1";
-      localStorage.setItem(chave, "rascunho pendente");
+      localStorage.setItem(
+        chave,
+        JSON.stringify({
+          formData: { ...bannerPublicado, title: "Título B" },
+          base: bannerPublicado,
+          editingBannerId: bannerPublicado.id,
+          savedAt: new Date().toISOString(),
+        }),
+      );
       await act(async () => concluir());
       expect(
         (document.getElementById("banner-title") as HTMLInputElement).value,
@@ -314,5 +322,41 @@ describe("AdminBannersView — envio preserva edição posterior", () => {
       expect.objectContaining({ title: "Título B" }),
     );
     expect(deleteStorageFile).not.toHaveBeenCalled();
+  });
+
+  it("banner novo que ganha id no meio do envio: salvar de novo apaga o rascunho dele", async () => {
+    await montar();
+    await abrirDialogoESubirImagem();
+    // O salvamento automático grava o rascunho de um banner NOVO sem id.
+    const chave = "admin_banner_form_draft:lojista-1";
+    localStorage.setItem(
+      chave,
+      JSON.stringify({
+        formData: { title: "Título B" },
+        savedAt: new Date().toISOString(),
+      }),
+    );
+    let concluir!: (linha: { id: string }) => void;
+    addBanner.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          concluir = resolve;
+        }),
+    );
+    await clicarTexto("Salvar Banner");
+    await configurarTextos(true);
+    await titulo("Título B");
+    await act(async () => concluir({ id: "banner-novo" }));
+    expect(localStorage.getItem(chave)).not.toBeNull();
+    await abrirMaisOpcoes();
+    updateBanner.mockResolvedValueOnce(undefined);
+    await clicarTexto("Salvar Alterações");
+    expect(updateBanner).toHaveBeenCalledWith(
+      "banner-novo",
+      expect.objectContaining({ title: "Título B" }),
+    );
+    // O id mudou de "sem id" para "banner-novo", mas o rascunho é deste editor:
+    // não pode sobrar para voltar como "Deseja recuperar?" de um banner no ar.
+    expect(localStorage.getItem(chave)).toBeNull();
   });
 });
