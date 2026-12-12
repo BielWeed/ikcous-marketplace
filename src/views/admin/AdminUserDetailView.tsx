@@ -48,7 +48,10 @@ import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
 import { chaveDaLinha, separarChave } from "@/lib/escolhas-do-item";
-import { fotoDoItemDoCarrinho } from "@/lib/foto-do-item-do-carrinho";
+import {
+  capaDeReservaDoItem,
+  fotoDoItemDoCarrinho,
+} from "@/lib/foto-do-item-do-carrinho";
 import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
 import { mapOrderFromDB, mapProductFromDB } from "@/lib/mappers";
 import { nomeOuReserva } from "@/lib/nome-visivel";
@@ -1555,7 +1558,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                   fotoDaLinha?.trim() &&
                                   !ehMarcadorDeFoto(fotoDaLinha)
                                     ? fotoDaLinha
-                                    : undefined;
+                                    : capaDeReservaDoItem(item, fotoDaLinha);
                                 return (
                                   <tr
                                     key={

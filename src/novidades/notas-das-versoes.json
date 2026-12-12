@@ -6,8 +6,8 @@
       "No Financeiro, o botão \"Ver mais\" do extrato volta a avançar num dia com muitos lançamentos, em vez de repetir a mesma lista.",
       "Na ficha do pedido, o item sem foto mostra o ícone de pacote em vez de ficar piscando como se a foto estivesse carregando.",
       "Na ficha do cliente, o carrinho mostra a foto da cor escolhida, e o cartão da vitrine mantém a foto da cor depois de escolher o tamanho.",
-      "Entrar na conta com o armazenamento do navegador bloqueado (modo privado) não impede mais o aviso de favoritos sincronizados nem a atualização dos corações.",
-      "A fila de produtos offline e a atualização ao voltar para a aba não travam mais com o armazenamento bloqueado ou com o relógio do aparelho voltando no tempo."
+      "Quem entra na conta numa aba anônima (em que o navegador não deixa o app guardar dados no aparelho) agora vê o aviso de favoritos sincronizados e os corações atualizados.",
+      "Ao voltar para o app, a atualização das telas e dos produtos não trava mais quando o aparelho não deixa guardar dados ou está com o relógio errado."
     ],
     "melhorias": []
   },

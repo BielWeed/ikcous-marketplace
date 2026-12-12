@@ -355,4 +355,45 @@ describe("AdminUserDetailView — foto da variação no carrinho", () => {
 
     expect(carregar).toHaveBeenCalledWith(FOTO_CAPA);
   });
+
+  it("variação com marcador de foto (placehold.co) cai na capa real do produto", async () => {
+    const carregar = vi.spyOn(HTMLImageElement.prototype, "src", "set");
+    mocks.itens = [
+      {
+        id: "linha-1",
+        product_id: "produto-1",
+        quantity: 1,
+        variant_id: "var-rosa",
+      },
+    ];
+    mocks.produtos = [
+      {
+        id: "produto-1",
+        nome: "Camiseta de Prova",
+        preco_venda: 50,
+        estoque: 5,
+        ativo: true,
+        imagem_urls: [FOTO_CAPA],
+        product_variants: [
+          {
+            id: "var-rosa",
+            product_id: "produto-1",
+            name: "Cor",
+            value: "Rosa",
+            stock_increment: 5,
+            price_override: null,
+            active: true,
+            image_url: "https://placehold.co/400x400?text=Sem+foto",
+          },
+        ],
+      },
+    ];
+
+    await abrirAbaCarrinho();
+
+    expect(carregar).toHaveBeenCalledWith(FOTO_CAPA);
+    expect(carregar).not.toHaveBeenCalledWith(
+      "https://placehold.co/400x400?text=Sem+foto",
+    );
+  });
 });
