@@ -14,7 +14,7 @@
       "Banner com datas invertidas não mostra aviso contraditório, e a vitrine não repete o mesmo banner.",
       "Enviar notificações em lotes e tocar em \"Continuar\" não repete o lote que talvez já tivesse sido entregue.",
       "O recibo do balcão deixa de segurar a atualização do app, e a mensagem do mototáxi sai em uma linha só.",
-      "Na ficha do pedido, o link do WhatsApp de uma troca diz troca, e o código de rastreio aceita até 60 caracteres.",
+      "Na ficha do pedido, o link do WhatsApp de uma troca diz troca, e o código de rastreio com mais de 60 caracteres (texto colado junto, por exemplo) é recusado com aviso.",
       "No frete de uma loja nova sem CEP de origem, salvar as regras não confirma mais a entrega por engano.",
       "O simulador de lucro entende milhar brasileiro (1.234,56) e custo zero, e a prévia do produto aparece com custo 0,00.",
       "Datas de prazo mostram ano e hora de Brasília, e o mês do cadastro segue o fuso da loja.",

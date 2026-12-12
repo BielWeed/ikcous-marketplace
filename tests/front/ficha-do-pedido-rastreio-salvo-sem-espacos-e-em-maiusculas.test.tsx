@@ -210,13 +210,14 @@ describe("ficha do pedido — rastreio salvo: sem espaços, em maiúsculas, vazi
     }
   });
 
-  it("campo limita a digitação em 60 caracteres e recusa código com 61 caracteres", async () => {
+  it("recusa código com 61 caracteres e não corta a colagem no campo", async () => {
     await mostrar(pedido("CODIGO-ANTIGO"));
     clicar("Editar Código");
 
     const campo = hospedeiro.querySelector<HTMLInputElement>("#tracking-input");
-    expect(campo?.maxLength).toBe(60);
-    expect(campo?.getAttribute("maxlength")).toBe("60");
+    // Sem maxLength: o navegador cortaria a colagem crua (com espaços) em 60 e
+    // gravaria um código truncado sem aviso; quem decide é a conta depois de normalizar.
+    expect(campo?.hasAttribute("maxlength")).toBe(false);
 
     const longo = "A".repeat(61);
     digitarNoCampoDoCodigo(longo);

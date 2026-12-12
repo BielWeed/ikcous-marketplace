@@ -1673,7 +1673,6 @@ function OrderLogisticsCard({
           id="tracking-input"
           name="trackingCode"
           autoComplete="off"
-          maxLength={LIMITE_CODIGO_RASTREIO}
           value={trackingValue}
           onChange={(e) => setTrackingValue(e.target.value.toUpperCase())}
           placeholder="EX: BR123456789BR"
