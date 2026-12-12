@@ -805,7 +805,9 @@ export const OrderList = memo(function OrderList({
                     <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">
                       {unidades} {unidades === 1 ? "item" : "itens"} ·{" "}
                       {formaDePagamento}
-                      {order.customer.neighborhood
+                      {!order.retiradaNaLoja &&
+                      !order.enderecoDoCadastroAtual &&
+                      order.customer.neighborhood
                         ? ` · ${order.customer.neighborhood}`
                         : ""}
                     </p>

@@ -87,8 +87,11 @@ describe("Favoritos e pedidos no computador", () => {
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma
     // outra classe de celular mudou.
     // Bloco do número da loja no rastreio.
+    // 12/12/2026: o aviso "Número de outro país ainda não é aceito" ganha o
+    // literal "text-sm text-destructive" junto ao campo de WhatsApp; nenhuma
+    // classe existente mudou.
     expect(classes(arquivos.busca)).toBe(
-      "b54ccc1c64b801b86974f3632b7af77fc10885f4c935fa45069ed3744e22e5f0",
+      "f3e91cf526e1383c34acb8bbc835be912b1e9b0dcdf89f3e0b691366a601ad68",
     );
   });
 

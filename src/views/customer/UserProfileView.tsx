@@ -455,10 +455,21 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
         data-perfil-peca="capa"
         className="group relative h-44 w-full overflow-hidden bg-zinc-100 shadow-inner lg:mx-auto lg:max-w-2xl lg:rounded-3xl"
       >
-        <img
+        <ImagemComFallback
           src={profile.cover_url || CAPA_PADRAO_URL}
           alt="Capa de Perfil"
           className="group-hover:scale-102 size-full object-cover transition-transform duration-700"
+          fallback={
+            profile.cover_url && profile.cover_url !== CAPA_PADRAO_URL ? (
+              <img
+                src={CAPA_PADRAO_URL}
+                alt="Capa de Perfil"
+                className="group-hover:scale-102 size-full object-cover transition-transform duration-700"
+              />
+            ) : (
+              <div aria-hidden="true" className="size-full bg-zinc-100" />
+            )
+          }
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/10" />
       </div>
@@ -477,17 +488,16 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
           className="relative z-10 -mt-12 flex flex-col items-center justify-center pb-2"
         >
           <div className="hover:scale-102 mb-3 flex size-24 items-center justify-center overflow-hidden rounded-[28px] border-[6px] border-white bg-white shadow-premium transition-transform duration-300">
-            {profile.avatar_url ? (
-              <img
-                src={profile.avatar_url}
-                alt={profile.nome_publico || "Cliente"}
-                className="size-full object-cover duration-300 animate-in fade-in"
-              />
-            ) : (
-              <div className="flex size-full select-none items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-xl font-bold text-zinc-700 duration-300 animate-in fade-in">
-                {getInitials(profile.nome_publico || "Cliente")}
-              </div>
-            )}
+            <ImagemComFallback
+              src={profile.avatar_url || undefined}
+              alt={profile.nome_publico || "Cliente"}
+              className="size-full object-cover duration-300 animate-in fade-in"
+              fallback={
+                <div className="flex size-full select-none items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-xl font-bold text-zinc-700 duration-300 animate-in fade-in">
+                  {getInitials(profile.nome_publico || "Cliente")}
+                </div>
+              }
+            />
           </div>
 
           <h1 className="flex items-center justify-center gap-1.5 text-2xl font-black leading-none tracking-tighter text-zinc-900">

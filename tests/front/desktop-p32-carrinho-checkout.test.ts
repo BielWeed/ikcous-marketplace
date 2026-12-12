@@ -226,7 +226,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // pagamento pausado e a tela de retomada com forma de pagamento pausada
         // (aviso âmbar + o mesmo botão); só acréscimos ("rounded-xl" x2 e o
         // parágrafo "text-sm font-medium text-amber-800"), nenhuma classe antiga mudou.
-        "0953fe5a0871b5079858322b0488d8efedba08a3f30bdfe26bb0012985923d88",
+        // 12/12/2026 (1.5.312): o botão de texto sublinhado vermelho do aviso de
+        // dados incompletos ganhou `min-h-11 py-2` (alvo de toque de 44 px) e a
+        // tela do pedido que não vale mais ganhou o literal "w-full rounded-xl";
+        // nenhuma outra classe mudou.
+        "936f43a5d6ae1b9de41a14eec2d23e067f8356eb1525c5d65773f900942e7ade",
       ],
       [
         caminhos.favoritos,
@@ -244,7 +248,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // erro só quando inválido ("aria-invalid:border-destructive"). Nenhuma
         // outra classe de celular mudou (conferido contra a base 8dccb46f7).
         // Bloco do número da loja no rastreio.
-        "b54ccc1c64b801b86974f3632b7af77fc10885f4c935fa45069ed3744e22e5f0",
+        // 12/12/2026: o aviso "Número de outro país ainda não é aceito" ganha o
+        // literal "text-sm text-destructive" junto ao campo de WhatsApp; nenhuma
+        // classe existente mudou.
+        "f3e91cf526e1383c34acb8bbc835be912b1e9b0dcdf89f3e0b691366a601ad68",
       ],
     ]) {
       // Extração independente dos atributos agrupados, para preservar condicionais.
