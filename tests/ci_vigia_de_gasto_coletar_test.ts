@@ -1561,7 +1561,18 @@ caso(
       ]) {
         semNumero(texto, nome);
       }
-      assertNotMatch(estado, /bytesSemCache|funcoes|desde|dias/);
+      // O valor de `cifrado` e base64 aleatorio: palavra curta como "dias" casa
+      // por acaso (~1 execucao em 3 mil) e quebrava o CI sem defeito nenhum.
+      // Confere o que NAO e o texto cifrado, e exige que o campo exista.
+      const estadoSemCifrado = estado.replace(
+        /"cifrado":"[A-Za-z0-9+/=]*"/,
+        '"cifrado":"..."',
+      );
+      assert(
+        estadoSemCifrado.includes('"cifrado":"..."'),
+        "estado sem o campo cifrado",
+      );
+      assertNotMatch(estadoSemCifrado, /bytesSemCache|funcoes|desde|dias/);
       assertNotMatch(bruto, /dinheiro":\d|adicional-/);
       // os valores existem, mas só cifrados, em blocos de tamanho fixo
       assertEquals((bytesDe(aviso.cofre) - 28) % 1024, 0);
