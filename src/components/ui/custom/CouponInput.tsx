@@ -1,14 +1,15 @@
 import {
+  codigoAlternativoDoCupom,
   codigoDigitadoDoCupom,
-  normalizarCodigoDoCupom,
 } from "@/lib/codigo-do-cupom";
 import { formatCurrency } from "@/lib/utils";
 import { Check, Tag, X } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 interface CouponInputProps {
-  /** `alternativo`: o mesmo código sem acento e sem espaço, para tentar se o
-   *  servidor não conhecer o digitado. Ausente quando seria igual. */
+  /** `alternativo`: o mesmo código sem acento, sem espaço e sem aspas ou
+   *  pontuação nas pontas, para tentar se o servidor não conhecer o digitado.
+   *  Ausente quando seria igual. */
   onApply: (code: string, alternativo?: string) => void;
   onRemove: () => void;
   appliedCoupon?: { code: string; discount: number } | null;
@@ -52,19 +53,22 @@ export const CouponInput = memo(function CouponInput({
     }
   }, [codigoSugerido, versaoCodigoSugerido]);
 
+  const digitado = codigoDigitadoDoCupom(code);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (aplicando || travado) return;
-    if (code.trim()) {
+    if (digitado) {
       // O painel grava o código SEM acento e SEM espaço; quem digita
-      // "verão10" ou "VERAO 10" tem o cupom, só que escrito diferente. Vai
-      // primeiro como digitado (um cupom antigo pode ter sido gravado com
-      // acento e não pode quebrar) e a versão normalizada segue de reserva —
-      // quem aplica só a usa se o servidor disser que o código não existe.
-      const digitado = codigoDigitadoDoCupom(code);
-      const normalizado = normalizarCodigoDoCupom(code);
-      if (normalizado && normalizado !== digitado) {
-        onApply(digitado, normalizado);
+      // "verão10", "VERAO 10" ou cola `"BEMVINDA10"` / `BEMVINDA10.` de uma
+      // mensagem tem o cupom, só que escrito diferente. Vai primeiro como
+      // digitado (um cupom antigo pode ter sido gravado com acento ou
+      // pontuação e não pode quebrar) e a versão normalizada (já sem aspas ou
+      // pontuação nas pontas) segue de reserva — quem aplica só a usa se o
+      // servidor disser que o código não existe.
+      const alternativo = codigoAlternativoDoCupom(code);
+      if (alternativo && alternativo !== digitado) {
+        onApply(digitado, alternativo);
       } else {
         onApply(digitado);
       }
@@ -190,10 +194,8 @@ export const CouponInput = memo(function CouponInput({
           // "Aplicando…" é passageiro: `aria-disabled` mantém o botão focado
           // (com `disabled` o foco caía no body e a recusa o deixava lá). O
           // clique repetido para na guarda de `handleSubmit`.
-          disabled={!code.trim() || travado}
-          aria-disabled={
-            aplicando && !travado && code.trim() ? true : undefined
-          }
+          disabled={!digitado || travado}
+          aria-disabled={aplicando && !travado && digitado ? true : undefined}
           className="flex min-h-[44px] min-w-[70px] shrink-0 items-center justify-center rounded-lg bg-zinc-900 p-2 text-sm font-semibold text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-600 aria-disabled:cursor-not-allowed aria-disabled:bg-zinc-200 aria-disabled:text-zinc-600"
         >
           {aplicando ? "Aplicando…" : "Aplicar"}

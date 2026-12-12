@@ -33,7 +33,10 @@ import { useStore } from "@/contexts/StoreContext";
 import { useCoupons } from "@/hooks/useCoupons";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import { codigoDoCupomParaSalvar } from "@/lib/codigo-do-cupom";
+import {
+  codigoDoCupomParaSalvar,
+  normalizarCodigoDoCupom,
+} from "@/lib/codigo-do-cupom";
 import {
   AVISO_CUPOM_PODE_COBRIR_A_COMPRA,
   AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP,
@@ -579,13 +582,13 @@ function FormularioDoCupom({
         );
         return;
       }
-      const codigoEmMaiusculas = cleanCode.toUpperCase();
+      const codigoNormalizado = normalizarCodigoDoCupom(cleanCode);
       if (
         (!isEditing || cleanCode !== initialData.code) &&
         coupons.some(
           (cupom) =>
             cupom.id !== couponId &&
-            cupom.code.toUpperCase() === codigoEmMaiusculas,
+            normalizarCodigoDoCupom(cupom.code) === codigoNormalizado,
         )
       ) {
         recusarCampo("code", AVISO_CODIGO_DO_CUPOM_REPETIDO);

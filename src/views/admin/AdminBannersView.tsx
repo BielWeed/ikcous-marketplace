@@ -382,33 +382,62 @@ interface AdminBannersViewProps {
   onSetBackOverride?: (fn: (() => void) | null) => void;
 }
 
+type CategoriaDaSituacaoDoBanner =
+  | "active"
+  | "paused"
+  | "scheduled"
+  | "expired";
+
 // ── Redesenho do gerenciador (peça 23): situação em UMA linha por banner ──
 // Mesmos dados de antes (active/startDate/endDate + distanciaCurta),
 // só que em vez de espalhar badges empilhadas, cada card mostra um ponto
 // colorido e uma frase: "qual banner está onde e ligado ou não" em 1 olhar.
+// O filtro da lista e o cartão usam esta MESMA classificação: nunca divergem.
 const situacaoDoBanner = (
   banner: Banner,
-): { rotulo: string; ponto: string; texto: string } => {
+  agora: Date = new Date(),
+): {
+  categoria: CategoriaDaSituacaoDoBanner;
+  rotulo: string;
+  ponto: string;
+  texto: string;
+} => {
   if (!banner.active) {
-    return { rotulo: "Pausado", ponto: "bg-zinc-500", texto: "text-zinc-400" };
-  }
-  const agora = new Date();
-  if (banner.startDate && new Date(banner.startDate) > agora) {
     return {
-      rotulo: `Agendado — entra no ar ${distanciaCurta(banner.startDate)}`,
-      ponto: "bg-amber-400",
-      texto: "text-amber-400",
+      categoria: "paused",
+      rotulo: "Pausado",
+      ponto: "bg-zinc-500",
+      texto: "text-zinc-400",
     };
   }
-  if (banner.endDate && new Date(banner.endDate) < agora) {
+  const problema = problemaDasDatas(banner.startDate, banner.endDate, agora);
+  if (problema === "fim-antes-do-inicio") {
     return {
+      categoria: "expired",
+      rotulo: "Datas inválidas — ajuste o período",
+      ponto: "bg-rose-400",
+      texto: "text-rose-400",
+    };
+  }
+  if (problema === "fim-ja-passou") {
+    return {
+      categoria: "expired",
       rotulo: `Expirado — saiu do ar ${distanciaCurta(banner.endDate)}`,
       ponto: "bg-rose-400",
       texto: "text-rose-400",
     };
   }
+  if (banner.startDate && new Date(banner.startDate) > agora) {
+    return {
+      categoria: "scheduled",
+      rotulo: `Agendado — entra no ar ${distanciaCurta(banner.startDate)}`,
+      ponto: "bg-amber-400",
+      texto: "text-amber-400",
+    };
+  }
   if (banner.endDate) {
     return {
+      categoria: "active",
       rotulo: `No ar — expira ${distanciaCurta(banner.endDate)}`,
       ponto: "bg-emerald-400",
       texto: "text-emerald-400",
@@ -416,12 +445,14 @@ const situacaoDoBanner = (
   }
   if (banner.startDate) {
     return {
+      categoria: "active",
       rotulo: `No ar — começou ${distanciaCurta(banner.startDate)}`,
       ponto: "bg-emerald-400",
       texto: "text-emerald-400",
     };
   }
   return {
+    categoria: "active",
     rotulo: "No ar",
     ponto: "bg-emerald-400",
     texto: "text-emerald-400",
@@ -669,6 +700,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
                 const fim = new Date(banner.endDate!);
                 if (agora < inicio || agora > fim) return null;
                 const totalMs = fim.getTime() - inicio.getTime();
+                if (totalMs <= 0) return null;
                 const decorrido = agora.getTime() - inicio.getTime();
                 const pct = Math.min(
                   100,
@@ -1510,17 +1542,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         normalizeText(b.badgeText).includes(q) ||
         normalizeText(b.link).includes(q);
 
-      let matchesStatus = true;
-      if (statusFilter === "active") {
-        matchesStatus = estaNoAr(b, now);
-      } else if (statusFilter === "paused") {
-        matchesStatus = !b.active;
-      } else if (statusFilter === "scheduled") {
-        matchesStatus =
-          b.active && !!b.startDate && new Date(b.startDate) > now;
-      } else if (statusFilter === "expired") {
-        matchesStatus = b.active && !!b.endDate && new Date(b.endDate) < now;
-      }
+      const matchesStatus =
+        statusFilter === "all" ||
+        situacaoDoBanner(b, now).categoria === statusFilter;
 
       return matchesSearch && matchesStatus;
     });
