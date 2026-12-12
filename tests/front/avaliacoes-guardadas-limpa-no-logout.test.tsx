@@ -426,12 +426,13 @@ describe("avaliações guardadas — apagadas no logout e na troca de usuário",
       expect(localStorage.getItem(chave)).toBeNull();
     }
     for (const p of PRODUTOS) {
-      // As cópias de recomendações e as chaves alheias não são tocadas.
-      expect(localStorage.getItem(`ikcous_recs_v2_cache_${p}_x`)).toBe("[]");
+      // Desde a 1.5.312 as cópias de recomendações também são da conta que
+      // saiu e somem junto; só preferência alheia (tema) continua.
+      expect(localStorage.getItem(`ikcous_recs_v2_cache_${p}_x`)).toBeNull();
     }
-    expect(localStorage.getItem(CHAVES_DE_OUTRO_PREFIXO[0] as string)).toBe(
-      "[]",
-    );
+    expect(
+      localStorage.getItem(CHAVES_DE_OUTRO_PREFIXO[0] as string),
+    ).toBeNull();
     expect(localStorage.getItem(CHAVES_DE_OUTRO_PREFIXO[1] as string)).toBe(
       "claro",
     );

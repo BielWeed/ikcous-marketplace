@@ -170,8 +170,8 @@ describe("carrinho: nome longo sem espaço não some pela direita", () => {
 
 describe("fonte grande: o aviso de estoque do carrinho não é cortado", () => {
   it("'Máximo disponível: N' pode quebrar de linha", async () => {
-    await montarLista([{ product: produto({ stock: 5 }), quantity: 5 }]);
-    const classes = aviso("Máximo disponível: 5").className;
+    await montarLista([{ product: produto({ stock: 8 }), quantity: 8 }]);
+    const classes = aviso("Máximo disponível: 8").className;
     expect(classes).not.toContain("whitespace-nowrap");
   });
 

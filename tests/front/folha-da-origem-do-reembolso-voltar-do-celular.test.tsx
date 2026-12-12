@@ -45,7 +45,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const esperar = (ms = 60) => new Promise<void>((r) => setTimeout(r, ms));
 
 const LINHA_BASE = {
-  id: "dev-1",
+  id: "00000000-0000-4000-8000-000000000d01",
   protocolo: "DV261201-VOLTA",
   order_id: "ord-1",
   cliente_nome: "Maria",
@@ -192,7 +192,7 @@ beforeEach(() => {
     "/admin-devolucoes",
   );
   globalThis.history.pushState(
-    { view: "admin-devolucoes", id: "dev-1" },
+    { view: "admin-devolucoes", id: "00000000-0000-4000-8000-000000000d01" },
     "",
     "/admin-devolucoes?id=dev-1",
   );
@@ -300,7 +300,7 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
         <AdminDevolucoesView
           onNavigate={onNavigate}
           active
-          selectedDevolucaoId="dev-1"
+          selectedDevolucaoId="00000000-0000-4000-8000-000000000d01"
           onSetDirty={definirSujo}
           onSetBackOverride={definirBackOverride}
         />,
@@ -347,7 +347,7 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
         <AdminDevolucoesView
           onNavigate={onNavigate}
           active
-          selectedDevolucaoId="dev-1"
+          selectedDevolucaoId="00000000-0000-4000-8000-000000000d01"
           onSetDirty={definirSujo}
           onSetBackOverride={definirBackOverride}
         />,
@@ -391,7 +391,7 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
         <AdminDevolucoesView
           onNavigate={onNavigate}
           active
-          selectedDevolucaoId="dev-1"
+          selectedDevolucaoId="00000000-0000-4000-8000-000000000d01"
           onSetDirty={definirSujo}
           onSetBackOverride={definirBackOverride}
         />,
@@ -429,7 +429,7 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
         <AdminDevolucoesView
           onNavigate={onNavigate}
           active
-          selectedDevolucaoId="dev-1"
+          selectedDevolucaoId="00000000-0000-4000-8000-000000000d01"
           onSetDirty={definirSujo}
           onSetBackOverride={definirBackOverride}
         />,
