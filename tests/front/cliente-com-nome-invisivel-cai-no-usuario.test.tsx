@@ -128,7 +128,11 @@ describe("nome invisível cai no 'Usuário' — cartão e ficha", () => {
     };
     await act(async () => {
       raiz.render(
-        <TelaFicha userId="00000000-0000-4000-8000-000000000001" onBack={vi.fn()} onNavigate={vi.fn()} />,
+        <TelaFicha
+          userId="00000000-0000-4000-8000-000000000001"
+          onBack={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
       );
     });
     await act(async () => {
