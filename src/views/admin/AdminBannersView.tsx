@@ -1627,7 +1627,9 @@ export const AdminBannersView = memo(function AdminBannersView({
     if (
       formData.startDate === DATA_INCOMPLETA ||
       formData.endDate === DATA_INCOMPLETA ||
-      (!formData.startDate && !formData.endDate)
+      (!formData.startDate && !formData.endDate) ||
+      problemaDasDatas(formData.startDate, formData.endDate) ===
+        "fim-antes-do-inicio"
     ) {
       return { list: [], activeCount: 0 };
     }
@@ -1640,7 +1642,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       if (
         b.id === editingBanner?.id ||
         !b.active ||
-        b.position !== formData.position
+        b.position !== formData.position ||
+        problemaDasDatas(b.startDate, b.endDate, now) === "fim-antes-do-inicio"
       ) {
         return false;
       }
