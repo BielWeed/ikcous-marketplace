@@ -1,4 +1,18 @@
 {
+  "1.5.315": {
+    "titulo": "Começo da loja mais fácil, avisos e cores certas",
+    "novidades": [],
+    "correcoes": [
+      "No Início, o aviso de que a loja não aceita pedidos ganhou um botão que leva ao que falta primeiro. Em loja que ainda não vendeu, a parte \"Sua loja\" aparece mais no alto.",
+      "Em \"Compartilhar\", quando o menu do aparelho não aparece, o endereço da loja fica escrito na tela, com a explicação do que fazer para copiar ou colar.",
+      "Em Formas de pagamento dá para tocar em \"Está certo\" no próprio quadro da entrega ou retirada. No guia do Mercado Pago, o texto diz onde fica o botão de salvar e que o teste libera o Pix, com o cartão começando desligado; sem nenhuma chave salva, a ajuda já vem aberta.",
+      "O passo do e-mail da loja abre direto na parte certa dos Ajustes e explica que, sem ele, os clientes também não confirmam o cadastro nem recuperam a senha.",
+      "A tela de Notificações mostra se este aparelho está recebendo os avisos de pedido novo, com o botão para ligar ou desligar e o que fazer quando estiver bloqueado.",
+      "Foto de produto fora do formato 4:5 deixa de mostrar alerta laranja: o texto diz que ela já pode ser publicada e que dá para ajustar o corte se quiser.",
+      "Na escolha rápida de cor e tamanho, as cores aparecem como na página do produto, e a opção que só não combina com o que já foi escolhido fica apagada, sem o risco de esgotado."
+    ],
+    "melhorias": []
+  },
   "1.5.314": {
     "titulo": "Busca, cartão, balcão e carrinho mais certos",
     "novidades": [],

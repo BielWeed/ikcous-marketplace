@@ -612,8 +612,6 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
 // (proporção da foto agora usa texto neutro `text-zinc-400`, não alerta
 // laranja; nenhuma classe de layout mudou). Hash anterior:
 // 1cde8227ea9c159f3b6750e6c321bfb1a4f4a717e42a22c7f908d78e208d8289.
-// PENDENTE: recalcular o SHA-256 de `JSON.stringify(CLASSES_CELULAR_DO_BLOCO_BASE)`
-// (ambiente sem terminal).
 const SHA256_CLASSES_CELULAR_BASE =
   "a76c7628807490f4b07b8f469eeaff76cfb7500cffec3399966abc23e22738e3";
 const TOKENS_LG_DA_BASE = [
