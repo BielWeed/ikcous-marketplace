@@ -3,6 +3,7 @@ import { useReviews } from "@/hooks/useReviews";
 import {
   esquecerAvaliacoesGuardadas,
   getReviewsCache,
+  updateReviewsCache,
 } from "@/lib/cache-de-avaliacoes";
 import type { Product } from "@/types";
 import { act, useEffect } from "react";
@@ -250,4 +251,41 @@ it("controle: se a primeira carga falhou, voltar à aba sem rede mantém o erro 
   expect(h.ler).toHaveBeenCalledTimes(3);
   expect(secao.querySelector('[role="alert"]')).toBeNull();
   expect(secao.textContent).toContain("Ainda sem avaliações");
+});
+
+it("useReviews: lista guardada vazia mantém loading true até a resposta", async () => {
+  const produtoUuid = "44444444-4444-4444-8444-444444444444";
+  updateReviewsCache(produtoUuid, []);
+  let resolver!: (res: { data: unknown[]; error: null }) => void;
+  h.ler.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolver = resolve;
+      }),
+  );
+
+  let api: ReturnType<typeof useReviews> | undefined;
+  function Sonda() {
+    const atual = useReviews();
+    useEffect(() => {
+      api = atual;
+    });
+    return null;
+  }
+
+  await act(async () => {
+    raiz.render(<Sonda />);
+  });
+  await act(async () => {
+    void api!.getReviewsByProduct(produtoUuid);
+  });
+
+  expect(api!.loading).toBe(true);
+
+  await act(async () => {
+    resolver({ data: [], error: null });
+  });
+
+  expect(api!.loading).toBe(false);
+  expect(api!.produtoRespondido).toBe(produtoUuid);
 });

@@ -1559,6 +1559,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   // mesma URL; fechar por qualquer caminho a consome, a não ser que o próprio
   // navegador já tenha feito isso (Voltar físico).
   const camadaAberta =
+    renomearPendente !== null ||
+    variantToDelete !== null ||
     leitorAberto !== null ||
     isPreviewOpen ||
     isAdjusterOpen ||
@@ -1683,9 +1685,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         }
       };
       onSetBackOverride?.(() => () => {
-        // A de cima primeiro: leitor, recorte, prévia, as janelas do
-        // formulário e por fim a ajuda.
-        if (leitorAberto !== null) setLeitorAberto(null);
+        // A de cima primeiro: confirmações (renomear/excluir variação), leitor,
+        // recorte, prévia, as janelas do formulário e por fim a ajuda.
+        if (renomearPendente) setRenomearPendente(null);
+        else if (variantToDelete) setVariantToDelete(null);
+        else if (leitorAberto !== null) setLeitorAberto(null);
         else if (isAdjusterOpen) {
           if (ajusteEmAndamentoRef.current) {
             // O Voltar físico já gastou a entrada da camada: repõe, senão o
@@ -1748,6 +1752,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     onSetBackOverride?.(null);
   }, [
     camadaAberta,
+    renomearPendente,
+    variantToDelete,
     leitorAberto,
     isAdjusterOpen,
     fecharRecorte,
@@ -3187,6 +3193,16 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       envioDeFotosEmAndamentoRef.current = true;
       let fim: (() => void) | undefined;
       try {
+        // Liga o estado de envio e a proteção de atualização ANTES da conversão
+        // HEIC: ela é assíncrona e, sem isso, Salvar ficava liberado durante a
+        // decodificação e o produto gravava sem as fotos.
+        setIsUploadingImages(true);
+        setImageUploadStep("compressing");
+        let envioCancelado = false;
+        cancelarEnvioRef.current = () => {
+          envioCancelado = true;
+        };
+        fim = marcarOperacaoSensivel("upload-de-foto-do-produto");
         // O tamanho conta por foto ORIGINAL; o total não, porque cada uma é
         // reduzida antes de subir. A quantidade entra até o máximo de fotos da galeria.
         // Sem tipo declarado, o tipo sai da extensão: senão a foto sobe crua.
@@ -3194,9 +3210,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // abrir (Android), mantém a recusa amigável e nunca envia HEIC cru.
         const files: File[] = [];
         for (const file of arquivos) {
+          if (!montadoRef.current || envioCancelado) return;
           if (ehHeic(file)) {
             const preparada = await prepararFoto(file);
-            if (!montadoRef.current) return;
+            if (!montadoRef.current || envioCancelado) return;
             if (preparada.recusa !== null) toast.error(preparada.recusa);
             else files.push(preparada.arquivo);
             continue;
@@ -3217,8 +3234,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           return;
         }
 
-        setIsUploadingImages(true);
-        setImageUploadStep("compressing");
         setProgressoDoEnvio({ atual: 1, total: files.length });
         const loadingToast = toast.loading(
           `Comprimindo ${files.length} ${files.length === 1 ? "imagem" : "imagens"}...`,
@@ -3226,11 +3241,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         const falhas: FotoComFalha[] = [];
         let enviadas = 0;
         let sobras = 0;
-        let envioCancelado = false;
         // Fotos que o aparelho não abriu: já têm o próprio aviso vermelho, mas
         // não são "falha de envio" (não adianta tentar de novo a mesma foto).
         let ilegiveis = 0;
-        fim = marcarOperacaoSensivel("upload-de-foto-do-produto");
         // Uma foto por vez; se a rede falha, o restante fica para tentar de
         // novo, sem acumular um prazo de espera por foto.
         for (const [indice, file] of files.entries()) {
@@ -3371,6 +3384,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         }
       } finally {
         fim?.();
+        cancelarEnvioRef.current = null;
         envioDeFotosEmAndamentoRef.current = false;
         // Sempre volta ao normal -- é isto que garante que o botão nunca
         // fica preso por um envio que acabou (ou estourou).
@@ -4264,6 +4278,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       salvandoProdutoRef.current ||
       aguardandoDescargaDoFormRef.current ||
       isSubmitting ||
+      isImageUploading ||
+      envioDeFotosEmAndamentoRef.current ||
       showSuccess ||
       precisaRecarregar
     )

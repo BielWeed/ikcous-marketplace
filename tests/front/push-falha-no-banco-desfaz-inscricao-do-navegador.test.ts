@@ -265,9 +265,12 @@ describe("usePushNotifications — falha ao salvar no banco desfaz a inscrição
       }),
     ).rejects.toThrow();
 
-    expect(toast.error).toHaveBeenCalledWith(
-      "Você já tem 10 aparelhos recebendo avisos nesta conta. Toque em Sair num aparelho que você não usa mais e tente de novo.",
-    );
+    const mensagemLimite = [
+      "Você já tem 10 aparelhos recebendo avisos nesta conta.",
+      "Toque em Sair num aparelho que você não usa mais,",
+      "ou troque a senha, e tente de novo.",
+    ].join(" ");
+    expect(toast.error).toHaveBeenCalledWith(mensagemLimite);
     expect(toast.error).not.toHaveBeenCalledWith(MENSAGEM_BANCO);
     expect(subscricaoFalsa.unsubscribe).toHaveBeenCalledTimes(1);
   });

@@ -1,6 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useOrders } from "@/hooks/useOrders";
+import {
+  type SituacaoDaSessao,
+  erroDe404Terminal,
+  erroIndicaSessaoVencida,
+} from "@/lib/erro-de-sessao-do-pagamento";
+import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
 import { AlertCircle, Check, Clock, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -8,7 +14,7 @@ import {
   origemDoMercadoPago,
   urlDoDesafioValida,
 } from "./PagamentoComCartao";
-import { comTempoLimite } from "./PagamentoOnline";
+import { AVISO_PIX_SEM_SESSAO, comTempoLimite } from "./PagamentoOnline";
 import { TituloQueRecebeOFoco } from "./TituloQueRecebeOFoco";
 
 /**
@@ -95,6 +101,7 @@ type Situacao =
   | { readonly tipo: "consultando" }
   | { readonly tipo: "sem_registro"; readonly cancelamento: string | null }
   | { readonly tipo: "indisponivel" }
+  | { readonly tipo: "sessao-vencida" }
   | { readonly tipo: "terminal"; readonly mensagem: string }
   | { readonly tipo: "pago" }
   | { readonly tipo: "em_analise" }
@@ -209,14 +216,21 @@ function situacaoDoPontoDePartida(
 }
 
 /**
- * Erro da consulta: só `terminal: true` literal é terminal — e nunca o 503.
+ * Erro da consulta: só `terminal: true` literal é terminal — nunca o 503, e
+ * nunca 404 terminal quando a leitura local confirma `"sem_sessao"` (na janela
+ * em que a renovação do login falha, a chamada sai só com a chave pública e a
+ * edge não sabe de quem é o pedido). 401 ou 404 terminal sem sessão viram
+ * `"sessao-vencida"`, mantendo "Verificar de novo".
  * F3 (04/10/2026): a edge também marca `terminal: true` no 503 "Pagamento
  * indisponível." (credencial do Mercado Pago que não pôde ser lida agora),
  * que não fala do pedido. A consulta não cobra nada, então esse caso cai em
  * "indisponível" e mantém "Verificar de novo" (com o limite de toques de
  * sempre). Mesma régua do cartão (confirmacao-do-cartao.ts, achado M1).
  */
-function situacaoDoErro(erro: unknown): Situacao {
+function situacaoDoErro(erro: unknown, sessao?: SituacaoDaSessao): Situacao {
+  if (erroIndicaSessaoVencida(erro, sessao)) {
+    return { tipo: "sessao-vencida" };
+  }
   const e = erro as {
     terminal?: unknown;
     message?: unknown;
@@ -239,6 +253,7 @@ const ESTADOS_QUE_PODEM_VERIFICAR_DE_NOVO: ReadonlySet<Situacao["tipo"]> =
   new Set([
     "sem_registro",
     "indisponivel",
+    "sessao-vencida",
     "em_analise",
     "desafio-sem-pagina",
     "desafio-concluido",
@@ -293,16 +308,26 @@ export function VerificacaoDoPagamento({
     setBotaoEmEspera(true);
     setLiberaBotaoEm(Date.now() + INTERVALO_ENTRE_VERIFICACOES_MS);
     setSituacao({ tipo: "consultando" });
+    const aplicar = (nova: Situacao) => {
+      if (!montadoRef.current || numero !== sequenciaRef.current) return;
+      setSituacao(nova);
+      if (nova.tipo === "liberada") onRetomadaLiberada(nova.verificacao);
+    };
     comTempoLimite(
       criarPagamento({ orderId, metodo: "verificar" }),
       TEMPO_LIMITE_DA_VERIFICACAO_MS,
-    )
-      .then(situacaoDaResposta, situacaoDoErro)
-      .then((nova) => {
-        if (!montadoRef.current || numero !== sequenciaRef.current) return;
-        setSituacao(nova);
-        if (nova.tipo === "liberada") onRetomadaLiberada(nova.verificacao);
-      });
+    ).then(
+      (resposta) => aplicar(situacaoDaResposta(resposta)),
+      (erro) => {
+        if (erroDe404Terminal(erro)) {
+          void situacaoDaSessao().then((sessao) =>
+            aplicar(situacaoDoErro(erro, sessao)),
+          );
+          return;
+        }
+        aplicar(situacaoDoErro(erro));
+      },
+    );
   }, [criarPagamento, orderId, onRetomadaLiberada]);
 
   // C5 (revisão, a11y): o ponto de partida entra DEPOIS do primeiro commit,
@@ -383,9 +408,11 @@ export function VerificacaoDoPagamento({
   const falha =
     situacao.tipo === "indisponivel"
       ? "Não foi possível consultar o pagamento agora."
-      : situacao.tipo === "terminal"
-        ? situacao.mensagem
-        : null;
+      : situacao.tipo === "sessao-vencida"
+        ? AVISO_PIX_SEM_SESSAO
+        : situacao.tipo === "terminal"
+          ? situacao.mensagem
+          : null;
 
   return (
     <div className="pb-customer mx-auto min-h-dvh w-full max-w-md space-y-4 bg-gray-50/10 px-3.5 pt-4 lg:min-h-0">

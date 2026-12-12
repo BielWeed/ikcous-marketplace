@@ -85,6 +85,16 @@ const OPCAO: ShippingOption = {
   provider: "local",
 };
 
+const RETIRADA: ShippingOption = {
+  id: "store-pickup",
+  name: "Retirada na loja",
+  price: 0,
+  deliveryDays: 0,
+  provider: "pickup",
+};
+
+const ID_PROD_EXTRA = "11111111-1111-4111-8111-111111111101";
+
 type Contexto = ReturnType<typeof useCartContext>;
 
 function Sonda({ onEstado }: Readonly<{ onEstado: (c: Contexto) => void }>) {
@@ -215,5 +225,105 @@ describe("CartContext — a escolha de frete vale para a composição do carrinh
     expect(atual.selectedShippingOption).toBeNull();
     expect(atual.shippingCep).toBeNull();
     expect(atual.shippingFee).toBe(0);
+  });
+
+  it("retirada escolhida pela cliente sobrevive ao pôr item", async () => {
+    await act(async () => {
+      atual.setSelectedShippingOption(RETIRADA, "cliente");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.addToCart(produto(ID_PROD_EXTRA), 1);
+    });
+
+    expect(atual.cart).toHaveLength(2);
+    expect(atual.selectedShippingOption?.id).toBe("store-pickup");
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+    expect(atual.shippingCep).toBe("01001000");
+  });
+
+  it("retirada escolhida pela cliente sobrevive ao tirar item", async () => {
+    await act(async () => {
+      atual.addToCart(produto(ID_PROD_EXTRA), 1);
+    });
+    await act(async () => {
+      atual.setSelectedShippingOption(RETIRADA, "cliente");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.removeFromCart(ID_PROD_EXTRA);
+    });
+
+    expect(atual.cart).toHaveLength(1);
+    expect(atual.selectedShippingOption?.id).toBe("store-pickup");
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+    expect(atual.shippingCep).toBe("01001000");
+  });
+
+  it("retirada da cliente zera quando o carrinho fica vazio", async () => {
+    await act(async () => {
+      atual.setSelectedShippingOption(RETIRADA, "cliente");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.removeFromCart("a", "vA");
+    });
+
+    expect(atual.cart).toHaveLength(0);
+    expect(atual.selectedShippingOption).toBeNull();
+    expect(atual.freteEscolhidoPelaCliente).toBe(false);
+    expect(atual.shippingCep).toBeNull();
+  });
+
+  it("escolha paga continua zerando ao tirar item do carrinho", async () => {
+    await act(async () => {
+      atual.addToCart(produto(ID_PROD_EXTRA), 1);
+    });
+    await act(async () => {
+      atual.setSelectedShippingOption(OPCAO, "cliente");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.removeFromCart(ID_PROD_EXTRA);
+    });
+
+    expect(atual.cart).toHaveLength(1);
+    expect(atual.selectedShippingOption).toBeNull();
+    expect(atual.freteEscolhidoPelaCliente).toBe(false);
+    expect(atual.shippingCep).toBeNull();
+  });
+
+  it("retirada automática continua zerando ao pôr ou tirar item", async () => {
+    await act(async () => {
+      atual.setSelectedShippingOption(RETIRADA, "automatica");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.addToCart(produto(ID_PROD_EXTRA), 1);
+    });
+
+    expect(atual.cart).toHaveLength(2);
+    expect(atual.selectedShippingOption).toBeNull();
+    expect(atual.freteEscolhidoPelaCliente).toBe(false);
+    expect(atual.shippingCep).toBeNull();
+
+    await act(async () => {
+      atual.setSelectedShippingOption(RETIRADA, "automatica");
+      atual.setShippingCep("01001000");
+    });
+
+    await act(async () => {
+      atual.removeFromCart(ID_PROD_EXTRA);
+    });
+
+    expect(atual.cart).toHaveLength(1);
+    expect(atual.selectedShippingOption).toBeNull();
+    expect(atual.freteEscolhidoPelaCliente).toBe(false);
+    expect(atual.shippingCep).toBeNull();
   });
 });

@@ -148,4 +148,12 @@ describe("Financeiro — cancelar lançamento: motivo só invisível", () => {
     await digitarMotivo("\u200B\u200B\u200B");
     expect(aoMudarSujo).toHaveBeenLastCalledWith(true);
   });
+
+  it("ao abrir o aviso, o foco inicial cai no botão Manter", () => {
+    const manter = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Manter",
+    );
+    expect(manter).toBeDefined();
+    expect(document.activeElement).toBe(manter);
+  });
 });

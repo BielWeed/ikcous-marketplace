@@ -49,7 +49,7 @@ import type {
   DataIso,
   LinhaDoExtrato,
 } from "@/types/financeiro";
-import { FolhaFinanceira } from "./FolhaFinanceira";
+import { ContextoDeOrigemDaFolha, FolhaFinanceira } from "./FolhaFinanceira";
 import { IconeDaForma } from "./IconeDaForma";
 import { ContextoDoDescarte, PerguntaDeDescarte } from "./descarte";
 import { IconeDaOrigem } from "./icones";
@@ -282,10 +282,9 @@ export function BaixarLancamentoFolha({
   readonly aoMudarSujo: (sujo: boolean) => void;
 }) {
   const confirmarVisualmente = useConfirmacaoFinanceira();
-  const [dataInicial] = useState(hoje);
   const [dataEditada, setDataEditada] = useState<string | null>(null);
   const recebimento = alvo.lado === "entrada";
-  const data = dataEditada ?? (recebimento ? null : dataInicial);
+  const data = dataEditada ?? (recebimento ? null : hoje);
   const [contaEscolhida, setContaEscolhida] = useState<string | null>(null);
   const [erroData, setErroData] = useState<string | null>(null);
   const [erroDoServidor, setErroDoServidor] = useState<string | null>(null);
@@ -520,6 +519,9 @@ export function CancelarLancamentoDialogo({
 }) {
   const confirmarVisualmente = useConfirmacaoFinanceira();
   const descarte = useContext(ContextoDoDescarte);
+  const resolverOrigem = useContext(ContextoDeOrigemDaFolha);
+  const manterRef = useRef<HTMLButtonElement>(null);
+  const origemRef = useRef<HTMLElement | null>(null);
   const [motivo, setMotivo] = useState("");
   const motivoRef = useRef("");
   const { registro: registroDeRascunhos, descarregarRascunhos } =
@@ -588,6 +590,24 @@ export function CancelarLancamentoDialogo({
       >
         <AlertDialogContent
           overlayClassName="z-[130]"
+          onOpenAutoFocus={(e) => {
+            const ativo = document.activeElement;
+            origemRef.current =
+              ativo instanceof HTMLElement && ativo !== document.body
+                ? ativo
+                : null;
+            e.preventDefault();
+            manterRef.current?.focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            const destino = resolverOrigem
+              ? resolverOrigem()
+              : origemRef.current;
+            origemRef.current = null;
+            if (!destino?.isConnected) return;
+            e.preventDefault();
+            destino.focus({ preventScroll: true });
+          }}
           className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white"
         >
           <div inert={descarte.perguntando} className="grid gap-4">
@@ -624,6 +644,7 @@ export function CancelarLancamentoDialogo({
             {erroDoServidor ? <EstadoDeErro mensagem={erroDoServidor} /> : null}
             <AlertDialogFooter className="gap-2">
               <button
+                ref={manterRef}
                 type="button"
                 disabled={enviando}
                 onClick={aoFechar}

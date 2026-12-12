@@ -168,4 +168,40 @@ describe("desfechoDoErroDaConsulta", () => {
     ).toBe("sem-resposta");
     expect(desfechoDoErroDaConsulta(null).tipo).toBe("sem-resposta");
   });
+
+  it("404 terminal sem sessão: sem resposta (não encerra a consulta)", () => {
+    const erro404 = erroDaEdge("Pedido não encontrado.", {
+      terminal: true,
+      httpStatus: 404,
+    });
+    expect(desfechoDoErroDaConsulta(erro404, "sem_sessao")).toEqual({
+      tipo: "sem-resposta",
+    });
+    expect(desfechoDoErroDaConsulta(erro404, "com_sessao")).toEqual({
+      tipo: "terminal",
+      mensagem: "Pedido não encontrado.",
+    });
+    expect(desfechoDoErroDaConsulta(erro404, "nao_sei")).toEqual({
+      tipo: "terminal",
+      mensagem: "Pedido não encontrado.",
+    });
+  });
+
+  it("409 terminal mesmo sem sessão segue terminal; 401 é sem resposta", () => {
+    const erro409 = erroDaEdge("O prazo para pagar este pedido acabou.", {
+      terminal: true,
+      httpStatus: 409,
+    });
+    expect(desfechoDoErroDaConsulta(erro409, "sem_sessao")).toEqual({
+      tipo: "terminal",
+      mensagem: "O prazo para pagar este pedido acabou.",
+    });
+    const erro401 = erroDaEdge("Não autorizado.", {
+      terminal: true,
+      httpStatus: 401,
+    });
+    expect(desfechoDoErroDaConsulta(erro401, "com_sessao")).toEqual({
+      tipo: "sem-resposta",
+    });
+  });
 });

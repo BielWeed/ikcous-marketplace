@@ -675,16 +675,14 @@ export function AuthView({
             // então uma conta banida devolve `user_banned` com a senha CERTA
             // OU ERRADA, não só com a certa.
             //
-            // A mensagem fica a genérica (`message` já é
-            // `MENSAGEM_ERRO_LOGIN_GENERICA` acima) por decisão — não uma
-            // frase própria "sua conta está banida". Isso não é "não
-            // enumerar por elegância": o GoTrue já devolve `code:
-            // "user_banned"` no CORPO da resposta, visível nas ferramentas
-            // do navegador — a fronteira do vazamento é a API, não a tela,
-            // e ela já está aberta. Mandar para a genérica aqui não fecha
-            // enumeração nenhuma (quem sonda de fora já sabe pelo corpo da
-            // resposta); só evita inventar/confirmar uma frase que a UI não
-            // tem como verificar por conta própria.
+            // Conta bloqueada pela loja não entra por nenhum caminho, então
+            // fica a mensagem genérica SEM a dica do Google (evita mandar a
+            // cliente num vai-e-volta). Não vira frase própria "sua conta está
+            // banida" por decisão — o GoTrue já devolve `code: "user_banned"`
+            // no CORPO da resposta, visível nas ferramentas do navegador; só
+            // evita inventar/confirmar uma frase que a tela não tem como
+            // verificar por conta própria.
+            message = MENSAGEM_ERRO_LOGIN_GENERICA;
           } else if (
             error.status === 400 ||
             error.message?.includes("Invalid login credentials")
@@ -1560,6 +1558,7 @@ export function AuthView({
                         // Espaço comum nas pontas é aceito (o envio usa trim(), como
                         // o type="email" fazia); espaço no meio continua inválido.
                         pattern={String.raw`\s*(?:${PADRAO_DO_EMAIL})\s*`}
+                        title="Digite o e-mail completo, sem espaços. Exemplo: nome@email.com"
                         autoComplete="username"
                         autoCapitalize="none"
                         autoCorrect="off"

@@ -11,11 +11,12 @@ import {
   esquecerConfigDoCartao,
 } from "@/lib/config-do-cartao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
+import { erroDe404Terminal } from "@/lib/erro-de-sessao-do-pagamento";
 import type { MetodoOnline } from "@/lib/forma-de-pagamento";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { PRAZO_DA_CONSULTA_DO_CHECKOUT_MS } from "@/lib/prazo-da-requisicao";
 import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
-import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
+import { erroDaEdgeESessaoVencida } from "@/lib/situacao-da-sessao";
 import { cn, formatCurrency } from "@/lib/utils";
 import { AlertCircle, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -422,14 +423,9 @@ export function dispararPagamentoPix({
       // CONFIRMANDO que não há sessão: com sessão válida é pedido alheio
       // (terminal, como sempre), e "não sei" também fica como sempre foi.
       // Nada aqui repete a chamada nem muda o pedido: só decide a frase.
-      const httpStatus = err?.httpStatus;
-      if (
-        httpStatus === 401 ||
-        (httpStatus === 404 && err?.terminal === true)
-      ) {
+      if (err?.httpStatus === 401 || erroDe404Terminal(err)) {
         void (async () => {
-          const semSessao =
-            httpStatus === 401 || (await situacaoDaSessao()) === "sem_sessao";
+          const semSessao = await erroDaEdgeESessaoVencida(err);
           // A tela pode ter saído enquanto a sessão era lida.
           if (cancelado) return;
           if (semSessao) onErro(AVISO_PIX_SEM_SESSAO, "recuperavel");
@@ -885,8 +881,10 @@ function VerificarPix({
         conexaoCaiu?: unknown;
         terminal?: unknown;
       } | null;
-      // A edge pode recusar a sessão antes de chegar à releitura do pedido.
-      sessaoVencida = erroObj?.httpStatus === 401;
+      // A edge pode recusar a sessão antes de chegar à releitura do pedido:
+      // 401 (gateway) ou 404 terminal sem sessão local (na janela em que a
+      // renovação do login falha, a chamada sai só com a chave pública).
+      sessaoVencida = await erroDaEdgeESessaoVencida(erro);
       // A rede falhou sem resposta. O pedido PODE ter chegado ao servidor (o
       // iPhone trocando de app no meio do envio; 546/504 do gateway sem CORS),
       // mas aqui a chamada é só LEITURA — verificar não cobra nada —, então não

@@ -65,7 +65,7 @@ beforeAll(async () => {
 
 function cliente(full_name: string): Customer {
   return {
-    id: "c-1",
+    id: "00000000-0000-4000-8000-000000000002",
     full_name,
     email: "maria@exemplo.fixture.invalid",
     phone: null,
@@ -79,6 +79,7 @@ function cliente(full_name: string): Customer {
 const NOMES_SEM_CONTEUDO = [
   ["só espaços", "   "],
   ["U+200B (largura zero)", "\u200B"],
+  ["U+3164 (preenchimento Hangul)", "\u3164"],
   ["espaços e U+200B", " \u200B  \u200B "],
 ] as const;
 
@@ -111,8 +112,10 @@ describe("nome invisível cai no 'Usuário' — cartão e ficha", () => {
         />,
       );
     });
+    const fallback = hospedeiro.querySelector("[data-slot='avatar-fallback']");
     return {
       titulo: hospedeiro.querySelector("h4")?.textContent,
+      avatar: fallback?.textContent,
       rotuloDoMenu: hospedeiro
         .querySelector("button[aria-label^='Gestão de Cliente']")
         ?.getAttribute("aria-label"),
@@ -144,10 +147,11 @@ describe("nome invisível cai no 'Usuário' — cartão e ficha", () => {
   }
 
   it.each(NOMES_SEM_CONTEUDO)(
-    "cartão com nome %s: título e rótulo do menu dizem 'Usuário'",
+    "cartão com nome %s: título, avatar e menu usam reserva",
     async (_rotulo, nome) => {
-      const { titulo, rotuloDoMenu } = await mostrarCartao(nome);
+      const { titulo, avatar, rotuloDoMenu } = await mostrarCartao(nome);
       expect(titulo).toBe("Usuário");
+      expect(avatar).toBe("CX");
       expect(rotuloDoMenu).toBe("Gestão de Cliente: Usuário");
     },
   );
@@ -159,10 +163,11 @@ describe("nome invisível cai no 'Usuário' — cartão e ficha", () => {
     },
   );
 
-  it("controle: nome normal com espaços nas pontas aparece aparado no cartão e na ficha", async () => {
-    const { titulo, rotuloDoMenu } = await mostrarCartao("  Maria Souza  ");
-    expect(titulo).toBe("Maria Souza");
-    expect(rotuloDoMenu).toBe("Gestão de Cliente: Maria Souza");
+  it("controle: nome normal sai aparado no cartão e na ficha", async () => {
+    const cartao = await mostrarCartao("  Maria Souza  ");
+    expect(cartao.titulo).toBe("Maria Souza");
+    expect(cartao.avatar).toBe("MA");
+    expect(cartao.rotuloDoMenu).toBe("Gestão de Cliente: Maria Souza");
     act(() => {
       raiz.unmount();
     });

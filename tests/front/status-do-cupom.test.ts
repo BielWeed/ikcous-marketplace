@@ -181,3 +181,58 @@ describe("rotuloDoCupom — Esgotado entra na ordem de decisão", () => {
     expect(rotuloDoCupom(cupom, agora)).toBe(rotulo);
   });
 });
+
+describe("rotuloDoCupom — valor <= 0 ou não numérico não é Ativo", () => {
+  const agora = new Date("2026-08-20T12:00:00.000Z");
+  const noPassado = "2026-08-01T00:00:00.000Z";
+  const noFuturo = "2026-09-01T00:00:00.000Z";
+
+  it.each([
+    { caso: "valor zero (cupom legado)", value: 0 },
+    { caso: "valor negativo", value: -10 },
+    { caso: "NaN", value: Number.NaN },
+    { caso: "infinito", value: Number.POSITIVE_INFINITY },
+    { caso: "nulo", value: null },
+    { caso: "undefined explícito", value: undefined },
+    { caso: "texto não numérico", value: "abc" as unknown as number },
+    { caso: "texto vazio", value: "" as unknown as number },
+  ])("ligado com $caso → Inativo", ({ value }) => {
+    expect(
+      rotuloDoCupom({ active: true, validUntil: noFuturo, value }, agora),
+    ).toBe("Inativo");
+  });
+
+  it("ligado com valor positivo segue Ativo", () => {
+    expect(
+      rotuloDoCupom({ active: true, validUntil: noFuturo, value: 10 }, agora),
+    ).toBe("Ativo");
+    expect(
+      rotuloDoCupom(
+        {
+          active: true,
+          validUntil: noFuturo,
+          value: "12.5" as unknown as number,
+        },
+        agora,
+      ),
+    ).toBe("Ativo");
+  });
+
+  it("vencido ou esgotado com valor zero mantém o motivo específico", () => {
+    expect(
+      rotuloDoCupom({ active: true, validUntil: noPassado, value: 0 }, agora),
+    ).toBe("Expirado");
+    expect(
+      rotuloDoCupom(
+        {
+          active: true,
+          validUntil: noFuturo,
+          usageLimit: 2,
+          usageCount: 2,
+          value: 0,
+        },
+        agora,
+      ),
+    ).toBe("Esgotado");
+  });
+});

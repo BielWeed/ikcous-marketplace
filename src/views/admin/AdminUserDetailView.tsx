@@ -44,6 +44,7 @@ import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
@@ -153,6 +154,22 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const [remocaoEmAndamento, setRemocaoEmAndamento] = useState(false);
   const remocaoEmAndamentoRef = useRef(false);
   const operacaoCarrinhoEmAndamento = remocaoEmAndamento || limpezaEmAndamento;
+  useVoltarFechaAFolha(
+    fichaCarregada && cartItemToRemove !== null,
+    () => {
+      if (remocaoEmAndamentoRef.current) return false;
+      setCartItemToRemove(null);
+    },
+    true,
+  );
+  useVoltarFechaAFolha(
+    fichaCarregada && idsParaLimpar !== null,
+    () => {
+      if (limpezaEmAndamentoRef.current) return false;
+      setIdsParaLimpar(null);
+    },
+    true,
+  );
   // Token único da operação de carrinho em voo (remoção ou limpeza): avançado
   // na troca de cliente (`!silenciosa`) e na desmontagem para que um `finally`
   // tardio do cliente A nunca derrube a trava nem feche o diálogo do cliente B.

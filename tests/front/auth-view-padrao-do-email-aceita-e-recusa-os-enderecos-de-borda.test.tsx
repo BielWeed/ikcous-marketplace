@@ -139,4 +139,11 @@ describe("AuthView: o pattern do campo de e-mail", () => {
       expect(campo.checkValidity()).toBe(esperado);
     }
   });
+
+  it("explica o formato esperado no atributo title do campo de e-mail", () => {
+    const campo = document.getElementById("email") as HTMLInputElement;
+    expect(campo.title).toBe(
+      "Digite o e-mail completo, sem espaços. Exemplo: nome@email.com",
+    );
+  });
 });

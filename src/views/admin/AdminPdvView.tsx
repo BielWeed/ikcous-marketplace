@@ -701,6 +701,7 @@ export function AdminPdvView({
     await Promise.allSettled(
       Array.from(porNome, async ([nome, itens]) => {
         const faltam = new Set(itens.map((item) => item.productId));
+        let concluiuLeitura = false;
         for (let pagina = 0; faltam.size > 0; pagina++) {
           const prazo = PRAZO_DA_CONSULTA_DO_PAINEL_MS - (Date.now() - lidoEm);
           if (prazo <= 0) break;
@@ -714,12 +715,15 @@ export function AdminPdvView({
             for (const item of itens) {
               if (item.productId !== produto.id) continue;
               const variantes = produto.product_variants ?? [];
-              const saldo = item.variantId
-                ? variantes.find((v) => v.id === item.variantId && v.active)
-                    ?.stock_increment
-                : variantes.some((v) => v.active)
-                  ? undefined
-                  : produto.estoque;
+              let saldo: unknown;
+              if (item.variantId) {
+                const varianteAtiva = variantes.find(
+                  (v) => v.id === item.variantId && v.active,
+                );
+                saldo = varianteAtiva ? varianteAtiva.stock_increment : 0;
+              } else {
+                saldo = variantes.some((v) => v.active) ? 0 : produto.estoque;
+              }
               if (
                 typeof saldo === "number" &&
                 Number.isSafeInteger(saldo) &&
@@ -731,8 +735,17 @@ export function AdminPdvView({
           if (
             produtos.length === 0 ||
             (pagina + 1) * tamanhoDaPaginaDeProdutos >= total
-          )
+          ) {
+            concluiuLeitura = true;
             break;
+          }
+        }
+        // A consulta lê só produto/variação ativos: se terminou todas as
+        // páginas sem erro e o produto não voltou, ele foi pausado ou removido.
+        if (concluiuLeitura) {
+          for (const item of itens) {
+            if (faltam.has(item.productId)) estoques.set(item.chave, 0);
+          }
         }
       }),
     );

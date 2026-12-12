@@ -87,4 +87,20 @@ describe("mensagemMototaxi — pedido legado sem itens", () => {
     );
     expect(mensagem).toContain("Itens: 2× Caneca");
   });
+
+  it("item com nome vazio usa 'Produto' como nome reserva", () => {
+    const item = {
+      productId: "11111111-1111-4111-8111-111111111111",
+      name: "",
+      quantity: 1,
+      price: 25,
+      image: "",
+    };
+    expect(mensagemMototaxi(pedido({ items: [item] }), "Loja")).toContain(
+      "Itens: 1× Produto",
+    );
+    expect(
+      mensagemMototaxi(pedido({ items: [{ ...item, name: "   " }] }), "Loja"),
+    ).toContain("Itens: 1× Produto");
+  });
 });

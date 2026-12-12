@@ -14,20 +14,35 @@ import { StrictMode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AVISO_PIX_SEM_SESSAO } from "@/components/checkout/PagamentoOnline";
 import {
   INTERVALO_ENTRE_VERIFICACOES_MS,
   MAXIMO_DE_VERIFICACOES_PELO_BOTAO,
   TEMPO_LIMITE_DA_VERIFICACAO_MS,
   VerificacaoDoPagamento,
 } from "@/components/checkout/VerificacaoDoPagamento";
+import { supabase } from "@/lib/supabase";
 
 const { criarPagamento } = vi.hoisted(() => ({ criarPagamento: vi.fn() }));
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({ criarPagamento }),
 }));
 vi.mock("@/lib/supabase", () => ({
-  supabase: { rpc: vi.fn(), functions: { invoke: vi.fn() } },
+  supabase: {
+    rpc: vi.fn(),
+    functions: { invoke: vi.fn() },
+    auth: { getSession: vi.fn() },
+  },
 }));
+
+const getSession = () => vi.mocked(supabase.auth.getSession);
+const COM_SESSAO = {
+  data: {
+    session: { access_token: "[REDACTED]", user: { id: "cliente-1" } },
+  },
+  error: null,
+} as never;
+const SEM_SESSAO = { data: { session: null }, error: null } as never;
 
 // @ts-expect-error flag interna do React, sem tipo público
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,6 +68,8 @@ const onPagarComPix = vi.fn();
 
 beforeEach(() => {
   criarPagamento.mockReset();
+  getSession().mockReset();
+  getSession().mockResolvedValue(COM_SESSAO);
   onPagarComPix.mockReset();
   onVerMeusPedidos.mockReset();
   onFalarComALoja.mockReset();
@@ -835,5 +852,130 @@ describe("VerificacaoDoPagamento — cadência (uma sozinha, depois só pelo bot
     expect(criarPagamento).toHaveBeenCalledTimes(2);
     expect(regiaoAlerta()).toBeNull();
     expect(texto()).toContain("Pagamento em análise pelo banco.");
+  });
+});
+
+describe("VerificacaoDoPagamento — 404 terminal na janela sem sessão", () => {
+  const erroComStatus = (
+    mensagem: string,
+    extra: { terminal: boolean; httpStatus: number },
+  ) =>
+    Object.assign(new Error(mensagem), {
+      cartaoEmAnalise: false,
+      ...extra,
+    });
+
+  async function drenar() {
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+  }
+
+  it("404 sem sessão: avisa sessão vencida e mantém verificar", async () => {
+    vi.useFakeTimers();
+    getSession().mockResolvedValue(SEM_SESSAO);
+    criarPagamento
+      .mockRejectedValueOnce(
+        erroComStatus("Pedido não encontrado.", {
+          terminal: true,
+          httpStatus: 404,
+        }),
+      )
+      .mockResolvedValueOnce({
+        verificacao: "pago",
+        paymentId: "ORD-RECUPERADA",
+        expiraEm: PRAZO_FUTURO,
+      });
+
+    await montar();
+    await drenar();
+
+    expect(regiaoAlerta()?.textContent).toContain(AVISO_PIX_SEM_SESSAO);
+    expect(texto()).not.toContain("Pedido não encontrado.");
+    expect(botoes()).toEqual(["Verificar de novo", "Ver meus pedidos"]);
+    semSaidaQueCobraOuCancela();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(INTERVALO_ENTRE_VERIFICACOES_MS);
+    });
+    expect(botao("Verificar de novo")?.disabled).toBe(false);
+    await act(async () => {
+      botao("Verificar de novo")?.click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(criarPagamento).toHaveBeenCalledTimes(2);
+    expect(texto()).toContain("Pagamento recebido.");
+  });
+
+  it("404 com sessão ativa: segue terminal sem verificar", async () => {
+    getSession().mockResolvedValue(COM_SESSAO);
+    criarPagamento.mockRejectedValue(
+      erroComStatus("Pedido não encontrado.", {
+        terminal: true,
+        httpStatus: 404,
+      }),
+    );
+
+    await montar();
+    await drenar();
+
+    expect(regiaoAlerta()?.textContent).toContain("Pedido não encontrado.");
+    expect(botoes()).toEqual(["Ver meus pedidos"]);
+  });
+
+  it("404 com leitura de sessão falhando: segue terminal", async () => {
+    getSession().mockRejectedValue(new Error("storage indisponível"));
+    criarPagamento.mockRejectedValue(
+      erroComStatus("Pedido não encontrado.", {
+        terminal: true,
+        httpStatus: 404,
+      }),
+    );
+
+    await montar();
+    await drenar();
+
+    expect(regiaoAlerta()?.textContent).toContain("Pedido não encontrado.");
+    expect(botoes()).toEqual(["Ver meus pedidos"]);
+  });
+
+  it("401 do gateway: avisa sessão sem ler sessão e verifica", async () => {
+    criarPagamento.mockRejectedValue(
+      erroComStatus("Não autorizado.", {
+        terminal: false,
+        httpStatus: 401,
+      }),
+    );
+
+    await montar();
+    await drenar();
+
+    expect(getSession()).not.toHaveBeenCalled();
+    expect(regiaoAlerta()?.textContent).toContain(AVISO_PIX_SEM_SESSAO);
+    expect(botoes()).toEqual(["Verificar de novo", "Ver meus pedidos"]);
+  });
+
+  it("409 terminal sem sessão: não lê sessão e segue terminal", async () => {
+    getSession().mockResolvedValue(SEM_SESSAO);
+    criarPagamento.mockRejectedValue(
+      erroComStatus("O prazo para pagar este pedido acabou.", {
+        terminal: true,
+        httpStatus: 409,
+      }),
+    );
+
+    await montar();
+    await drenar();
+
+    expect(getSession()).not.toHaveBeenCalled();
+    expect(regiaoAlerta()?.textContent).toContain(
+      "O prazo para pagar este pedido acabou.",
+    );
+    expect(botoes()).toEqual(["Ver meus pedidos"]);
   });
 });

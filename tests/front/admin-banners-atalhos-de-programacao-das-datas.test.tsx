@@ -207,6 +207,22 @@ const casos: Caso[] = [
     inicio: local(2026, 11, 15, 10, 20, 30, 456),
     fim: local(2026, 11, 15, 23, 59, 59),
   },
+  {
+    nome: "domingo 15/11 23:59:59.500 -> sábado 21/11 a domingo 22/11",
+    diaDaSemana: 0,
+    agora: local(2026, 11, 15, 23, 59, 59, 500),
+    botao: FIM_DE_SEMANA,
+    inicio: local(2026, 11, 21, 0, 0, 0),
+    fim: local(2026, 11, 22, 23, 59, 59),
+  },
+  {
+    nome: "domingo 15/11 23:59:59.000 -> sábado 21/11 a domingo 22/11",
+    diaDaSemana: 0,
+    agora: local(2026, 11, 15, 23, 59, 59, 0),
+    botao: FIM_DE_SEMANA,
+    inicio: local(2026, 11, 21, 0, 0, 0),
+    fim: local(2026, 11, 22, 23, 59, 59),
+  },
   // --- os atalhos de duração: agora + N x 24 h ---
   {
     nome: "Próximas 24h: agora até agora + 24 h",

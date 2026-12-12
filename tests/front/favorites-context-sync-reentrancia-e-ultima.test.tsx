@@ -49,6 +49,7 @@ const mundo = vi.hoisted(() => ({
   gravacoesPendentes: [] as GravacaoPendente[],
   chamadasUpsert: [] as Array<{ user_id: string; product_id: string }>,
   chamadasDelete: [] as Array<{ user_id: string; product_id: string }>,
+  chamadasSelect: [] as string[],
 }));
 
 const p1 = {
@@ -67,6 +68,17 @@ const p2 = {
   isActive: true,
   images: [],
 } as unknown as Product;
+const PROD_FALHA_UUID = "11111111-1111-4111-8111-111111111111";
+const CONTA_FALHA_SALVAR = "22222222-2222-4222-8222-222222222222";
+const CONTA_FALHA_REMOVER = "33333333-3333-4333-8333-333333333333";
+const pUuid = {
+  id: PROD_FALHA_UUID,
+  name: "Produto UUID",
+  price: 30,
+  stock: 5,
+  isActive: true,
+  images: [],
+} as unknown as Product;
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({ user: mundo.usuario }),
@@ -76,7 +88,7 @@ vi.mock("@/hooks/useLeaderElection", () => ({
 }));
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
-    products: [p1, p2],
+    products: [p1, p2, pUuid],
     loading: false,
     catalogoDaRedeAplicado: true,
     catalogoErro: null,
@@ -100,6 +112,7 @@ vi.mock("@/lib/supabase", () => ({
       return {
         select: () => ({
           eq: (_col: string, uid: string) => {
+            mundo.chamadasSelect.push(uid);
             const gerarResposta = () => ({
               data: [...mundo.linhas]
                 .filter((k) => k.startsWith(`${uid}|`))
@@ -232,6 +245,7 @@ describe("FavoritesContext — syncFavorites, limparIndisponiveis concorrente e 
     mundo.gravacoesPendentes.length = 0;
     mundo.chamadasUpsert.length = 0;
     mundo.chamadasDelete.length = 0;
+    mundo.chamadasSelect.length = 0;
     ultimoCtx = undefined;
     storageMap = new Map<string, string>();
     vi.stubGlobal("localStorage", {
@@ -572,6 +586,93 @@ describe("FavoritesContext — syncFavorites, limparIndisponiveis concorrente e 
         "Removido dos favoritos",
         expect.anything(),
       );
+    });
+  });
+
+  describe("falha ao salvar (!ultima) e ao remover relê o banco", () => {
+    it("salvar falha com !ultima relê do banco e evita coração fantasma", async () => {
+      mundo.usuario = { id: CONTA_FALHA_SALVAR };
+      const chave = `${CONTA_FALHA_SALVAR}|${PROD_FALHA_UUID}`;
+      mundo.segurarUpsertDe.add(chave);
+      mundo.segurarDeleteDe.add(chave);
+
+      await renderizar();
+      await flush();
+      expect(ultimoCtx?.isFavorite(PROD_FALHA_UUID)).toBe(false);
+
+      const leiturasAntes = mundo.chamadasSelect.length;
+
+      // 1º toque otimista (upsert preso) + 2º toque (delete na fila).
+      await act(async () => {
+        ultimoCtx!.toggleFavorite(pUuid);
+      });
+      await act(async () => {
+        ultimoCtx!.toggleFavorite(pUuid);
+      });
+      expect(ultimoCtx?.isFavorite(PROD_FALHA_UUID)).toBe(true);
+
+      // Salvar falha com !ultima: dispara releitura do banco.
+      const upsertPendente = mundo.gravacoesPendentes.find(
+        (g) => g.tipo === "upsert",
+      )!;
+      await act(async () => {
+        upsertPendente.resolver({
+          data: null,
+          error: { message: "falhou" },
+        });
+      });
+      await flush();
+
+      expect(toast.error).toHaveBeenCalledWith("Erro ao salvar favorito");
+      expect(mundo.chamadasSelect.length).toBeGreaterThan(leiturasAntes);
+
+      // Remoção seguinte também falha: a releitura confirma o banco real.
+      const deletePendente = mundo.gravacoesPendentes.find(
+        (g) => g.tipo === "delete",
+      )!;
+      await act(async () => {
+        deletePendente.resolver({
+          data: null,
+          error: { message: "falhou" },
+        });
+      });
+      await flush();
+
+      expect(toast.error).toHaveBeenCalledWith("Erro ao remover favorito");
+      expect(ultimoCtx?.isFavorite(PROD_FALHA_UUID)).toBe(false);
+    });
+
+    it("remoção falha relê do banco e reconcilia a lista real", async () => {
+      mundo.usuario = { id: CONTA_FALHA_REMOVER };
+      const chave = `${CONTA_FALHA_REMOVER}|${PROD_FALHA_UUID}`;
+      mundo.linhas.add(chave);
+      mundo.segurarDeleteDe.add(chave);
+
+      await renderizar();
+      await flush();
+      expect(ultimoCtx?.isFavorite(PROD_FALHA_UUID)).toBe(true);
+
+      // Outro aparelho já removeu no banco; tela ainda mostra marcado.
+      mundo.linhas.delete(chave);
+      const leiturasAntes = mundo.chamadasSelect.length;
+
+      await act(async () => {
+        ultimoCtx!.toggleFavorite(pUuid);
+      });
+      const deletePendente = mundo.gravacoesPendentes.find(
+        (g) => g.tipo === "delete",
+      )!;
+      await act(async () => {
+        deletePendente.resolver({
+          data: null,
+          error: { message: "falhou" },
+        });
+      });
+      await flush();
+
+      expect(toast.error).toHaveBeenCalledWith("Erro ao remover favorito");
+      expect(mundo.chamadasSelect.length).toBeGreaterThan(leiturasAntes);
+      expect(ultimoCtx?.isFavorite(PROD_FALHA_UUID)).toBe(false);
     });
   });
 });

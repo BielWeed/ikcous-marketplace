@@ -313,7 +313,8 @@ module.exports = [
     // Fixture local 763,49 kB; teto 766 kB com 2,51 kB de margem. Regra do dono: o teto sobe.
     // 11/12/2026 (1.5.298: datas na virada do ano e loja em manutencao): 766 -> 770 kB.
     // Fixture local 765,99 kB; teto 770 kB com 4,01 kB de margem. Regra do dono: o teto sobe.
-    limit: "770 kB",
+    // 12/12/2026 (1.5.313): 770 -> 775 kB (lotes de carrinho, busca e login somam alguns kB; subo antes para o teste do CI nao ficar escondido por um build vermelho). Regra do dono: o teto sobe.
+    limit: "775 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -563,7 +564,8 @@ module.exports = [
     // 10/12/2026 (1.5.291): 662 -> 665 kB (fixture 662,15 kB). Regra do dono: o teto sobe.
     // 10/12/2026 (1.5.296): 665 -> 668 kB (fixture 664,91 kB). Regra do dono: o teto sobe.
     // 12/12/2026 (1.5.312): 668 -> 674 kB (o CI mediu 669,98 kB, 1,98 kB acima; as telas de "nao encontrado", o aviso de pagamento e o texto da pergunta de finalizar somaram; subo 6 kB com folga para os lotes seguintes). Depois dos lotes 353-358 e da nota completa o CI mediu 675,04 kB: 674 -> 682 kB (7 kB de folga para o lote 359 e a nota da proxima versao). Regra do dono: o teto sobe.
-    limit: "682 kB",
+    // 12/12/2026 (1.5.313): 682 -> 688 kB (lotes de Vitrines, financeiro e foto no painel; subo antes pelo mesmo motivo). Regra do dono: o teto sobe.
+    limit: "688 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

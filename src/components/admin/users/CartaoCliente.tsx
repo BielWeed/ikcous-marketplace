@@ -64,7 +64,7 @@ function IdentidadeCliente({
               ),
             )}
           >
-            {primeiraLetra(customer.full_name, 2, "CX")}
+            {primeiraLetra(nomeOuReserva(customer.full_name, ""), 2, "CX")}
           </AvatarFallback>
         </Avatar>
         {customer.is_push_subscribed && (

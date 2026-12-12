@@ -202,4 +202,50 @@ describe("AdminCouponsView — Desconto Médio só dos cupons ativos", () => {
     expect(textoDaTela()).not.toContain("Nenhum cupom percentual ativo");
     expect(textoDaTela()).toMatch(/10%\s*OFF/);
   });
+
+  it("cupom com valor <= 0 ou NaN fica Inativo e fora da média", async () => {
+    mockCoupons = [
+      cupom({
+        id: "11111111-1111-4111-8111-111111111111",
+        code: "ATIVO20",
+        value: 20,
+      }),
+      cupom({
+        id: "22222222-2222-4222-8222-222222222222",
+        code: "LEGADOZERO",
+        value: 0,
+      }),
+      cupom({
+        id: "33333333-3333-4333-8333-333333333333",
+        code: "NEGATIVO",
+        value: -5,
+      }),
+      cupom({
+        id: "44444444-4444-4444-8444-444444444444",
+        code: "NAONUM",
+        value: Number.NaN,
+      }),
+    ];
+    await abrirTela();
+    expect(descontoMedio()).toBe("20%");
+    expect(textoDaTela()).toMatch(/Cupons Ativos\s*1\b/);
+    const cardZero = hospedeiro
+      .querySelector('[aria-label="Copiar código LEGADOZERO"]')
+      ?.closest(".group");
+    expect(cardZero?.textContent).toContain("Inativo");
+    expect(cardZero?.textContent).not.toContain("Ativo");
+  });
+
+  it("só cupom com valor zero: média é traço e ativos é 0", async () => {
+    mockCoupons = [
+      cupom({
+        id: "55555555-5555-4555-8555-555555555555",
+        code: "SOZERO",
+        value: 0,
+      }),
+    ];
+    await abrirTela();
+    expect(descontoMedio()).toBe("—");
+    expect(textoDaTela()).toMatch(/Cupons Ativos\s*0\b/);
+  });
 });

@@ -328,4 +328,27 @@ describe("push: reconferência e retry ao voltar foco ou internet (achado 1)", (
     expect(upsert).not.toHaveBeenCalled();
     expect(hospedeiro.querySelector("[data-aviso-push-parou]")).toBeNull();
   });
+
+  it("inscrição presente: negada mostra faixa, liberada some", async () => {
+    instalarNavegadorComPush("denied");
+    localStorage.setItem(CHAVE_DA_LOJISTA, "1");
+    const guardada = criarInscricao("https://push.exemplo/guardada");
+    inscricaoAtual = guardada;
+
+    await montarPainel("admin-orders");
+
+    const faixa = hospedeiro.querySelector("[data-aviso-push-parou]");
+    expect(faixa).not.toBeNull();
+    expect(faixa?.textContent).toContain("Avisos de pedido bloqueados");
+    expect(faixa?.textContent).not.toContain("Religar avisos");
+
+    vi.stubGlobal("Notification", { permission: "granted", requestPermission });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await assentar();
+
+    expect(hospedeiro.querySelector("[data-aviso-push-parou]")).toBeNull();
+    expect(guardada.unsubscribe).not.toHaveBeenCalled();
+  });
 });

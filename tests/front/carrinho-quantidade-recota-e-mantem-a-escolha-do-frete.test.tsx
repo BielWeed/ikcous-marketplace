@@ -66,6 +66,7 @@ vi.mock("sonner", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const CEP = "38500000";
+const ID_PRODUTO_2 = "33333333-3333-4333-8333-333333333303";
 
 const RETIRADA: ShippingOption = {
   id: "store-pickup",
@@ -326,18 +327,78 @@ describe("Carrinho — mudar a quantidade recota o frete e MANTÉM a escolha da 
     expect(atual.freteEscolhidoPelaCliente).toBe(false);
   });
 
-  it("controle: um PRODUTO novo no carrinho derruba a escolha da cliente, como antes", async () => {
-    await clicarOpcao("Retirada na loja");
+  it("controle: produto novo derruba entrega paga escolhida", async () => {
+    await clicarOpcao("Sedex");
     expect(atual.freteEscolhidoPelaCliente).toBe(true);
 
     await act(async () => {
-      atual.addToCart({ ...produto(), id: "p2", name: "Produto p2" }, 1);
+      atual.addToCart(
+        { ...produto(), id: ID_PRODUTO_2, name: "Produto p2" },
+        1,
+      );
     });
 
     expect(atual.cart).toHaveLength(2);
     expect(atual.freteEscolhidoPelaCliente).toBe(false);
-    // O carrinho novo pode ter passado por recotação e auto-escolhido a mais
-    // barata; o que NÃO pode sobrar é a retirada como "escolha da cliente".
-    expect(atual.selectedShippingOption?.id).not.toBe("store-pickup");
+    expect(atual.selectedShippingOption?.id).not.toBe("melhorenvio-sedex");
+  });
+
+  it("retirada escolhida sobrevive a produto novo e recota", async () => {
+    await clicarOpcao("Retirada na loja");
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+
+    const retiradaNova: ShippingOption = {
+      ...RETIRADA,
+      pickupAddress: "Rua Nova, 99",
+    };
+    listaPara = (q) => [retiradaNova, pac(q), sedex(q)];
+
+    await act(async () => {
+      atual.addToCart(
+        { ...produto(), id: ID_PRODUTO_2, name: "Produto p2" },
+        1,
+      );
+    });
+
+    expect(atual.cart).toHaveLength(2);
+    expect(atual.selectedShippingOption?.id).toBe("store-pickup");
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+    expect(atual.shippingCep).toBe("38500-000");
+
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+      await Promise.resolve();
+    });
+    await soltarRede();
+
+    expect(atual.selectedShippingOption).toBe(retiradaNova);
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+    expect(hospedeiro.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("sem retirada após item novo: cai na mais barata e avisa", async () => {
+    await clicarOpcao("Retirada na loja");
+    expect(atual.freteEscolhidoPelaCliente).toBe(true);
+
+    listaPara = (q) => [pac(q), sedex(q)];
+
+    await act(async () => {
+      atual.addToCart(
+        { ...produto(), id: ID_PRODUTO_2, name: "Produto p2" },
+        1,
+      );
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+      await Promise.resolve();
+    });
+    await soltarRede();
+
+    expect(atual.selectedShippingOption?.id).toBe("melhorenvio-pac");
+    expect(atual.freteEscolhidoPelaCliente).toBe(false);
+    expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toContain(
+      "A retirada não está mais disponível.",
+    );
   });
 });

@@ -123,7 +123,7 @@ export function mensagemMototaxi(order: Order, loja: string): string {
     // mototaxi precisa do nome dela (a ficha do painel ja mostra "Recebe: X").
     quemRecebe ? `Quem recebe: ${quemRecebe}` : "",
     `Telefone: ${c.whatsapp}`,
-    `Endereço: ${endereco}`,
+    `Endereço: ${endereco || "(sem endereço — confira com a cliente)"}`,
     [
       limpar(c.neighborhood),
       [c.city, c.state].map(limpar).filter(Boolean).join("/"),
@@ -135,7 +135,9 @@ export function mensagemMototaxi(order: Order, loja: string): string {
   ].filter(Boolean);
   const linhaDaNota = (nota: string) =>
     nota ? `Observações do pedido: ${nota}` : "";
-  const itens = order.items.map((i) => `${i.quantity}× ${limpar(i.name)}`);
+  const itens = order.items.map(
+    (i) => `${i.quantity}× ${limpar(i.name) || "Produto"}`,
+  );
   const linhaDaLoja = `Loja: ${limpar(loja)}`;
   const juntar = (...linhas: string[]) => linhas.filter(Boolean).join("\n");
   // Reserve o prefixo inteiro do link e o maior número brasileiro com DDI:

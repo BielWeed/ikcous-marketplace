@@ -310,5 +310,21 @@ describe.each(["compact", "detailed"] as const)(
 
       expect(lerEtiquetaDeStatus()).toBe("Oculto da loja");
     });
+
+    it("produto esgotado não ganha o selo 'Crítico'", async () => {
+      montarProduto({
+        id: "44444444-4444-4444-8444-444444444444",
+        isActive: true,
+        stock: 0,
+      });
+
+      await montar();
+
+      const badges = [
+        ...cartaoDoProduto().querySelectorAll('[data-slot="badge"]'),
+      ].map((el) => el.textContent);
+      expect(badges).toContain("Esgotado");
+      expect(badges).not.toContain("Crítico");
+    });
   },
 );

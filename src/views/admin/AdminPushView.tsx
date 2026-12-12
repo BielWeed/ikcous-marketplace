@@ -435,20 +435,30 @@ async function avisosDosCuponsCitados(
   }
   try {
     const filtro = filtroDosCodigosCitados(codigos);
-    let resposta = await supabase
-      .from("coupons")
-      .select(
-        "id, code, active, valid_until, usage_limit, usage_count, alcance",
-      )
-      .or(filtro);
+    let resposta = await comPrazo(
+      Promise.resolve(
+        supabase
+          .from("coupons")
+          .select(
+            "id, code, active, valid_until, usage_limit, usage_count, alcance",
+          )
+          .or(filtro),
+      ),
+      PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+    );
     if (
       resposta.error &&
       ["42703", "PGRST204"].includes(String(resposta.error.code))
     ) {
-      resposta = (await supabase
-        .from("coupons")
-        .select("id, code, active, valid_until, usage_limit, usage_count")
-        .or(filtro)) as typeof resposta;
+      resposta = (await comPrazo(
+        Promise.resolve(
+          supabase
+            .from("coupons")
+            .select("id, code, active, valid_until, usage_limit, usage_count")
+            .or(filtro),
+        ),
+        PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+      )) as typeof resposta;
     }
     if (resposta.error) throw resposta.error;
     const cupons = (resposta.data ?? []) as unknown as CupomDaLoja[];
@@ -461,12 +471,17 @@ async function avisosDosCuponsCitados(
       if (destinatarioId && cupom?.alcance === "exclusivo") {
         if (!cupom.id)
           throw new Error("Cupom sem identificador para conferir a lista");
-        const lista = await supabase
-          .from("cupom_clientes")
-          .select("user_id")
-          .eq("coupon_id", cupom.id)
-          .eq("user_id", destinatarioId)
-          .maybeSingle();
+        const lista = await comPrazo(
+          Promise.resolve(
+            supabase
+              .from("cupom_clientes")
+              .select("user_id")
+              .eq("coupon_id", cupom.id)
+              .eq("user_id", destinatarioId)
+              .maybeSingle(),
+          ),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+        );
         if (lista.error) throw lista.error;
         clienteNaListaDoCupom = lista.data !== null;
       }

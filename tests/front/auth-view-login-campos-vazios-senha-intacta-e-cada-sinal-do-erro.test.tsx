@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const login = vi.fn();
 const restaurarDestinoGoogle = vi.fn();
+let googleAtivo = false;
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -46,6 +47,16 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({ config: { storeCity: "Sao Paulo", storeState: "SP" } }),
+}));
+
+const DICA_GOOGLE =
+  "Se você criou a conta com o Google, use o botão do Google.";
+
+vi.mock("@/lib/google-login", () => ({
+  googleLigadoNestaLoja: () => Promise.resolve(googleAtivo),
+  navegadorInternoDaMeta: () => false,
+  mensagemComDicaGoogle: (mensagem: string) =>
+    googleAtivo ? `${mensagem} ${DICA_GOOGLE}` : mensagem,
 }));
 
 // @ts-expect-error flag interna do React, sem tipo público.
@@ -81,6 +92,7 @@ describe("AuthView — login: campos vazios, senha intacta e cada sinal do erro"
   beforeEach(() => {
     login.mockReset();
     restaurarDestinoGoogle.mockReset();
+    googleAtivo = false;
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
     hospedeiro = document.createElement("div");
@@ -238,6 +250,21 @@ describe("AuthView — login: campos vazios, senha intacta e cada sinal do erro"
 
       expect(alerta()?.textContent).toMatch(FRASE_GENERICA);
       expect(hospedeiro.textContent).not.toMatch(FRASE_CREDENCIAIS);
+    });
+
+    it("conta bloqueada não mostra a dica do Google", async () => {
+      googleAtivo = true;
+      login.mockResolvedValue({
+        success: false,
+        error: { status: 400, code: "user_banned", message: "User is banned" },
+      });
+      await abrir();
+      expect(botao("Continuar com Google")).toBeDefined();
+      await entrar("pessoa.ficticia@exemplo.com", "senha-ficticia-1");
+
+      expect(alerta()?.textContent).toMatch(FRASE_GENERICA);
+      expect(alerta()?.textContent).not.toMatch(/google/i);
+      expect(alerta()?.textContent).not.toMatch(FRASE_CREDENCIAIS);
     });
 
     it("credencial errada só pelo STATUS 400 (mensagem desconhecida)", async () => {

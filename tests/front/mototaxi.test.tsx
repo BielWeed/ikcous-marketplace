@@ -172,6 +172,25 @@ it("o endereço na mensagem sai sem controles invisíveis", () => {
     "Referência: portão azul",
   ]);
 });
+it("avisa na mensagem quando o endereço vier vazio ou só com espaços", () => {
+  const semEndereco = (address: string, number: string, complement?: string) =>
+    contato.mensagemMototaxi(
+      {
+        ...pedido,
+        id: "44444444-4444-4444-8444-444444444404",
+        customer: {
+          ...pedido.customer,
+          address,
+          number,
+          complement,
+        },
+      },
+      "Loja fictícia",
+    );
+  const esperado = "Endereço: (sem endereço — confira com a cliente)";
+  expect(semEndereco("", "", undefined).split("\n")).toContain(esperado);
+  expect(semEndereco("   ", "\t\n ", "  ").split("\n")).toContain(esperado);
+});
 it("referência e demais campos com quebra de linha viram uma linha só, sem forjar linha extra e mantendo Cobrar na entrega", () => {
   const msg = contato.mensagemMototaxi(
     {

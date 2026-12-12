@@ -142,9 +142,11 @@ function mensagemDaOrigem(origin: PushSubscribeErrorOrigin): string {
       return "Não conseguimos confirmar que sua inscrição foi salva. Tente novamente em instantes.";
     case "limite_de_aparelhos":
       // O banco recusa o 11º aparelho com aviso ligado (20261396000000);
-      // repetir não adianta. O app NÃO tem botão de desligar aviso: o que
-      // apaga a inscrição de um aparelho é o "Sair" da conta nele.
-      return "Você já tem 10 aparelhos recebendo avisos nesta conta. Toque em Sair num aparelho que você não usa mais e tente de novo.";
+      // repetir não adianta. A cliente já tem botão de desligar em
+      // `AvisosDoAparelhoDaCliente`, mas no painel (ou num aparelho antigo)
+      // o caminho direto é tocar em "Sair" nele; se o aparelho foi perdido,
+      // trocar a senha apaga as inscrições dos outros aparelhos.
+      return "Você já tem 10 aparelhos recebendo avisos nesta conta. Toque em Sair num aparelho que você não usa mais, ou troque a senha, e tente de novo.";
     case "sem_conta":
       // A checagem que gera esta origem roda ANTES de
       // `Notification.requestPermission()` — de propósito: se lançasse

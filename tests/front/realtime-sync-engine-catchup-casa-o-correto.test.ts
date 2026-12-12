@@ -171,7 +171,7 @@ describe("realtimeSyncEngine.catchUp — o casamento do resumo acha o correto, n
         id: "p2",
         name: "Produto 2",
         createdAt: "2026-08-01T00:00:00.000Z",
-        updatedAt: "2026-09-01T12:00:00.000Z",
+        updatedAt: "2026-08-01T00:00:00.000Z",
       },
     ];
     const vault = criarVault(locais);
@@ -222,5 +222,120 @@ describe("realtimeSyncEngine.catchUp — o casamento do resumo acha o correto, n
     expect(vault.putMany).not.toHaveBeenCalled();
     // O fantasma saiu do cofre.
     expect(vault.deleteById).toHaveBeenCalledWith("products", "fantasma");
+  });
+
+  it("diferença menor que 1 s aplica o detalhe do servidor", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const caixaDetalhe: { idsPedidos: string[] | null } = {
+      idsPedidos: null,
+    };
+    const resumo = [{ id, ultima_atualizacao: "2026-09-01T12:00:00.200Z" }];
+    const detalhes = [
+      {
+        id,
+        nome: "Camiseta",
+        preco_venda: 49.9,
+        estoque: 0,
+        created_at: "2026-08-01T00:00:00.000Z",
+        ultima_atualizacao: "2026-09-01T12:00:00.200Z",
+        product_variants: [],
+      },
+    ];
+    enfileirarCenario({ resumo, detalhes, caixaDetalhe });
+
+    const vault = criarVault([
+      {
+        id,
+        name: "Camiseta",
+        stock: 1,
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T12:00:00.000Z",
+      },
+    ]);
+
+    await RealtimeSyncEngine.catchUp(vault, false);
+
+    expect(caixaDetalhe.idsPedidos).toEqual([id]);
+    expect(vault.putMany).toHaveBeenCalledTimes(1);
+    const [, mapeados] = (vault.putMany as any).mock.calls[0];
+    expect(mapeados[0].stock).toBe(0);
+  });
+
+  it("carimbo do servidor menor que o local aplica o detalhe", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const caixaDetalhe: { idsPedidos: string[] | null } = {
+      idsPedidos: null,
+    };
+    const resumo = [{ id, ultima_atualizacao: "2026-09-01T11:59:59.500Z" }];
+    const detalhes = [
+      {
+        id,
+        nome: "Calça",
+        preco_venda: 89.9,
+        estoque: 0,
+        created_at: "2026-08-01T00:00:00.000Z",
+        ultima_atualizacao: "2026-09-01T11:59:59.500Z",
+        product_variants: [],
+      },
+    ];
+    enfileirarCenario({ resumo, detalhes, caixaDetalhe });
+
+    const vault = criarVault([
+      {
+        id,
+        name: "Calça",
+        stock: 1,
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T12:00:00.000Z",
+      },
+    ]);
+
+    await RealtimeSyncEngine.catchUp(vault, false);
+
+    expect(caixaDetalhe.idsPedidos).toEqual([id]);
+    expect(vault.putMany).toHaveBeenCalledTimes(1);
+    const [, mapeados] = (vault.putMany as any).mock.calls[0];
+    expect(mapeados[0].stock).toBe(0);
+  });
+
+  it("carimbo igual ou ausente no servidor não busca detalhe", async () => {
+    const idIgual = "33333333-3333-4333-8333-333333333333";
+    const idAusente = "44444444-4444-4444-8444-444444444444";
+    const idInvalido = "55555555-5555-4555-8555-555555555555";
+    const caixaDetalhe: { idsPedidos: string[] | null } = {
+      idsPedidos: null,
+    };
+    const resumo = [
+      { id: idIgual, ultima_atualizacao: "2026-09-01T12:00:00.000Z" },
+      { id: idAusente, ultima_atualizacao: null },
+      { id: idInvalido, ultima_atualizacao: "data-invalida" },
+    ];
+    enfileirarCenario({ resumo, detalhes: [], caixaDetalhe });
+
+    const vault = criarVault([
+      {
+        id: idIgual,
+        name: "Igual",
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T12:00:00.000Z",
+      },
+      {
+        id: idAusente,
+        name: "Ausente",
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T12:00:00.000Z",
+      },
+      {
+        id: idInvalido,
+        name: "Inválido",
+        createdAt: "2026-08-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T12:00:00.000Z",
+      },
+    ]);
+
+    await RealtimeSyncEngine.catchUp(vault, false);
+
+    expect(caixaDetalhe.idsPedidos).toBeNull();
+    expect(vault.putMany).not.toHaveBeenCalled();
   });
 });

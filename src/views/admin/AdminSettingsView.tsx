@@ -86,6 +86,10 @@ import {
   usePagamentoPeloApp,
 } from "@/lib/pagamento-pelo-app-no-painel";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
+import {
+  aguardarComPrazo,
+  erroDeConsultaSemResposta,
+} from "@/lib/prazo-da-requisicao";
 import { relerPagamentoPeloAppNoPainel } from "@/lib/reler-pagamento-pelo-app";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -218,6 +222,10 @@ const PALAVRAS_DA_CONEXAO = new Map<
   ],
 ]);
 
+// Prazo curto por tentativa do diagnóstico (4 tentativas em série com 200 ms
+// entre elas): rede pendurada não prende o botão "Testando…" para sempre.
+const PRAZO_DA_TENTATIVA_DO_DIAGNOSTICO_MS = 5_000;
+
 const ConnectionDiagnosticsSection = memo(
   function ConnectionDiagnosticsSection() {
     const [isOpen, setIsOpen] = useState(true);
@@ -235,10 +243,13 @@ const ConnectionDiagnosticsSection = memo(
       for (let i = 0; i < totalTests; i++) {
         const startTime = performance.now();
         try {
-          const { error } = await supabase
-            .from("vw_produtos_public")
-            .select("id")
-            .limit(1);
+          const { error } = await aguardarComPrazo(
+            Promise.resolve(
+              supabase.from("vw_produtos_public").select("id").limit(1),
+            ),
+            PRAZO_DA_TENTATIVA_DO_DIAGNOSTICO_MS,
+            () => erroDeConsultaSemResposta(),
+          );
 
           const endTime = performance.now();
           if (error) throw error;

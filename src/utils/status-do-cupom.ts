@@ -35,9 +35,22 @@ export interface CupomParaStatus {
   /** Teto de usos. Ausente, nulo ou 0 = sem limite (como no checkout). */
   usageLimit?: number | null;
   usageCount?: number | null;
+  /** Valor do desconto. Quando informado e <= 0 ou não numérico, o checkout
+   * recusa o cupom e ele não pode aparecer como "Ativo". */
+  value?: number | null;
 }
 
 export type RotuloDeCupom = "Ativo" | "Inativo" | "Expirado" | "Esgotado";
+
+/**
+ * O banco histórico ainda aceita `value <= 0`, mas o formulário e o checkout
+ * recusam qualquer valor que não seja número finito positivo.
+ */
+export function cupomTemValorInvalido(valor: unknown): boolean {
+  const numero =
+    typeof valor === "string" && valor.trim() !== "" ? Number(valor) : valor;
+  return typeof numero !== "number" || !Number.isFinite(numero) || numero <= 0;
+}
 
 /**
  * Um cupom sem `validUntil` nunca expira. Com `validUntil`, expira no
@@ -74,7 +87,8 @@ export function cupomEstaEsgotado(
  * outra leitura: um cupom desligado é "Inativo" mesmo se também estiver
  * vencido ou esgotado. Um cupom LIGADO e vencido vira "Expirado" (a data é a
  * primeira checagem do servidor); LIGADO, no prazo e com os usos no teto vira
- * "Esgotado".
+ * "Esgotado"; LIGADO, no prazo e dentro do teto mas com valor <= 0 ou não
+ * numérico (cupom legado recusado pelo checkout) vira "Inativo".
  */
 export function rotuloDoCupom(
   cupom: CupomParaStatus,
@@ -83,5 +97,6 @@ export function rotuloDoCupom(
   if (!cupom.active) return "Inativo";
   if (cupomEstaExpirado(cupom.validUntil, agora)) return "Expirado";
   if (cupomEstaEsgotado(cupom.usageLimit, cupom.usageCount)) return "Esgotado";
+  if ("value" in cupom && cupomTemValorInvalido(cupom.value)) return "Inativo";
   return "Ativo";
 }

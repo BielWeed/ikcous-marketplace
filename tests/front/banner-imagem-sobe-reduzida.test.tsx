@@ -187,8 +187,8 @@ describe("foto do banner sobe reduzida", () => {
     expect(enviado.type).toBe("image/jpeg");
     // retrato: o lado maior (altura) é que fica em 1600
     expect(canvasCriado).toEqual({ width: 1200, height: 1600 });
-    // o caminho gravado no Storage mantém a extensão do arquivo
-    expect(h.upload.mock.calls[0][0]).toMatch(/\.jpeg$/);
+    // o caminho gravado no Storage usa a extensão limpa derivada do tipo (jpeg -> jpg)
+    expect(h.upload.mock.calls[0][0]).toMatch(/\.jpg$/);
   });
 
   it("PNG grande continua PNG (a transparência do banner sobrevive)", async () => {

@@ -158,9 +158,17 @@ export function periodoDoAtalhoDoBanner(
   const ateSabado = (6 - diaDaSemana + 7) % 7;
   const jaEFimDeSemana = diaDaSemana === 6 || diaDaSemana === 0;
   const ateDomingo = diaDaSemana === 0 ? 0 : ateSabado + 1;
+  const fim = daLoja(ano, mes, dia + ateDomingo, 23, 59, 59);
+  if (jaEFimDeSemana && fim.getTime() <= inicio.getTime()) {
+    // Domingo 23:59:59 já passou: o próximo fim de semana começa no sábado.
+    return {
+      inicio: daLoja(ano, mes, dia + ateDomingo + 6),
+      fim: daLoja(ano, mes, dia + ateDomingo + 7, 23, 59, 59),
+    };
+  }
   return {
     inicio: jaEFimDeSemana ? inicio : daLoja(ano, mes, dia + ateSabado),
-    fim: daLoja(ano, mes, dia + ateDomingo, 23, 59, 59),
+    fim,
   };
 }
 

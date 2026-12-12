@@ -283,6 +283,40 @@ describe("useReviews.subscribeToReviews: nome, filtro e quem ouve", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it.each([undefined, ""] as const)(
+    "seguidora no produto acorda com aviso do painel (%s) do mesmo produto",
+    async (productIdDoAviso) => {
+      const produtoDaAba = "66666666-6666-4666-8666-666666666666";
+      const outroProduto = "77777777-7777-4777-8777-777777777777";
+      h.isLeader = false;
+      await montar(produtoDaAba);
+
+      const [ouvinte] = bc().ouvintes;
+
+      act(() =>
+        ouvinte({
+          data: {
+            type: "reviews_change",
+            productId: productIdDoAviso,
+            payload: { new: { product_id: outroProduto } },
+          },
+        }),
+      );
+      expect(aoMudar).not.toHaveBeenCalled();
+
+      act(() =>
+        ouvinte({
+          data: {
+            type: "reviews_change",
+            productId: productIdDoAviso,
+            payload: { new: { product_id: produtoDaAba } },
+          },
+        }),
+      );
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("aba seguidora no painel acorda com o aviso de QUALQUER produto, mas não com outro tipo de aviso", async () => {
     h.isLeader = false;
     await montar(undefined);

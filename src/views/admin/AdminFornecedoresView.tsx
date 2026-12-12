@@ -32,6 +32,7 @@ import {
   useFornecedores,
 } from "@/hooks/useFornecedores";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   type DadosDoFornecedor,
   type Fornecedor,
@@ -83,6 +84,11 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
   const [soFavoritos, setSoFavoritos] = useState(false);
   const [folha, setFolha] = useState<Folha | null>(null);
   const [paraExcluir, setParaExcluir] = useState<Fornecedor | null>(null);
+  useVoltarFechaAFolha(
+    active && paraExcluir !== null,
+    () => setParaExcluir(null),
+    true,
+  );
   // Uma gravação desta folha estourou o prazo (pode ter sido salva): fechar relê a lista.
   const releAoFechar = useRef(false);
 

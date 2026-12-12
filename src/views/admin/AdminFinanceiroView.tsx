@@ -31,7 +31,10 @@ import { AbaDre } from "@/components/admin/financeiro/AbaDre";
 import { AbaExtrato } from "@/components/admin/financeiro/AbaExtrato";
 import { AbaPrevistos } from "@/components/admin/financeiro/AbaPrevistos";
 import { AbaVisao } from "@/components/admin/financeiro/AbaVisao";
-import { FolhaFinanceira } from "@/components/admin/financeiro/FolhaFinanceira";
+import {
+  ContextoDeOrigemDaFolha,
+  FolhaFinanceira,
+} from "@/components/admin/financeiro/FolhaFinanceira";
 import {
   CategoriaFolha,
   ContaFolha,
@@ -221,7 +224,14 @@ export function AdminFinanceiroView({
   // temos uma entrada de histórico empurrada e ainda não devolvida;
   // `aoDevolver` é o que espera essa devolução (ir para o pedido).
   const abertaRef = useRef(false);
+  const ativoRef = useRef(ativo);
+  const botaoNovoLancamentoRef = useRef<HTMLButtonElement>(null);
+  const origemDaFolhaRef = useRef<HTMLElement | null>(null);
+  const origemFoiNovoLancamentoRef = useRef(false);
   const entradaDaFolha = useRef(false);
+  useEffect(() => {
+    ativoRef.current = ativo;
+  }, [ativo]);
   const aoDevolver = useRef<(() => void) | null>(null);
   const relogioDaEntrada = useRef(0);
   const relogioDoDepois = useRef(0);
@@ -298,6 +308,20 @@ export function AdminFinanceiroView({
   const abrirFolha = useCallback(
     (nova: FolhaDoFinanceiro) => {
       if (folhaEmEnvio.current) return;
+      if (!abertaRef.current) {
+        const elementoAtivo = document.activeElement;
+        if (elementoAtivo && elementoAtivo === botaoNovoLancamentoRef.current) {
+          origemFoiNovoLancamentoRef.current = true;
+          origemDaFolhaRef.current = null;
+        } else {
+          origemFoiNovoLancamentoRef.current = false;
+          origemDaFolhaRef.current =
+            elementoAtivo instanceof HTMLElement &&
+            elementoAtivo !== document.body
+              ? elementoAtivo
+              : null;
+        }
+      }
       abertaRef.current = true;
       mostrarPergunta(false);
       sujoRef.current = false;
@@ -310,6 +334,19 @@ export function AdminFinanceiroView({
     },
     [mostrarPergunta],
   );
+  const resolverOrigemDaFolha = useCallback((): HTMLElement | null => {
+    if (abertaRef.current || !ativoRef.current) return null;
+    const usarBotaoNovo = origemFoiNovoLancamentoRef.current;
+    const origem = origemDaFolhaRef.current;
+    origemFoiNovoLancamentoRef.current = false;
+    origemDaFolhaRef.current = null;
+    if (usarBotaoNovo) {
+      return botaoNovoLancamentoRef.current?.isConnected
+        ? botaoNovoLancamentoRef.current
+        : null;
+    }
+    return origem?.isConnected ? origem : null;
+  }, []);
   const aoMudarEnviando = useCallback(
     (enviando: boolean) => {
       if (geracaoDaFolha.current === numeroDaFolha) {
@@ -410,6 +447,8 @@ export function AdminFinanceiroView({
   );
   const abrirPedido = useCallback(
     (pedidoId: string) => {
+      origemFoiNovoLancamentoRef.current = false;
+      origemDaFolhaRef.current = null;
       const ir = () => onNavigate("admin-orders", pedidoId);
       // Com a entrada da folha ainda no histórico, devolve ela ANTES de ir para
       // o pedido; senão ela ficaria embaixo e o Voltar do pedido pararia nela.
@@ -925,6 +964,7 @@ export function AdminFinanceiroView({
               </Tabs>
               {ativo && !folha && aba !== "caixa" ? (
                 <button
+                  ref={botaoNovoLancamentoRef}
                   type="button"
                   onClick={() => novoLancamento()}
                   aria-label="Novo lançamento"
@@ -941,11 +981,13 @@ export function AdminFinanceiroView({
               ) : null}
             </div>
 
-            <ContextoDoDescarte.Provider value={descarteDaFolha}>
-              <RascunhosBufferizados.Provider value={informarRascunho}>
-                <div key={numeroDaFolha}>{renderizarFolha()}</div>
-              </RascunhosBufferizados.Provider>
-            </ContextoDoDescarte.Provider>
+            <ContextoDeOrigemDaFolha.Provider value={resolverOrigemDaFolha}>
+              <ContextoDoDescarte.Provider value={descarteDaFolha}>
+                <RascunhosBufferizados.Provider value={informarRascunho}>
+                  <div key={numeroDaFolha}>{renderizarFolha()}</div>
+                </RascunhosBufferizados.Provider>
+              </ContextoDoDescarte.Provider>
+            </ContextoDeOrigemDaFolha.Provider>
           </div>
         </ContextoConfirmacaoFinanceira.Provider>
       </ContextoValoresOcultos.Provider>

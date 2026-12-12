@@ -13,8 +13,8 @@
 // 2. A permissão só era lida uma vez por montagem: quem bloqueou, liberou nas
 //    configurações do aparelho e voltou ao app (ainda aberto) continuava com
 //    `permission === "denied"` e sem o convite. Agora relê ao voltar o foco.
-// 3. A frase do limite de 10 aparelhos mandava "desativar em um deles", mas o
-//    app não tem botão de desativar aviso; o que existe é o "Sair".
+// 3. A frase do limite de 10 aparelhos oferece "Sair" num aparelho antigo ou
+//    trocar a senha (caso o aparelho tenha sido perdido).
 //
 // Mesmo andaime de push-hook-sem-service-worker.test.tsx.
 import { act, useEffect } from "react";
@@ -335,7 +335,7 @@ describe("usePushNotifications — prazo do serviço, permissão ao voltar e fra
 
   // ---- 3. frase do limite de 10 aparelhos -------------------------------------
 
-  it("limite de 10 aparelhos: a frase manda fazer o que EXISTE (Sair), não um 'desativar' que o app não tem", async () => {
+  it("limite de 10 aparelhos: oferece Sair ou trocar a senha", async () => {
     instalarNotification("default");
     requestPermission.mockResolvedValue("granted");
     const subscricaoFalsa = {
@@ -376,5 +376,6 @@ describe("usePushNotifications — prazo do serviço, permissão ao voltar e fra
     expect(frase).toContain("10 aparelhos");
     expect(frase).not.toMatch(/desativ/i);
     expect(frase).toContain("Sair");
+    expect(frase).toContain("ou troque a senha");
   });
 });

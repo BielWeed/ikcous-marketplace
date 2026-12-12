@@ -1403,13 +1403,21 @@ export const RealtimeSyncEngine = {
             const localTime = new Date(
               localProd.updatedAt || localProd.createdAt,
             ).getTime();
-            const serverTime = new Date(
-              serverProd.ultima_atualizacao ||
-                serverProd.created_at ||
-                localProd.createdAt,
-            ).getTime();
-            if (serverTime > localTime + 1000) {
-              // 1s grace window
+            const serverRaw =
+              serverProd.ultima_atualizacao || serverProd.created_at;
+            const serverTime = serverRaw
+              ? new Date(serverRaw).getTime()
+              : Number.NaN;
+            // Os dois carimbos vêm da mesma coluna `ultima_atualizacao` do
+            // banco (gravada por gatilho com `now()` = início da transação):
+            // não há diferença de relógio a tolerar, e numa disputa pela última
+            // unidade a 2ª compra pode ficar a < 1 s da 1ª ou até com carimbo
+            // menor. Carimbo ausente ou inválido continua ignorado como antes.
+            if (
+              Number.isFinite(serverTime) &&
+              Number.isFinite(localTime) &&
+              serverTime !== localTime
+            ) {
               outOfDateIds.push(serverProd.id);
             }
           }

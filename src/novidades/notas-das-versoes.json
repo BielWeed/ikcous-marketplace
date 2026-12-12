@@ -1,4 +1,24 @@
 {
+  "1.5.313": {
+    "titulo": "Cupom, retirada, avisos e telas mais firmes",
+    "novidades": [],
+    "correcoes": [
+      "Na loja, quando a sessão vence no meio de um pagamento com cartão ou PIX, o app não diz mais \"Pedido não encontrado\": explica o que houve e leva para entrar de novo.",
+      "No checkout, ao voltar para o carrinho o cupom e os itens continuam; ao voltar para a aba ou quando a internet volta, o cupom é conferido de novo, e um cupom colado do WhatsApp com caracteres invisíveis é aceito.",
+      "A escolha de \"Retirar na loja\" não some mais quando a pessoa muda o carrinho; se a loja deixar de oferecer retirada, o app avisa. A mensagem do mototáxi sem endereço sai com um aviso, e não em branco.",
+      "A sacola de quem não entrou na conta é lida de novo quando a internet volta, e o estoque que ficou velho na tela, no catálogo e no balcão é corrigido.",
+      "No celular, o botão Voltar com um aviso aberto fecha só o aviso, em Vitrines, Banners, Fornecedores, ficha do cliente e formulário de produto.",
+      "No painel, a foto HEIC enviada no produto trava o Salvar enquanto converte, e o arquivo SVG ou com extensão estranha é recusado com aviso em vez de falhar no envio.",
+      "Dados fora do comum não quebram a lista: cupom com valor zero aparece como inativo, produto sem custo não mostra margem errada, nome invisível e item sem nome ganham texto de reserva.",
+      "O estorno confirmado por fora, os pedidos cancelados e o diagnóstico de conexão deixam de ficar esperando para sempre quando a internet fica pendurada.",
+      "O atalho \"Fim de Semana\" do banner funciona também no último segundo do domingo, e a programação de um banner tem o interruptor no lugar certo.",
+      "Favoritos e avaliações não somem nem viram erro ao voltar para a aba, e a contagem de avaliações segue a lista que foi lida.",
+      "No login, a conta bloqueada não mostra mais a dica de entrar com o Google, e o campo de e-mail mostra o endereço inteiro ao passar o dedo.",
+      "No Financeiro, a data da baixa e os prazos que vencem à meia-noite seguem o dia de Brasília; Enter salva o fornecedor e o cadastro fiscal, e o foco volta ao botão que abriu cada folha.",
+      "O aviso de pedidos bloqueados aparece também quando a permissão foi tirada com o aparelho ainda cadastrado, e o limite de 10 aparelhos com avisos explica que trocar a senha libera os antigos."
+    ],
+    "melhorias": []
+  },
   "1.5.312": {
     "titulo": "Menos erro de telefone, cupom, frete e confirmação",
     "novidades": [],

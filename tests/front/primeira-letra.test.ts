@@ -32,4 +32,11 @@ describe("primeiraLetra — a inicial do nome sem cortar emoji ao meio", () => {
     expect(() => encodeURIComponent(resultado)).not.toThrow();
     expect(resultado).toBe("🎁");
   });
+
+  it("nome só com caracteres invisíveis devolve o texto reserva", () => {
+    expect(primeiraLetra("\u200B", 2, "CX")).toBe("CX");
+    expect(primeiraLetra("\u3164", 2, "CX")).toBe("CX");
+    expect(primeiraLetra("\u2800", 1, "?")).toBe("?");
+    expect(primeiraLetra(" \u200B \u3164 ", 2, "CX")).toBe("CX");
+  });
 });

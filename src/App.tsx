@@ -1019,6 +1019,10 @@ const AppContent = () => {
     // formulário descartado) — consome a entrada de guarda com um Voltar.
     viaPopstate?: boolean;
   } | null>(null);
+  const avisoDeSaidaAbertoRef = useRef(false);
+  useLayoutEffect(() => {
+    avisoDeSaidaAbertoRef.current = pendingNavigation !== null;
+  }, [pendingNavigation]);
 
   // Quantas vezes "Descartar e Sair" foi confirmado por tela. As abas do painel
   // ficam montadas por baixo (AdminArea), então só desligar a guarda deixava o
@@ -1033,7 +1037,10 @@ const AppContent = () => {
   const setPublicacaoDeProdutoEmAndamento = useCallback((pendente: boolean) => {
     setPublicacaoEmAndamento(pendente);
     // O aviso pede só para esperar, não deixa uma saída agendada.
-    if (!pendente) setPendingNavigation(null);
+    if (!pendente) {
+      avisoDeSaidaAbertoRef.current = false;
+      setPendingNavigation(null);
+    }
   }, []);
 
   const painelAdminMontado =
@@ -1075,6 +1082,7 @@ const AppContent = () => {
     setIsAdminDirty(false);
     setPublicacaoEmAndamento(false);
     setRascunhoDePedidoPendente(false);
+    avisoDeSaidaAbertoRef.current = false;
     setPendingNavigation(null);
     bloquearSaidaDoFormularioRef.current = false;
   }, [painelAdminMontado, user?.id]);
@@ -1522,6 +1530,7 @@ const AppContent = () => {
       }
 
       if (bloquearSaidaDoFormularioRef.current && !bypassDirtyCheck) {
+        avisoDeSaidaAbertoRef.current = true;
         setPendingNavigation({ view, id, category: categoriaDestino });
         return;
       }
@@ -3546,6 +3555,13 @@ const AppContent = () => {
             currentViewRef.current,
             selectedProductIdRef.current,
           );
+          // Com o aviso já aberto, um novo Voltar equivale a "Permanecer":
+          // fecha o diálogo sem sobrescrever o destino pendente.
+          if (avisoDeSaidaAbertoRef.current) {
+            avisoDeSaidaAbertoRef.current = false;
+            setPendingNavigation(null);
+            return;
+          }
 
           const targetState = e.state;
           let targetView: View = "home";
@@ -3554,6 +3570,7 @@ const AppContent = () => {
             targetView = targetState.view;
             targetId = targetState.id;
           }
+          avisoDeSaidaAbertoRef.current = true;
           setPendingNavigation({
             view: targetView,
             id: targetId,
@@ -4961,7 +4978,12 @@ const AppContent = () => {
 
       <AlertDialog
         open={!!pendingNavigation}
-        onOpenChange={(open) => !open && setPendingNavigation(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            avisoDeSaidaAbertoRef.current = false;
+            setPendingNavigation(null);
+          }
+        }}
       >
         {/* Camada 130, a das perguntas do painel: no z-50 padrão o aviso abria
             ATRÁS de uma folha aberta (FolhaDoPainel, z-100), invisível. */}
@@ -5041,6 +5063,7 @@ const AppContent = () => {
                         : undefined,
                     );
                   }
+                  avisoDeSaidaAbertoRef.current = false;
                   setPendingNavigation(null);
                 }}
                 className="rounded-xl bg-red-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-black hover:bg-red-600"

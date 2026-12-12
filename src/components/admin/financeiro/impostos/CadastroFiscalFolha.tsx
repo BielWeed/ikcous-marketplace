@@ -196,6 +196,7 @@ export function CadastroFiscalFolha({
   aoSemResposta,
 }: CadastroFiscalFolhaProps) {
   const ids = useId();
+  const idDoFormulario = `${ids}-formulario`;
   const idDaRazao = `${ids}-razao`;
   const idDoAviso = `${ids}-aviso`;
   const permitido = situacao === "sou_o_dono";
@@ -315,7 +316,8 @@ export function CadastroFiscalFolha({
               </div>
             ) : null}
             <button
-              type="button"
+              type="submit"
+              form={idDoFormulario}
               disabled={enviando}
               aria-disabled={salvarTravado ? true : undefined}
               aria-describedby={
@@ -325,7 +327,6 @@ export function CadastroFiscalFolha({
                     ? idDoAviso
                     : undefined
               }
-              onClick={() => void salvar()}
               className={cn(
                 CLASSE_BOTAO_PRIMARIO,
                 "aria-disabled:cursor-not-allowed aria-disabled:bg-admin-hover aria-disabled:text-zinc-400",
@@ -337,6 +338,7 @@ export function CadastroFiscalFolha({
         }
       >
         <form
+          id={idDoFormulario}
           noValidate
           onSubmit={(evento) => {
             evento.preventDefault();
