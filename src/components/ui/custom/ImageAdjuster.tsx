@@ -975,6 +975,7 @@ export function ImageAdjuster({
   // disparava um segundo recorte e um segundo envio (arquivo órfão no
   // armazenamento). Um ref (e não estado) fecha a janela no mesmo instante.
   const cropEmAndamento = useRef(false);
+  const [salvandoRecorte, setSalvandoRecorte] = useState(false);
   // Cada saída invalida o recorte anterior, mesmo se o editor reabrir
   // antes de o canvas terminar.
   const geracaoDoRecorteRef = useRef(0);
@@ -1029,6 +1030,7 @@ export function ImageAdjuster({
     if (!isOpen || !imageRef.current || loading) return;
     if (cropEmAndamento.current) return;
     cropEmAndamento.current = true;
+    setSalvandoRecorte(true);
     const geracao = geracaoDoRecorteRef.current;
 
     try {
@@ -1185,6 +1187,7 @@ export function ImageAdjuster({
       toast.error("Erro ao recortar a imagem. Tente novamente.");
     } finally {
       cropEmAndamento.current = false;
+      setSalvandoRecorte(false);
     }
   };
 
@@ -1956,10 +1959,10 @@ export function ImageAdjuster({
               type="button"
               onClick={handleCrop}
               data-slot="ajuste-salvar"
-              disabled={isSubmitting || loading || loadError}
+              disabled={isSubmitting || salvandoRecorte || loading || loadError}
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-[10px] font-black uppercase tracking-widest text-emerald-950 shadow-lg shadow-emerald-500/10 transition-all hover:bg-emerald-400 hover:shadow-emerald-500/20 active:scale-95 disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none sm:flex-none"
             >
-              {isSubmitting ? (
+              {isSubmitting || salvandoRecorte ? (
                 <>
                   <span className="size-4 animate-spin rounded-full border-2 border-emerald-950/30 border-t-emerald-950" />
                   Salvando...

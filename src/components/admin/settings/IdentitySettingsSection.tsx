@@ -9,6 +9,7 @@ import {
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import type { IdentityAsset, IdentityAssetRole } from "@/lib/storeIdentity";
 import {
+  APP_ICON_ROLES,
   type IdentityDraftFields,
   papeisSaoLogo,
 } from "@/lib/storeIdentityDraft";
@@ -63,6 +64,26 @@ const advanced: readonly [IdentityAssetRole, string, string][] = [
   ["maskable_512", "Ícone do Android (recortado)", "PNG, 512 × 512"],
   ["og", "Arte de compartilhamento", "PNG, 1200 × 630"],
 ];
+const ACCEPT_TODOS =
+  "image/png,image/jpeg,image/webp,image/svg+xml,image/vnd.microsoft.icon,.ico";
+const ACCEPT_LOGO = "image/png,image/jpeg,image/webp,image/svg+xml";
+const ACCEPT_ICONE_ABA =
+  "image/png,image/svg+xml,image/vnd.microsoft.icon,.ico";
+
+function acceptDoAlvo(target: IdentityUploadTarget): string {
+  if (target.kind === "app-icons") return "image/png";
+  if (target.kind !== "asset") return ACCEPT_TODOS;
+  if (papeisSaoLogo(target.roles)) return ACCEPT_LOGO;
+  if (target.roles.includes("favicon")) return ACCEPT_ICONE_ABA;
+  if (
+    target.roles.includes("og") ||
+    APP_ICON_ROLES.some((role) => target.roles.includes(role))
+  ) {
+    return "image/png";
+  }
+  return ACCEPT_TODOS;
+}
+
 function url(origin: string, asset: IdentityAsset) {
   return `${origin}/storage/v1/object/public/branding/${asset.path}`;
 }
@@ -153,12 +174,7 @@ export function IdentitySettingsSection({
         id={`identity-upload-${encodeURIComponent(label)}`}
         className="h-11"
         type="file"
-        accept={
-          target.kind === "app-icons" ||
-          (target.kind === "asset" && target.roles.includes("og"))
-            ? "image/png"
-            : "image/png,image/jpeg,image/webp,image/svg+xml,image/vnd.microsoft.icon,.ico"
-        }
+        accept={acceptDoAlvo(target)}
         disabled={
           editor.locked ||
           (target.kind === "source-add" && draft.assets.originals.length === 8)

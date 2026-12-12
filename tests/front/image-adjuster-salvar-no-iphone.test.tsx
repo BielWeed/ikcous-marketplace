@@ -113,6 +113,10 @@ const botao = (nome: string) =>
   [...document.body.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === nome,
   );
+const botaoSalvar = () =>
+  document.body.querySelector<HTMLButtonElement>(
+    'button[data-slot="ajuste-salvar"]',
+  );
 
 async function abrir(onConfirm: (b: Blob) => Promise<void>) {
   await act(async () => {
@@ -140,7 +144,7 @@ async function escolherPreset(nome: string) {
 
 async function salvar(vezes = 1) {
   await act(async () => {
-    for (let i = 0; i < vezes; i++) botao("Salvar Ajuste")!.click();
+    for (let i = 0; i < vezes; i++) botaoSalvar()!.click();
     await esperar();
   });
 }

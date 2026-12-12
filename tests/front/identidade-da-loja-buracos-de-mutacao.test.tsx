@@ -3,7 +3,8 @@
 // Buracos achados por caça de mutação em IdentitySettingsSection (a seção de
 // imagens da marca da loja). O editor (hook) é um dublê: aqui se prova o que
 // a TELA decide sobre as imagens:
-//  - que tipos de arquivo cada envio aceita (ícone e compartilhamento só PNG);
+//  - que tipos de arquivo cada envio aceita por papel (logo sem ICO, ícone da
+//    aba sem JPEG/WebP, ícones individuais e compartilhamento só PNG);
 //  - o limite de oito fontes guardadas, para adicionar e para guardar;
 //  - sempre sobra ao menos uma fonte (retirar trava na última);
 //  - "Usar também na abertura" leva o cabeçalho e a abertura juntos.
@@ -129,27 +130,32 @@ function enviar(rotulo: string, nome = "arquivo.png") {
 
 describe("IdentitySettingsSection (buracos de mutação)", () => {
   describe("tipos de arquivo aceitos", () => {
+    const LOGO = "image/png,image/jpeg,image/webp,image/svg+xml";
+    const ICONE_ABA = "image/png,image/svg+xml,image/vnd.microsoft.icon,.ico";
+    const TODOS =
+      "image/png,image/jpeg,image/webp,image/svg+xml,image/vnd.microsoft.icon,.ico";
+
     it.each([
-      ["TROCAR ÍCONE DO APLICATIVO", true],
-      ["TROCAR COMPARTILHAMENTO", true],
-      ["TROCAR ARTE DE COMPARTILHAMENTO", true],
-      ["TROCAR CABEÇALHO", false],
-      ["TROCAR ABERTURA", false],
-      ["TROCAR ÍCONE DA ABA DO NAVEGADOR", false],
-      ["ADICIONAR FONTE", false],
-    ])("%s aceita só PNG? %s", async (rotulo, soPng) => {
+      ["TROCAR ÍCONE DO APLICATIVO", "image/png"],
+      ["TROCAR COMPARTILHAMENTO", "image/png"],
+      ["TROCAR ARTE DE COMPARTILHAMENTO", "image/png"],
+      ["TROCAR ÍCONE DO IPHONE", "image/png"],
+      ["TROCAR ÍCONE PEQUENO (192 × 192)", "image/png"],
+      ["TROCAR ÍCONE GRANDE (512 × 512)", "image/png"],
+      ["TROCAR ÍCONE DO ANDROID (RECORTADO)", "image/png"],
+      ["TROCAR CABEÇALHO", LOGO],
+      ["TROCAR ABERTURA", LOGO],
+      ["TROCAR ÍCONE DA ABA DO NAVEGADOR", ICONE_ABA],
+      ["SUBSTITUIR FONTE 1", TODOS],
+      ["ADICIONAR FONTE", TODOS],
+    ])("%s aceita %s", async (rotulo, esperado) => {
       await montar();
       // O rótulo vem em maiúsculas só pelo CSS: o texto do DOM é o original.
       const original = Array.from(host.querySelectorAll("label")).find(
         (l) => l.textContent?.toUpperCase() === rotulo,
       )?.textContent as string;
       const accept = campoDeArquivo(original).getAttribute("accept");
-      if (soPng) expect(accept).toBe("image/png");
-      else {
-        expect(accept).toContain("image/svg+xml");
-        expect(accept).toContain("image/jpeg");
-        expect(accept).toContain(".ico");
-      }
+      expect(accept).toBe(esperado);
     });
   });
 
