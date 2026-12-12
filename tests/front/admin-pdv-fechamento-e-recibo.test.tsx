@@ -91,6 +91,24 @@ function digitarInput(id: string, valor: string): void {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function digitarTecla(id: string, tecla: string): void {
+  const el = document.getElementById(id) as HTMLInputElement;
+  const valor = el.value + tecla;
+  const setter = Object.getOwnPropertyDescriptor(
+    globalThis.HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  setter.call(el, valor);
+  el.setSelectionRange(valor.length, valor.length);
+  el.dispatchEvent(
+    new InputEvent("input", {
+      bubbles: true,
+      inputType: "insertText",
+      data: tecla,
+    }),
+  );
+}
+
 function reciboDeExemplo(
   parcial: Partial<ReciboDaVendaRegistrada> = {},
 ): ReciboDaVendaRegistrada {
@@ -216,6 +234,89 @@ describe("FechamentoDaVenda (C3.2)", () => {
     ) as HTMLButtonElement;
     expect(botao.disabled).toBe(true);
     expect(hospedeiro.textContent).toContain("Informe o motivo do desconto.");
+  });
+
+  it('caso 2b — digitar "10,5" no desconto aplica R$ 10,50', async () => {
+    const aoRegistrarVenda = vi.fn().mockResolvedValue(undefined);
+    await act(async () => {
+      raiz.render(
+        <HospedeiroDoFechamento
+          itensIniciais={[ITEM]}
+          pagamentoInicial="cash"
+          aoRegistrarVenda={aoRegistrarVenda}
+        />,
+      );
+    });
+    await avancar();
+
+    const campo = document.getElementById(
+      "desconto-da-venda",
+    ) as HTMLInputElement;
+    await act(async () => {
+      campo.focus();
+    });
+    for (const tecla of "10,5") {
+      await act(async () => {
+        digitarTecla("desconto-da-venda", tecla);
+      });
+    }
+    await act(async () => {
+      campo.blur();
+    });
+    await avancar(300);
+
+    expect(campo.value).toBe("10,50");
+    expect(hospedeiro.textContent).toContain("- R$ 10,50");
+    expect(hospedeiro.textContent).toContain("R$ 69,30");
+  });
+
+  it('caso 2c — desconto ilegível ("10,555") não deixa registrar', async () => {
+    const aoRegistrarVenda = vi.fn().mockResolvedValue(undefined);
+    await act(async () => {
+      raiz.render(
+        <HospedeiroDoFechamento
+          itensIniciais={[ITEM]}
+          pagamentoInicial="cash"
+          aoRegistrarVenda={aoRegistrarVenda}
+        />,
+      );
+    });
+    await avancar();
+
+    const campo = document.getElementById(
+      "desconto-da-venda",
+    ) as HTMLInputElement;
+    await act(async () => {
+      campo.focus();
+    });
+    for (const tecla of "10,555") {
+      await act(async () => {
+        digitarTecla("desconto-da-venda", tecla);
+      });
+    }
+    await act(async () => {
+      campo.blur();
+    });
+    await avancar(300);
+
+    const botao = localizarBotaoPorTexto(
+      hospedeiro,
+      "Registrar venda",
+    ) as HTMLButtonElement;
+    expect(campo.value).toBe("10,555");
+    expect(hospedeiro.textContent).toContain("Valor inválido. Ex.: 10,50");
+    expect(botao.disabled).toBe(true);
+    await act(async () => {
+      botao.click();
+    });
+    expect(aoRegistrarVenda).not.toHaveBeenCalled();
+
+    await act(async () => {
+      digitarInput("desconto-da-venda", "");
+    });
+    await avancar(300);
+    expect(hospedeiro.textContent).not.toContain("Valor inválido");
+    expect(botao.disabled).toBe(false);
   });
 
   it("caso 3 — desconto maior que o subtotal é recusado com a frase em português", async () => {
