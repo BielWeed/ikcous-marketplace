@@ -1,4 +1,12 @@
 {
+  "1.5.311": {
+    "titulo": "App mais firme logo depois de uma atualização",
+    "novidades": [],
+    "correcoes": [
+      "Na loja, quem está com o app aberto quando sai uma versão nova deixa de ver a mensagem \"Não conseguimos carregar esta tela\" ao abrir uma parte que ainda não tinha aberto. A proteção começa a valer na atualização seguinte a esta."
+    ],
+    "melhorias": []
+  },
   "1.5.310": {
     "titulo": "Extrato, fichas e favoritos mais certos",
     "novidades": [],

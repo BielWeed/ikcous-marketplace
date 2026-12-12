@@ -608,12 +608,102 @@ async function repararPrecache(urls: string[]): Promise<void> {
   }
 }
 
+const CAMINHO_MARCADOR_CACHE_ATIVO = "/__ikcous/cache-ativo.json";
+
+function urlMarcadorCacheAtivo(): string {
+  return new URL(CAMINHO_MARCADOR_CACHE_ATIVO, sw.location.origin).href;
+}
+
+/**
+ * Lê qual `app-cache-*` estava ativo antes desta ativação. Fica na gaveta
+ * `ikcous-identidade` (pequena e preservada entre versões) para não depender
+ * da ordem de `caches.keys()`: um install que falhou pode deixar um cache
+ * parcial mais novo que o ativo. Nunca rejeita.
+ */
+async function lerCacheAtivoAnterior(): Promise<string | null> {
+  try {
+    const cache = await caches.open(IDENTIDADE_CACHE_NAME);
+    const resposta = await cache.match(urlMarcadorCacheAtivo());
+    if (!resposta) return null;
+    const dados = (await resposta.json()) as { cacheName?: unknown } | null;
+    if (
+      dados &&
+      typeof dados === "object" &&
+      typeof dados.cacheName === "string" &&
+      dados.cacheName.startsWith("app-cache-")
+    ) {
+      return dados.cacheName;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Grava qual `app-cache-*` assumiu nesta ativação. Nunca rejeita. */
+async function gravarCacheAtivo(nomeCache: string): Promise<void> {
+  try {
+    const cache = await caches.open(IDENTIDADE_CACHE_NAME);
+    await cache.put(
+      urlMarcadorCacheAtivo(),
+      new Response(JSON.stringify({ cacheName: nomeCache }), {
+        headers: { "content-type": "application/json; charset=utf-8" },
+      }),
+    );
+  } catch (e) {
+    console.warn("[SW] Falha ao gravar o marcador de cache ativo:", e);
+  }
+}
+
+/**
+ * Remove do cache da versão anterior tudo o que NÃO está em `/assets/`
+ * (páginas, `/`, `/index.html`, `/offline.html` etc.) para que nenhuma
+ * navegação saia dele. Devolve `false` em caso de falha para que o chamador
+ * apague o cache inteiro (falha segura contra HTML velho).
+ */
+async function podarCacheAnteriorParaAssets(
+  nomeCache: string,
+): Promise<boolean> {
+  try {
+    const cache = await caches.open(nomeCache);
+    const chaves = await cache.keys();
+    for (const chave of chaves) {
+      let manter = false;
+      try {
+        const url = new URL(chave.url, sw.location.origin);
+        manter =
+          url.origin === sw.location.origin &&
+          temHashNoNome(url.pathname) &&
+          url.pathname.length > "/assets/".length;
+      } catch {
+        manter = false;
+      }
+      if (manter) {
+        const guardada = await cache.match(chave);
+        if (ehHtml(guardada)) manter = false;
+      }
+      if (!manter) {
+        await cache.delete(chave, { ignoreVary: true });
+      }
+    }
+    return true;
+  } catch (e) {
+    console.warn(`[SW] Falha ao podar o cache anterior ${nomeCache}:`, e);
+    return false;
+  }
+}
+
 /**
  * Deleta os caches de versões anteriores — SÓ se o desta versão está inteiro.
  * O `install` já falha quando o download não completa, mas o navegador pode
  * despejar o cache entre o `install` e o `activate` (o service worker novo
  * pode esperar dias). Com o cache novo incompleto, o antigo é a única cópia
  * do app que funciona offline e fica onde está.
+ *
+ * Mantém o cache da versão ativa anterior (N-1) por uma geração, podado só
+ * para `/assets/`, para que telas abertas com recarga adiada ainda carreguem
+ * seus chunks lazy sem 404.
+ * Peso: o app ocupa uma versão de `/assets/` a mais no aparelho.
  */
 async function purgarCachesAntigos(): Promise<void> {
   // Na 1ª instalação só o núcleo precisa estar inteiro: reparar a lista toda
@@ -636,9 +726,21 @@ async function purgarCachesAntigos(): Promise<void> {
   // `caches.match`, deixaria o app preso na versão velha.
   await guardarPaginaInicialComFicha(lista);
   const cacheNames = await caches.keys();
+  const anteriorMarcado = await lerCacheAtivoAnterior();
+  let cacheAnteriorGuardado: string | null = null;
+  if (
+    anteriorMarcado &&
+    anteriorMarcado !== CACHE_NAME &&
+    anteriorMarcado.startsWith("app-cache-") &&
+    cacheNames.includes(anteriorMarcado) &&
+    (await podarCacheAnteriorParaAssets(anteriorMarcado))
+  ) {
+    cacheAnteriorGuardado = anteriorMarcado;
+  }
   const cachesToDelete = cacheNames.filter(
     (name) =>
       name !== CACHE_NAME &&
+      name !== cacheAnteriorGuardado &&
       name !== IMAGE_CACHE_NAME &&
       name !== IDENTIDADE_CACHE_NAME,
   );
@@ -648,6 +750,7 @@ async function purgarCachesAntigos(): Promise<void> {
       return caches.delete(name);
     }),
   );
+  await gravarCacheAtivo(CACHE_NAME);
 }
 
 sw.addEventListener("activate", (event: any) => {
