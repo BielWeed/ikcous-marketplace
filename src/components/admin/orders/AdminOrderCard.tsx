@@ -273,11 +273,16 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       : `${itens[0].name}${itens.length > 1 ? ` + ${itens.length - 1} ${itens.length === 2 ? "item" : "itens"}` : ""}`;
   const canceladoComPagamento =
     order.status === "cancelled" &&
-    PAGAMENTOS_RECEBIDOS.has(order.paymentStatus);
+    PAGAMENTOS_RECEBIDOS.has(order.paymentStatus) &&
+    !pedidoSemValorAPagar(order);
   const canceladoSemPagamento =
     order.status === "cancelled" && !canceladoComPagamento;
+  // Pagamento online devolve-se pela ficha (estorno); o recebido na entrega ou
+  // no balcão não tem devolução pelo app: a lojista combina com o cliente.
   const aviso = canceladoComPagamento
-    ? "Pago e cancelado — devolva o valor pela ficha."
+    ? order.paymentMethod === "online"
+      ? "Pago e cancelado — devolva o valor pela ficha."
+      : "Pago e cancelado — combine a devolução do valor com o cliente."
     : order.status === "cancelled"
       ? "Pedido cancelado"
       : order.paymentStatus === "pago_apos_expirar"

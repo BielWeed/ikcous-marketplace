@@ -123,7 +123,9 @@ describe("Cartão do pedido — cancelado com pagamento recebido avisa devoluç�
         const aviso = faixa();
         expect(aviso, "faixa de aviso do cartão").not.toBeNull();
         expect(aviso?.textContent?.trim()).toBe(
-          "Pago e cancelado — devolva o valor pela ficha.",
+          paymentStatus === "recebido_na_entrega"
+            ? "Pago e cancelado — combine a devolução do valor com o cliente."
+            : "Pago e cancelado — devolva o valor pela ficha.",
         );
         expect(aviso?.className).toContain("text-amber-400");
         expect(aviso?.className).not.toContain("text-red-400");
