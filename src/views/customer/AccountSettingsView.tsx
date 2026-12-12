@@ -23,8 +23,10 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { passkeyLigadoNestaLoja } from "@/lib/passkey-login";
 import { supabase } from "@/lib/supabase";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   digitosDoTelefoneDoCampo,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   MENSAGEM_SENHA_LONGA,
@@ -623,7 +625,7 @@ export function AccountSettingsView() {
 
   // WhatsApp inválido: marca o campo, mostra a frase embaixo e foca nele (como
   // o Nome acima), além do toast. Limpa assim que a pessoa volta a digitar.
-  const [whatsappErro, setWhatsappErro] = useState(false);
+  const [whatsappErro, setWhatsappErro] = useState<string | null>(null);
 
   const [passwordData, setPasswordData] = useState({
     newPassword: "",
@@ -896,7 +898,7 @@ export function AccountSettingsView() {
         digitosWhatsapp.length !== 11 ||
         !celularBrasileiroCompleto(digitosWhatsapp)
       ) {
-        setWhatsappErro(true);
+        setWhatsappErro(MENSAGEM_WHATSAPP_INVALIDO);
         toast.error("WhatsApp inválido", {
           description: MENSAGEM_WHATSAPP_INVALIDO,
         });
@@ -904,7 +906,7 @@ export function AccountSettingsView() {
         return;
       }
     }
-    setWhatsappErro(false);
+    setWhatsappErro(null);
 
     // CPF é OPCIONAL: campo vazio nunca bloqueia. Preenchido e inválido
     // marca erro NO CAMPO — mesma régua (`cpfValido`) do cadastro e do
@@ -1502,8 +1504,12 @@ export function AccountSettingsView() {
                       value={profileData.phone}
                       disabled={profileLoadState !== "loaded"}
                       onChange={(e) => {
+                        if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+                          setWhatsappErro(MENSAGEM_TELEFONE_ESTRANGEIRO);
+                          return;
+                        }
                         setWhatsappEditado(true);
-                        if (whatsappErro) setWhatsappErro(false);
+                        if (whatsappErro) setWhatsappErro(null);
                         setProfileData((p) => ({
                           ...p,
                           phone: mascararWhatsappDaConta(
@@ -1512,7 +1518,7 @@ export function AccountSettingsView() {
                           ),
                         }));
                       }}
-                      aria-invalid={whatsappErro}
+                      aria-invalid={whatsappErro !== null}
                       aria-describedby={whatsappErro ? "phone-erro" : undefined}
                       className={CAMPO}
                       placeholder="(00) 00000-0000"
@@ -1522,7 +1528,7 @@ export function AccountSettingsView() {
                         id="phone-erro"
                         className="text-xs font-semibold text-red-600 dark:text-red-400"
                       >
-                        {MENSAGEM_WHATSAPP_INVALIDO}
+                        {whatsappErro}
                       </p>
                     )}
                   </div>

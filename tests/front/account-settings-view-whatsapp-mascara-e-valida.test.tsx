@@ -334,20 +334,23 @@ describe("AccountSettingsView — WhatsApp usa máscara e validação de src/uti
   it("CONTA-09: colar número com mais de 11 dígitos (que não é o +55 do Brasil) NÃO mascara nem trunca — mostra o texto cru", async () => {
     await montarComPerfilCarregado();
 
-    digitar("phone", "+44 20 7946 0958");
+    // Número com "+" de outro país agora é recusado na própria entrada
+    // (account-settings-whatsapp-recusa-pais-estrangeiro.test.tsx); aqui vale
+    // a colagem de 12+ dígitos sem "+" estrangeiro.
+    digitar("phone", "44 20 7946 0958");
 
     const telefone = document.getElementById("phone") as HTMLInputElement;
     // Nunca o número fabricado pelo truncamento. (Desde o item da conta que
     // limpa o +55 como o checkout, "+55 34 99999-8888" vira (34) 99999-8888;
     // aqui vale o que NÃO é +55 do Brasil e continua grande demais.)
-    expect(telefone.value).toBe("+44 20 7946 0958");
+    expect(telefone.value).toBe("44 20 7946 0958");
   });
 
   it("CONTA-09: salvar depois de colar número com mais de 11 dígitos é recusado — nunca grava o número fabricado", async () => {
     await montarComPerfilCarregado();
     const { toast } = await import("sonner");
 
-    digitar("phone", "+44 20 7946 0958");
+    digitar("phone", "44 20 7946 0958");
 
     const botaoSalvar = localizarBotaoPorTexto("Salvar alterações")!;
     await act(async () => {

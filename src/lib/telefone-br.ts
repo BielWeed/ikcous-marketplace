@@ -230,3 +230,29 @@ export function mascaraTelefoneDoCadastro(
     ? corte
     : numbers;
 }
+
+/** Mensagem exibida nos campos da cliente quando o número começa com DDI de outro país. */
+export const MENSAGEM_TELEFONE_ESTRANGEIRO =
+  "Número de outro país ainda não é aceito. Para o Brasil, use só DDD + número.";
+
+/**
+ * Diz se o texto digitado/colado no campo de WhatsApp traz código de outro país:
+ * começa com "+" (ignorando espaços iniciais) e não começa com "+55" — mesma
+ * lógica do caixa (`linkWhatsappDoClienteDoBalcao`). Os prefixos em digitação
+ * ("+" e "+5") ficam de fora para permitir digitar "+55…" tecla a tecla.
+ */
+export function telefoneEstrangeiroNaEntrada(
+  valor: string | null | undefined,
+): boolean {
+  // Marcas invisiveis de direcao (U+200E/200F/202A-202E/2066-2069) e BOM vem
+  // coladas junto do numero copiado de contatos/WhatsApp; sem tira-las o "+51"
+  // deixava de ser o comeco do texto e o numero passava para a mascara.
+  const texto = (valor ?? "").replace(
+    /^[\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/,
+    "",
+  );
+  if (!texto.startsWith("+")) return false;
+  if (texto.startsWith("+55")) return false;
+  if (/^\+5?$/.test(texto.trim())) return false;
+  return true;
+}

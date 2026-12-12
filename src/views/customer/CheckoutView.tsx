@@ -245,10 +245,12 @@ import {
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   limparTelefoneBrasileiro,
   mascaraWhatsappBr,
   mensagemDeWhatsappIncompleto,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   AVISO_ENDERECO_DA_RETIRADA,
@@ -1737,8 +1739,12 @@ export function CheckoutViewDaConta({
   >(() => new Set());
   const [tentouAvancar, setTentouAvancar] = useState(false);
   const [editandoUf, setEditandoUf] = useState(false);
+  const [whatsappEstrangeiroErro, setWhatsappEstrangeiroErro] = useState(false);
   const erroDoCampo = (campo: keyof CheckoutFormValues) => {
     if (campo === "state" && editandoUf) return undefined;
+    if (campo === "whatsapp" && whatsappEstrangeiroErro) {
+      return { message: MENSAGEM_TELEFONE_ESTRANGEIRO };
+    }
     const erro = form.getFieldState(campo, form.formState).error;
     return erro && (tentouAvancar || camposSaidos.has(campo))
       ? erro
@@ -8956,11 +8962,18 @@ export function CheckoutViewDaConta({
                           type="tel"
                           autoComplete="tel"
                           value={field.value}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+                              setWhatsappEstrangeiroErro(true);
+                              return;
+                            }
+                            if (whatsappEstrangeiroErro) {
+                              setWhatsappEstrangeiroErro(false);
+                            }
                             field.onChange(
                               formatWhatsApp(e.target.value, field.value),
-                            )
-                          }
+                            );
+                          }}
                           ref={field.ref}
                           placeholder="(00) 00000-0000"
                           aria-invalid={

@@ -25,9 +25,11 @@ import {
   passkeyLigadoNestaLoja,
 } from "@/lib/passkey-login";
 import {
+  MENSAGEM_TELEFONE_ESTRANGEIRO,
   celularBrasileiroCompleto,
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
+  telefoneEstrangeiroNaEntrada,
 } from "@/lib/telefone-br";
 import {
   MENSAGEM_SENHA_LONGA,
@@ -533,7 +535,12 @@ export function AuthView({
   } = useEsperaDoReenvio(60, emailDoReenvio);
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (telefoneEstrangeiroNaEntrada(e.target.value)) {
+      setWhatsappErro(MENSAGEM_TELEFONE_ESTRANGEIRO);
+      return;
+    }
     setPhone(mascaraTelefoneDoCadastro(e.target.value, phone));
+    if (whatsappErro) setWhatsappErro(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1462,7 +1469,6 @@ export function AuthView({
                           value={phone}
                           onChange={(e) => {
                             handlePhoneChange(e);
-                            if (whatsappErro) setWhatsappErro(null);
                             if (loginError) setLoginError(null);
                           }}
                           aria-invalid={whatsappErro !== null}
