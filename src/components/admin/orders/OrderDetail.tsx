@@ -2854,9 +2854,12 @@ export const OrderDetail = memo(function OrderDetail({
       // Só o salvamento vigente pode alterar a ficha.
       if (!vigente()) return;
       if (error) throw error;
-      // Zero linhas pode ser conflito ou sessão sem permissão. Relê o salvo,
-      // mas nunca troca o rascunho nem comemora uma gravação que não ocorreu.
+      // Zero linhas pode ser conflito, sessão sem permissão ou repetição de um
+      // envio que já chegou ao servidor (resposta anterior perdida). Relê o
+      // salvo: se já bate com o enviado, conclui como sucesso; caso contrário,
+      // mantém o rascunho e avisa sem comemorar uma gravação que não ocorreu.
       if (!data?.length) {
+        let jaSalvoNoServidor = false;
         let mensagem = MENSAGEM_RASTREIO_NAO_GRAVADO;
         try {
           const atual = await aguardarComPrazo(
@@ -2873,19 +2876,26 @@ export const OrderDetail = memo(function OrderDetail({
           if (!vigente()) return;
           if (!atual.error && atual.data) {
             const salvo = atual.data.tracking_code ?? "";
-            setLocalTrackingCode(salvo);
-            onTrackingSaved?.(pedidoId, salvo);
-            if (salvo !== localTrackingCode) {
-              mensagem =
-                "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido. Confira antes de salvar de novo.";
+            if (normalizarCodigoDeRastreio(salvo) === codigo) {
+              jaSalvoNoServidor = true;
+            } else {
+              setLocalTrackingCode(salvo);
+              onTrackingSaved?.(pedidoId, salvo);
+              if (salvo !== localTrackingCode) {
+                mensagem =
+                  "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido. Confira antes de salvar de novo.";
+              }
             }
           }
         } catch {
           // Sem leitura confiável, mantém o aviso de gravação não confirmada.
         }
-        if (vigente()) toast.error(mensagem);
-        return;
+        if (!jaSalvoNoServidor) {
+          if (vigente()) toast.error(mensagem);
+          return;
+        }
       }
+      codigoDeForaRetidoRef.current = null;
       setLocalTrackingCode(codigo);
       setTrackingValue(codigo);
       setIsEditingTracking(false);
@@ -3079,7 +3089,9 @@ export const OrderDetail = memo(function OrderDetail({
       if (ehConsultaSemResposta(err)) {
         // Sem resposta: a anotação pode ter sido gravada. NUNCA dizer que não
         // foi; a frase manda conferir. A resposta tardia é descartada; a
-        // releitura só troca o texto SALVO, nunca o rascunho.
+        // releitura só troca o texto SALVO, nunca o rascunho, e só atualiza o
+        // carimbo se o texto relido for igual ao enviado (evita conflito falso
+        // sem jamais calar uma edição feita em outro aparelho).
         toast.error(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA);
         void (async () => {
           try {
@@ -3088,7 +3100,12 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
-            if (vigente()) setLocalNotes(gravada.note);
+            if (vigente()) {
+              setLocalNotes(gravada.note);
+              if (gravada.note === note) {
+                versoesDasNotas.set(pedidoId, gravada.updatedAt);
+              }
+            }
           } catch {
             // Releitura em silêncio: a frase acima já mandou conferir.
           }
