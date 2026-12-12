@@ -36,8 +36,8 @@ export interface QuantidadeDaBusca {
 export interface MemoriaDosFiltros {
   iniciais?: FiltrosDaBusca;
   aoMudar?: (filtros: FiltrosDaBusca) => void;
-  /** O termo que o App guardou. Vale desde o primeiro desenho (e já entra no
-   * debounce), para a lista não aparecer inteira por 300 ms ao voltar. */
+  /** O termo que o App guardou. Vale desde o primeiro desenho, para a lista
+   * não aparecer inteira por um instante ao voltar. */
   termoInicial?: string;
 }
 
@@ -86,8 +86,8 @@ export function useSearch(
     aoMudarRef.current?.({ category, minPrice, maxPrice, sort });
   }, [category, minPrice, maxPrice, sort]);
 
-  // Debounce inputs to avoid excessive re-filtering
-  const debouncedQuery = useDebounce(query, 300);
+  // O termo NÃO espera aqui: o campo da SearchView já espera 300 ms antes de
+  // chamar `setQuery`. Só a faixa de preço (digitada direto no campo) espera.
   const debouncedMinPrice = useDebounce(minPrice, 500);
   const debouncedMaxPrice = useDebounce(maxPrice, 500);
 
@@ -95,15 +95,13 @@ export function useSearch(
     // Com termo e a ordenação no padrão, vale a RELEVÂNCIA -- a mesma pontuação
     // da caixinha do topo e da Home --, e a data só desempata. Sem termo não há
     // o que pontuar e vale "mais novos primeiro".
-    const pontuar = debouncedQuery.trim()
-      ? pontuadorDaBusca(debouncedQuery)
-      : null;
+    const pontuar = query.trim() ? pontuadorDaBusca(query) : null;
     const pontos = new Map<string, number>();
     return products
       .filter((product) => {
         // Palavra por palavra, em qualquer ordem, ignorando acento e plural
         // simples: a MESMA regra do catalogo (BUSCA-010, #20).
-        const matchesQuery = produtoCombinaComBusca(product, debouncedQuery);
+        const matchesQuery = produtoCombinaComBusca(product, query);
         const matchesCategory =
           category === "Todas" ||
           product.category.toLowerCase().trim() ===
@@ -162,14 +160,7 @@ export function useSearch(
             return 0;
         }
       });
-  }, [
-    products,
-    debouncedQuery,
-    category,
-    debouncedMinPrice,
-    debouncedMaxPrice,
-    sort,
-  ]);
+  }, [products, query, category, debouncedMinPrice, debouncedMaxPrice, sort]);
 
   return {
     query,

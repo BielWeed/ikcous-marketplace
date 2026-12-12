@@ -144,7 +144,7 @@ describe("useSearch — categoria com espaço nas pontas, teto zero e termo", ()
     expect(api.totalResults).toBe(1);
   });
 
-  it("mudar a categoria com o termo ainda no debounce NÃO adianta o termo", () => {
+  it("o termo e a categoria valem juntos, na hora: o atraso de 300 ms é do campo da tela, não do gancho", () => {
     montar({
       produtos: [
         produto("a", "Bolsa Grande", 50),
@@ -155,13 +155,10 @@ describe("useSearch — categoria com espaço nas pontas, teto zero e termo", ()
     act(() => {
       api.setQuery("camisa");
     });
+    // Nenhum timer avançou: o gancho já filtra pelo termo que recebeu.
+    expect(ids()).toEqual(["b"]);
     act(() => {
       api.setCategory("Roupas");
-    });
-    // Os 300 ms do termo ainda não passaram: a categoria vale, o termo não.
-    expect(ids().sort()).toEqual(["a", "b"]);
-    act(() => {
-      vi.advanceTimersByTime(300);
     });
     expect(ids()).toEqual(["b"]);
   });
