@@ -17,9 +17,7 @@ import {
   type DadosDoCartaoDoBrick,
   PagamentoComCartao,
 } from "@/components/checkout/PagamentoComCartao";
-import {
-  ESPERAS_DA_CONFIRMACAO_MS,
-} from "@/components/checkout/confirmacao-do-cartao";
+import { ESPERAS_DA_CONFIRMACAO_MS } from "@/components/checkout/confirmacao-do-cartao";
 import { supabase } from "@/lib/supabase";
 
 const { criarPagamento } = vi.hoisted(() => ({ criarPagamento: vi.fn() }));

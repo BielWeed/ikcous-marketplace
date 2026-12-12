@@ -328,8 +328,11 @@ describe("Favoritos — prazo da rede", () => {
       expect(toast.error).toHaveBeenCalledWith(
         remover ? "Erro ao remover favorito" : "Erro ao salvar favorito",
       );
-      expect(mundo.leituras).toHaveLength(3); // A fila liberou a releitura.
+      // A fila liberou a releitura; na remoção que falhou a tela também
+      // relê a lista da conta para o coração voltar ao que o servidor tem.
+      expect(mundo.leituras).toHaveLength(remover ? 4 : 3);
       await responderLeitura(2);
+      if (remover) await responderLeitura(3);
       conferirCaneca(remover);
       await tocarCoracao();
       expect(mundo.gravacoes).toHaveLength(2); // A próxima escrita não ficou presa.

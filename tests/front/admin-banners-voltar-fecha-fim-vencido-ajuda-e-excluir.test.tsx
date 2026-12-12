@@ -207,7 +207,9 @@ describe("AdminBannersView — Voltar fecha Banner já terminou, ajuda e Excluir
     await abrirNovoBannerPelaBarra();
     await escolherImagemPropria();
 
-    const entrada = document.getElementById("banner-upload") as HTMLInputElement;
+    const entrada = document.getElementById(
+      "banner-upload",
+    ) as HTMLInputElement;
     Object.defineProperty(entrada, "files", {
       value: [new File(["x"], "foto.jpg", { type: "image/jpeg" })],
       configurable: true,

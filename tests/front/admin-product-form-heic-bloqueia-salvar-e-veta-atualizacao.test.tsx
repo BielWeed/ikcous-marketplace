@@ -212,7 +212,9 @@ describe("AdminProductFormView — conversão HEIC trava Salvar e ativa operaç�
       expect(mocks.uploadProductImages).not.toHaveBeenCalled();
       expect(botaoSalvar()?.disabled).toBe(true);
       expect(haOperacaoSensivel()).toBe(true);
-      expect(motivosDeOperacaoSensivel()).toEqual(["upload-de-foto-do-produto"]);
+      expect(motivosDeOperacaoSensivel()).toEqual([
+        "upload-de-foto-do-produto",
+      ]);
 
       // Mesmo um submit direto no formulário (ex.: Enter) não grava sem a foto.
       const form = hospedeiro.querySelector("form");

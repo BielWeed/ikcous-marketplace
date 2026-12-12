@@ -14,12 +14,9 @@ describe("extensaoDaFoto", () => {
     ["animacao", "image/gif", "gif"],
     ["nova", "image/avif", "avif"],
     ["sem-ponto", "IMAGE/PNG; charset=utf-8", "png"],
-  ])(
-    "deriva a extensão do tipo: (%s, '%s') -> %s",
-    (nome, tipo, esperada) => {
-      expect(extensaoDaFoto(arq(nome, tipo))).toBe(esperada);
-    },
-  );
+  ])("deriva a extensão do tipo: (%s, '%s') -> %s", (nome, tipo, esperada) => {
+    expect(extensaoDaFoto(arq(nome, tipo))).toBe(esperada);
+  });
 
   it.each([
     ["foto.PNG", "", "png"],
