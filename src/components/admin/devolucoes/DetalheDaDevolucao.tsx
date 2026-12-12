@@ -172,6 +172,13 @@ export function DetalheDaDevolucao({
   const deProdutoExcluido = useItensDeProdutoExcluido(itensDaFicha);
 
   const whatsapp = linkWhatsappDoCliente(detalhe?.pedido?.whatsapp);
+  const assuntoWhatsapp = detalhe?.tipo === "troca" ? "troca" : "devolução";
+  const textoWhatsapp = detalhe
+    ? `Olá! Sobre a sua ${assuntoWhatsapp} ${detalhe.protocolo}:`
+    : "";
+  const linkWhatsapp = whatsapp
+    ? `${whatsapp}?text=${encodeURIComponent(textoWhatsapp)}`
+    : null;
   const dentroDoPrazo = detalhe?.prazo_ate
     ? pedidoDentroDoPrazo(detalhe.created_at, detalhe.prazo_ate)
     : null;
@@ -343,9 +350,9 @@ export function DetalheDaDevolucao({
                   Pedido #{numeroDoPedido(detalhe.order_id)}
                   <ChevronRight aria-hidden="true" className="size-4" />
                 </button>
-                {whatsapp && (
+                {linkWhatsapp && (
                   <a
-                    href={`${whatsapp}?text=${encodeURIComponent(`Olá! Sobre a sua devolução ${detalhe.protocolo}:`)}`}
+                    href={linkWhatsapp}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(BOTAO_SECUNDARIO, "text-emerald-300")}
