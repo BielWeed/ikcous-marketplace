@@ -36,6 +36,7 @@ export function QuantitySelector({
           ? "size-11 shrink-0"
           : "w-8 h-8 xs:w-9 xs:h-9";
   const iconSize = size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5 xs:w-4 xs:h-4";
+  const pillDisplaySize = quantity >= 100 ? "h-11 w-8" : "h-11 w-6";
 
   const handleDecrease = () => {
     if (quantity > 1) {
@@ -100,7 +101,7 @@ export function QuantitySelector({
           sem tocar no visual. */}
       <div
         aria-live="polite"
-        className={`relative flex items-center justify-center overflow-hidden ${size === "folha" ? "h-12 w-7" : size === "pill" ? "h-11 w-6" : size === "sm" ? "h-7 w-8" : "h-8 w-10 xs:h-9 xs:w-12"}`}
+        className={`relative flex items-center justify-center overflow-hidden ${size === "folha" ? "h-12 w-7" : size === "pill" ? pillDisplaySize : size === "sm" ? "h-7 w-8" : "h-8 w-10 xs:h-9 xs:w-12"}`}
       >
         {size === "folha" || reduzirMovimento ? (
           <span

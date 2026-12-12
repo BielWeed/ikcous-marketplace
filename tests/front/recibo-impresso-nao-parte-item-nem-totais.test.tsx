@@ -97,7 +97,9 @@ describe("recibo impresso — não parte item nem fechamento entre folhas", () =
       "mx-auto hidden max-w-[80mm] border border-gray-200 bg-white p-8 font-mono text-sm text-black [overflow-wrap:anywhere]",
     );
     for (const item of itens) {
-      expect(classesDeTela(item.parentElement!)).toBe("flex justify-between");
+      expect(classesDeTela(item.parentElement!)).toBe(
+        "flex justify-between gap-2",
+      );
     }
     expect(classesDeTela(totais)).toBe(
       "mb-4 border-t border-dashed border-black pt-4",

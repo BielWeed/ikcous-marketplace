@@ -266,7 +266,15 @@ describe("AdminBannersView — envio preserva edição posterior", () => {
       await abrirMaisOpcoes();
       await titulo("Título B", descarregar);
       const chave = "admin_banner_form_draft:lojista-1";
-      localStorage.setItem(chave, "rascunho pendente");
+      localStorage.setItem(
+        chave,
+        JSON.stringify({
+          formData: { ...bannerPublicado, title: "Título B" },
+          base: bannerPublicado,
+          editingBannerId: bannerPublicado.id,
+          savedAt: new Date().toISOString(),
+        }),
+      );
       await act(async () => concluir());
       expect(
         (document.getElementById("banner-title") as HTMLInputElement).value,

@@ -190,7 +190,7 @@ export const OrderReceipt = memo(function OrderReceipt({
               return (
                 <div
                   key={i}
-                  className="flex justify-between print:break-inside-avoid"
+                  className="flex justify-between gap-2 print:break-inside-avoid"
                 >
                   <span className="min-w-0 flex-1 break-words">
                     {item.quantity}x {item.name?.trim() || "Produto"}
