@@ -109,12 +109,12 @@ async function drenar() {
   });
 }
 
-function responder(porRpc: Record<string, unknown>) {
+function responder(porRpc: Map<string, unknown>) {
   rpc.mockImplementation((nome: string) => {
     if (nome === "devolucao_detalhe") {
       return Promise.resolve({ data: detalhe(), error: null });
     }
-    if (nome in porRpc) return Promise.resolve(porRpc[nome]);
+    if (porRpc.has(nome)) return Promise.resolve(porRpc.get(nome));
     return Promise.resolve({ data: null, error: null });
   });
 }
@@ -137,9 +137,11 @@ afterEach(() => {
 
 describe("devolução concluída limpa o cache dos números do painel", () => {
   it("concluir com sucesso limpa o cache uma vez", async () => {
-    responder({
-      admin_devolucao_concluir: { data: CONCLUSAO_MANUAL, error: null },
-    });
+    responder(
+      new Map([
+        ["admin_devolucao_concluir", { data: CONCLUSAO_MANUAL, error: null }],
+      ]),
+    );
     await act(async () => raiz.render(<Sonda />));
     await drenar();
     expect(limparCache).not.toHaveBeenCalled();
@@ -158,12 +160,14 @@ describe("devolução concluída limpa o cache dos números do painel", () => {
   });
 
   it("concluir recusado pelo banco NÃO limpa o cache (nada mudou)", async () => {
-    responder({
-      admin_devolucao_concluir: {
-        data: null,
-        error: { code: "P0001", message: "recusado" },
-      },
-    });
+    responder(
+      new Map([
+        [
+          "admin_devolucao_concluir",
+          { data: null, error: { code: "P0001", message: "recusado" } },
+        ],
+      ]),
+    );
     await act(async () => raiz.render(<Sonda />));
     await drenar();
 
@@ -181,9 +185,14 @@ describe("devolução concluída limpa o cache dos números do painel", () => {
   });
 
   it("reembolso registrado por fora limpa o cache; se falhar, não", async () => {
-    responder({
-      admin_devolucao_reembolso_por_fora: { data: { ok: true }, error: null },
-    });
+    responder(
+      new Map([
+        [
+          "admin_devolucao_reembolso_por_fora",
+          { data: { ok: true }, error: null },
+        ],
+      ]),
+    );
     await act(async () => raiz.render(<Sonda />));
     await drenar();
 
@@ -193,12 +202,14 @@ describe("devolução concluída limpa o cache dos números do painel", () => {
     expect(limparCache).toHaveBeenCalledTimes(1);
 
     limparCache.mockClear();
-    responder({
-      admin_devolucao_reembolso_por_fora: {
-        data: null,
-        error: { code: "P0001", message: "recusado" },
-      },
-    });
+    responder(
+      new Map([
+        [
+          "admin_devolucao_reembolso_por_fora",
+          { data: null, error: { code: "P0001", message: "recusado" } },
+        ],
+      ]),
+    );
     await act(async () => {
       await expect(ficha.registrarReembolsoPorFora("refund-1")).rejects.toEqual(
         { code: "P0001", message: "recusado" },
