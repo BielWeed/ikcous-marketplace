@@ -562,8 +562,8 @@ module.exports = [
     // Fixture local 659,67 kB; teto 662 kB com 2,33 kB de margem. Regra do dono: o teto sobe.
     // 10/12/2026 (1.5.291): 662 -> 665 kB (fixture 662,15 kB). Regra do dono: o teto sobe.
     // 10/12/2026 (1.5.296): 665 -> 668 kB (fixture 664,91 kB). Regra do dono: o teto sobe.
-    // 12/12/2026 (1.5.312): 668 -> 674 kB (o CI mediu 669,98 kB, 1,98 kB acima; as telas de "nao encontrado", o aviso de pagamento e o texto da pergunta de finalizar somaram; subo 6 kB com folga para os lotes seguintes). Regra do dono: o teto sobe.
-    limit: "674 kB",
+    // 12/12/2026 (1.5.312): 668 -> 674 kB (o CI mediu 669,98 kB, 1,98 kB acima; as telas de "nao encontrado", o aviso de pagamento e o texto da pergunta de finalizar somaram; subo 6 kB com folga para os lotes seguintes). Depois dos lotes 353-358 e da nota completa o CI mediu 675,04 kB: 674 -> 682 kB (7 kB de folga para o lote 359 e a nota da proxima versao). Regra do dono: o teto sobe.
+    limit: "682 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
