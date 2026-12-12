@@ -76,7 +76,10 @@ import {
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { AvisoLojaSePreparando } from "@/components/ui/custom/AvisoLojaSePreparando";
-import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
+import {
+  CarrinhoSalvoNaoLido,
+  FaixaCarrinhoSalvoNaoLido,
+} from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { CartFooterSummary } from "@/components/ui/custom/CartFooterSummary";
 import { CartItemsList } from "@/components/ui/custom/CartItemsList";
 import { ConsultaSemContaNaConta } from "@/components/ui/custom/ConsultaSemContaNaConta";
@@ -1490,6 +1493,11 @@ function ConteudoDoCarrinho({
                     data-carrinho-peca="itens"
                     className="w-full min-w-0 flex-1 space-y-6"
                   >
+                    {carrinhoSalvoNaoLido && !propCart && (
+                      <FaixaCarrinhoSalvoNaoLido
+                        onTentarDeNovo={relerCarrinhoSalvo}
+                      />
+                    )}
                     {/* 20261655000000: a loja nova que ainda não tem como
                         receber pedido nenhum avisa no TOPO, antes do checkout. */}
                     {lojaSePreparando && <AvisoLojaSePreparando cart={cart} />}

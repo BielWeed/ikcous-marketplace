@@ -172,6 +172,135 @@ function descricaoDaPolitica(tipo: TipoDePolitica): string {
   }
 }
 
+// Releitura automática após falha passageira (rede oscilou ou 401/5xx): tenta
+// UMA vez só o que falhou, depois de 4 s ou no evento "online" do navegador
+// (o que vier primeiro). Em falha permanente, para e mantém o "Tentar de novo".
+const ATRASO_RELEITURA_AUTOMATICA_MS = 4_000;
+
+function useReleituraUnicaAposFalha({
+  contaId,
+  ativo,
+  emErro,
+  emEpisodioDeFalha = emErro,
+  ocupado = false,
+  reler,
+}: {
+  contaId: string | undefined;
+  ativo: boolean;
+  emErro: boolean;
+  emEpisodioDeFalha?: boolean;
+  ocupado?: boolean;
+  reler: () => void;
+}) {
+  const relerRef = useRef(reler);
+  useEffect(() => {
+    relerRef.current = reler;
+  });
+
+  // Lembra se a tentativa automática DESTE episódio de falha (nesta conta) já
+  // foi gasta — pelo disparo automático ou por um "Tentar de novo" manual.
+  // Limpa quando a leitura se corrige ou quando a conta muda.
+  const episodioGastoRef = useRef<{
+    conta: string | undefined;
+    gasto: boolean;
+  }>({ conta: contaId, gasto: false });
+
+  const cancelarAgendamentoRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (episodioGastoRef.current.conta !== contaId) {
+      episodioGastoRef.current = { conta: contaId, gasto: false };
+    }
+    if (!emEpisodioDeFalha) {
+      episodioGastoRef.current.gasto = false;
+    }
+    if (
+      !contaId ||
+      !ativo ||
+      !emErro ||
+      ocupado ||
+      episodioGastoRef.current.gasto
+    ) {
+      return;
+    }
+
+    let cancelado = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ouvindoVisibilidade = false;
+
+    function limpar() {
+      cancelado = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", aoAcionar);
+      }
+      if (ouvindoVisibilidade && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", aoFicarVisivel);
+        ouvindoVisibilidade = false;
+      }
+      if (cancelarAgendamentoRef.current === limpar) {
+        cancelarAgendamentoRef.current = null;
+      }
+    }
+
+    function dispararAgora() {
+      if (cancelado) return;
+      limpar();
+      episodioGastoRef.current = { conta: contaId, gasto: true };
+      relerRef.current();
+    }
+
+    function aoFicarVisivel() {
+      if (cancelado) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      dispararAgora();
+    }
+
+    function aoAcionar() {
+      if (cancelado) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        if (typeof window !== "undefined") {
+          window.removeEventListener("online", aoAcionar);
+        }
+        if (!ouvindoVisibilidade) {
+          ouvindoVisibilidade = true;
+          document.addEventListener("visibilitychange", aoFicarVisivel);
+        }
+        return;
+      }
+      dispararAgora();
+    }
+
+    cancelarAgendamentoRef.current = limpar;
+    timer = setTimeout(aoAcionar, ATRASO_RELEITURA_AUTOMATICA_MS);
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", aoAcionar);
+    }
+
+    return limpar;
+  }, [contaId, ativo, emErro, emEpisodioDeFalha, ocupado]);
+
+  return () => {
+    cancelarAgendamentoRef.current?.();
+    episodioGastoRef.current = { conta: contaId, gasto: true };
+  };
+}
+
 interface ProfileViewProps {
   onNavigate: (view: View, id?: string) => void;
   /** A aba fica montada escondida; `true` quando é a aba visível. */
@@ -190,6 +319,7 @@ export function ProfileView({
   onRetomarPagamento,
 }: ProfileViewProps) {
   const {
+    session,
     user,
     profile,
     fetchProfile,
@@ -205,7 +335,12 @@ export function ProfileView({
     loading: addressesLoading,
     erroAoCarregar,
   } = useAddresses();
-  const { orders, fetchUserOrders, ordersLoadError } = useOrders(true, false);
+  const {
+    orders,
+    fetchUserOrders,
+    ordersLoadError,
+    loading: ordersLoading,
+  } = useOrders(true, false);
   const montadoRef = useRef(true);
   const avatarReaderRef = useRef<FileReader | null>(null);
   const coverReaderRef = useRef<FileReader | null>(null);
@@ -643,14 +778,27 @@ export function ProfileView({
   // endereços enquanto ela estava escondida ou o app em segundo plano.
   useReleituraDosEnderecosAoVoltar(user?.id, isActive, fetchAddresses);
 
-  // Pede o perfil ao abrir a aba; só repete após falhar se a pessoa pedir
-  // ou voltar à aba. Uma resposta antiga não muda o aviso da conta atual.
+  // Pede o perfil ao abrir a aba; após falhar, tenta UMA vez sozinho (abaixo)
+  // e depois só repete se a pessoa pedir ou voltar à aba. Uma resposta antiga
+  // não muda o aviso da conta atual.
   const semPerfil = !profile;
   const [tentativaDoPerfil, setTentativaDoPerfil] = useState(0);
   const [estadoDoBotaoDePerfil, setEstadoDoBotaoDePerfil] = useState<{
     conta: string;
     estado: "falha" | "tentando";
   } | null>(null);
+  const estadoDoBotaoDaConta =
+    usuarioId && estadoDoBotaoDePerfil?.conta === usuarioId
+      ? estadoDoBotaoDePerfil.estado
+      : null;
+  const tentarPerfilDeNovo = () => {
+    if (!usuarioId) return;
+    setEstadoDoBotaoDePerfil({
+      conta: usuarioId,
+      estado: "tentando",
+    });
+    setTentativaDoPerfil((tentativa) => tentativa + 1);
+  };
   useEffect(() => {
     if (!usuarioId || authLoading || !isActive || !semPerfil) return;
     let ativa = true;
@@ -700,6 +848,37 @@ export function ProfileView({
     if (user && isActive) fetchUserOrders(true);
   }, [user, isActive, fetchUserOrders]);
 
+  // Falha passageira (rede oscilou ou 401/5xx) com a aba visível e a mesma
+  // conta: relê UMA única vez só o que falhou, pelos mesmos métodos do botão
+  // "Tentar de novo", em 4 s ou quando o navegador voltar online.
+  const podeRelerAutomaticamente =
+    Boolean(usuarioId) && !authLoading && isActive && session !== null;
+  const cancelarReleituraDeEnderecos = useReleituraUnicaAposFalha({
+    contaId: usuarioId,
+    ativo: podeRelerAutomaticamente,
+    emErro: Boolean(erroAoCarregar),
+    ocupado: Boolean(addressesLoading),
+    reler: () => {
+      void fetchAddresses();
+    },
+  });
+  const cancelarReleituraDoPerfil = useReleituraUnicaAposFalha({
+    contaId: usuarioId,
+    ativo: podeRelerAutomaticamente,
+    emErro: semPerfil && estadoDoBotaoDaConta === "falha",
+    emEpisodioDeFalha: semPerfil && estadoDoBotaoDaConta !== null,
+    reler: tentarPerfilDeNovo,
+  });
+  const cancelarReleituraDePedidos = useReleituraUnicaAposFalha({
+    contaId: usuarioId,
+    ativo: podeRelerAutomaticamente,
+    emErro: Boolean(ordersLoadError),
+    ocupado: Boolean(ordersLoading),
+    reler: () => {
+      void fetchUserOrders(true);
+    },
+  });
+
   const activeOrders = useMemo(() => {
     return orders.filter((o) =>
       ["pending", "processing", "shipping"].includes(o.status),
@@ -727,10 +906,6 @@ export function ProfileView({
     return null;
   }
 
-  const estadoDoBotaoDaConta =
-    estadoDoBotaoDePerfil?.conta === user.id
-      ? estadoDoBotaoDePerfil.estado
-      : null;
   return (
     <div
       data-perfil-desktop="perfil"
@@ -888,7 +1063,10 @@ export function ProfileView({
             </p>
             <Button
               variant="outline"
-              onClick={() => void fetchUserOrders(true)}
+              onClick={() => {
+                cancelarReleituraDePedidos();
+                void fetchUserOrders(true);
+              }}
             >
               Tentar de novo
             </Button>
@@ -1024,11 +1202,8 @@ export function ProfileView({
                     aria-disabled={estadoDoBotaoDaConta === "tentando"}
                     onClick={() => {
                       if (estadoDoBotaoDaConta !== "falha") return;
-                      setEstadoDoBotaoDePerfil({
-                        conta: user.id,
-                        estado: "tentando",
-                      });
-                      setTentativaDoPerfil((tentativa) => tentativa + 1);
+                      cancelarReleituraDoPerfil();
+                      tentarPerfilDeNovo();
                     }}
                     className="min-h-11 text-[15px] font-semibold text-foreground underline"
                   >
@@ -1116,7 +1291,10 @@ export function ProfileView({
                     </p>
                     <button
                       type="button"
-                      onClick={() => void fetchAddresses()}
+                      onClick={() => {
+                        cancelarReleituraDeEnderecos();
+                        void fetchAddresses();
+                      }}
                       disabled={addressesLoading}
                       className="mt-3 min-h-11 rounded-xl border border-solid border-red-300 bg-background px-4 text-sm font-semibold text-red-600 hover:bg-muted disabled:opacity-50 dark:text-red-400"
                     >

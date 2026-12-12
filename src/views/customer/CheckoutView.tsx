@@ -57,7 +57,10 @@ import {
   FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS,
 } from "@/components/ui/custom/AvisoLojaSePreparando";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
-import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
+import {
+  CarrinhoSalvoNaoLido,
+  FaixaCarrinhoSalvoNaoLido,
+} from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
@@ -8644,6 +8647,9 @@ export function CheckoutViewDaConta({
             }
           }}
         >
+          {cart.length > 0 && carrinhoSalvoNaoLido && !propCart && (
+            <FaixaCarrinhoSalvoNaoLido onTentarDeNovo={relerCarrinhoSalvo} />
+          )}
           {/* Loja sem CEP de origem (caça 12-B #2): nenhuma cliente consegue fechar
             o frete aqui, então o aviso vem ANTES dos campos (não depois de ela
             preencher tudo), com o atalho de contato se a loja tem WhatsApp.

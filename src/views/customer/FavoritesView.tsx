@@ -217,6 +217,7 @@ export const FavoritesView = React.memo(function FavoritesView({
     limparIndisponiveis,
   } = useFavorites();
   const indisponiveis = favoritosIndisponiveis ?? 0;
+  const pendentes = pendingCount ?? 0;
   // Catálogo vazio não confirma indisponível para quem tem conta (não há o
   // que limpar), mas a lista vazia também não pode dizer que não há favoritos.
   const semNenhumDisponivel = indisponiveis > 0 || (favoritosSalvos ?? 0) > 0;
@@ -474,7 +475,9 @@ export const FavoritesView = React.memo(function FavoritesView({
   const anuncioDosFavoritos = (
     <p role="status" className="sr-only">
       {favorites.length === 0
-        ? "Nenhum favorito"
+        ? pendentes > 0
+          ? "Estamos salvando seus favoritos"
+          : "Nenhum favorito"
         : remocaoConfirmada !== null
           ? `Favorito removido. ${favorites.length} ${favorites.length === 1 ? "restante" : "restantes"}`
           : total === 0
@@ -506,9 +509,11 @@ export const FavoritesView = React.memo(function FavoritesView({
             Favoritos
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            {semNenhumDisponivel
-              ? "Nenhum produto disponível agora"
-              : "Nenhum produto salvo ainda"}
+            {pendentes > 0
+              ? "Salvando seus favoritos…"
+              : semNenhumDisponivel
+                ? "Nenhum produto disponível agora"
+                : "Nenhum produto salvo ainda"}
           </p>
         </header>
 
@@ -517,7 +522,7 @@ export const FavoritesView = React.memo(function FavoritesView({
           onLimpar={limparIndisponiveis}
         />
         <AvisoDeFavoritosRetidos
-          quantidade={pendingCount ?? 0}
+          quantidade={pendentes}
           onTentarAgora={() => retentarPendentes({ avisarFalha: true })}
         />
 
@@ -532,12 +537,16 @@ export const FavoritesView = React.memo(function FavoritesView({
             />
           </div>
           <h2 className="text-xl font-bold">
-            {semNenhumDisponivel
-              ? "Seus favoritos estão indisponíveis agora"
-              : "Você ainda não tem favoritos"}
+            {pendentes > 0
+              ? "Estamos salvando seus favoritos…"
+              : semNenhumDisponivel
+                ? "Seus favoritos estão indisponíveis agora"
+                : "Você ainda não tem favoritos"}
           </h2>
           <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">
-            Toque no coração de um produto para guardar ele aqui.
+            {pendentes > 0
+              ? "Eles vão aparecer aqui assim que terminarem de salvar."
+              : "Toque no coração de um produto para guardar ele aqui."}
           </p>
           <button
             type="button"
@@ -668,7 +677,7 @@ export const FavoritesView = React.memo(function FavoritesView({
         onLimpar={limparIndisponiveis}
       />
       <AvisoDeFavoritosRetidos
-        quantidade={pendingCount ?? 0}
+        quantidade={pendentes}
         onTentarAgora={() => retentarPendentes({ avisarFalha: true })}
       />
       {catalogoParcial === true &&

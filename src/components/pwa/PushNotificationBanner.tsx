@@ -99,11 +99,17 @@ export function PushNotificationBanner({
     // 2-quinquies. NEM na tela do sino (notifications): ela já traz o cartão
     // "Avisos desligados" com o botão Ligar avisos; o convite flutuante por
     // cima dela repetia o mesmo pedido e cobria a lista.
+    //
+    // 2-sexies. NEM nas telas de entrar / nova senha (auth, login): no link de
+    // recuperação de senha já existe sessão ativa e a tela é "auth"; o convite
+    // flutuante cobria o formulário de definição de senha.
     if (
       currentView === "address-form" ||
       currentView === "account-settings" ||
       currentView === "order-details" ||
-      currentView === "notifications"
+      currentView === "notifications" ||
+      currentView === "auth" ||
+      currentView === "login"
     ) {
       setIsVisible(false);
       return;
