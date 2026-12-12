@@ -136,6 +136,11 @@ const ETAPAS: readonly OrderStatus[] = [
   "delivered",
 ];
 const TRAVA_CONFIRMAR_FINALIZAR_MS = 500;
+const PAGAMENTOS_RECEBIDOS = new Set<Order["paymentStatus"]>([
+  "pago_apos_expirar",
+  "pago",
+  "recebido_na_entrega",
+]);
 
 /** Menu e confirmações são apresentação: as escritas continuam nos callbacks da tela. */
 export const AdminOrderCard = memo(function AdminOrderCard({
@@ -266,8 +271,14 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     itens.length === 0
       ? "Pedido vazio"
       : `${itens[0].name}${itens.length > 1 ? ` + ${itens.length - 1} ${itens.length === 2 ? "item" : "itens"}` : ""}`;
-  const aviso =
-    order.status === "cancelled"
+  const canceladoComPagamento =
+    order.status === "cancelled" &&
+    PAGAMENTOS_RECEBIDOS.has(order.paymentStatus);
+  const canceladoSemPagamento =
+    order.status === "cancelled" && !canceladoComPagamento;
+  const aviso = canceladoComPagamento
+    ? "Pago e cancelado — devolva o valor pela ficha."
+    : order.status === "cancelled"
       ? "Pedido cancelado"
       : order.paymentStatus === "pago_apos_expirar"
         ? "Pago fora do fluxo — precisa de atenção. Confira o pagamento na ficha antes de avançar."
@@ -718,12 +729,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
         <p
           className={cn(
             "pedido-linha-aviso mb-2 flex items-start gap-1.5 rounded-xl p-2 text-xs leading-relaxed",
-            order.status === "cancelled"
+            canceladoSemPagamento
               ? classeDoTexto("negativo")
               : classeDoTexto("atencao"),
           )}
         >
-          {order.status === "cancelled" ? (
+          {canceladoSemPagamento ? (
             <XCircle aria-hidden="true" className="size-4 shrink-0" />
           ) : (
             <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
