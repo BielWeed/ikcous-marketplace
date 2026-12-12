@@ -44,6 +44,7 @@ import {
 } from "@/lib/anulacao-do-balcao";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
+import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import { formaDeEntregaDaNota } from "@/lib/forma-de-entrega-da-nota";
 import {
   ROTULO_SEM_VALOR_A_PAGAR,
@@ -1361,6 +1362,24 @@ interface OrderFinanceCardProps {
   registrandoPagamento?: boolean;
 }
 
+/**
+ * Data do recebimento no calendário da loja (Brasília): sem ano quando é o ano
+ * atual ("20 de dez."), com ano quando é outro ("20 de dez. de 2025"). Mesmo
+ * critério do cartão da lista (`AdminOrderCard`).
+ */
+function formatarDataDeRecebimento(iso: string, agora: Date = new Date()) {
+  const data = new Date(iso);
+  // `Intl.format` lança em data ilegível; `toLocaleDateString` só devolve texto.
+  const outroAno =
+    !Number.isNaN(data.getTime()) &&
+    anoNoFusoDaLoja(data) !== anoNoFusoDaLoja(agora);
+  return dataNoFusoDaLoja(data, {
+    day: "2-digit",
+    month: "short",
+    ...(outroAno ? { year: "numeric" } : {}),
+  });
+}
+
 // Bloco do dinheiro ("Pagamento"), logo depois da trilha: a forma de pagamento
 // num chip ao lado do título, o total grande, UMA frase com a situação (e o
 // selo, uma vez só) numa caixa com o valor à direita, e, por último, o botão
@@ -1519,14 +1538,7 @@ function OrderFinanceCard({
             <>
               <span className="text-sm font-medium text-emerald-400">
                 Recebido em{" "}
-                {new Date(order.pagamentoRecebidoEm).toLocaleDateString(
-                  "pt-BR",
-                  {
-                    timeZone: "America/Sao_Paulo",
-                    day: "2-digit",
-                    month: "short",
-                  },
-                )}
+                {formatarDataDeRecebimento(order.pagamentoRecebidoEm)}
               </span>
               <DesfazerRecebimento
                 key={order.id}

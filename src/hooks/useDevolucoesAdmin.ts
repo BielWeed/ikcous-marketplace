@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { clearAnalyticsCache } from "@/hooks/useAnalytics";
+import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
 import {
   AVISO_RESGATE_ETIQUETA,
   corpoDoErroDaEdge,
-  formatarDia,
   formatarReais,
   fraseDasPecasDeProdutoExcluido,
   lerDevolucaoDetalhe,
@@ -831,6 +831,7 @@ export function useDevolucaoAdmin(
       }
       const { codigo_postagem, ja_existia, validade_ate, aviso } =
         resposta.dados;
+      const validade = formatarDataHoraBrasilia(validade_ate);
       // Achado N1 (revisão de risco, rodada 2): "o cliente já vê no pedido"
       // é falso quando o `aviso` diz que a devolução deixou de estar
       // aprovada durante o checkout (achado A1) — o cliente pode nem ver
@@ -838,7 +839,7 @@ export function useDevolucaoAdmin(
       toast.success(
         ja_existia
           ? `Este pedido já tinha código de postagem: ${codigo_postagem}.`
-          : `Código de postagem gerado: ${codigo_postagem}${validade_ate ? ` (vale até ${formatarDia(validade_ate)})` : ""}.${aviso ? "" : " O cliente já vê no pedido."}`,
+          : `Código de postagem gerado: ${codigo_postagem}${validade ? ` (vale até ${validade})` : ""}.${aviso ? "" : " O cliente já vê no pedido."}`,
       );
       // Achado A2 (revisão de risco de 26/09/2026): a edge nunca devolve
       // `ok: true` mudo — DC-e pendente (R6), código vencido (R8) ou a

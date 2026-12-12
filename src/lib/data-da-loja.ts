@@ -9,6 +9,13 @@ const FORMATADOR_ANO_DA_LOJA = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
+const FORMATADOR_DIA_DA_LOJA = new Intl.DateTimeFormat("en-US", {
+  timeZone: FUSO_DA_LOJA,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 const FORMATADOR_MES_ANO_CURTO_DA_LOJA = new Intl.DateTimeFormat("pt-BR", {
   month: "short",
   year: "numeric",
@@ -24,6 +31,19 @@ const FORMATADOR_MES_ANO_LONGO_DA_LOJA = new Intl.DateTimeFormat("pt-BR", {
 /** Ano de 4 dígitos ("2026") no calendário da loja (Brasília). */
 export function anoNoFusoDaLoja(quando: Date = new Date()): string {
   return FORMATADOR_ANO_DA_LOJA.format(quando);
+}
+
+/** Dia civil ("YYYY-MM-DD") no calendário da loja (Brasília). */
+export function diaNoFusoDaLoja(quando: Date = new Date()): string {
+  let ano = "";
+  let mes = "";
+  let dia = "";
+  for (const parte of FORMATADOR_DIA_DA_LOJA.formatToParts(quando)) {
+    if (parte.type === "year") ano = parte.value;
+    else if (parte.type === "month") mes = parte.value;
+    else if (parte.type === "day") dia = parte.value;
+  }
+  return `${ano}-${mes}-${dia}`;
 }
 
 /**
