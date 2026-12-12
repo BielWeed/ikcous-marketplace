@@ -110,9 +110,10 @@ export function passosRecomendados(
             ? "feito"
             : "pendente",
       destino: "admin-settings",
+      destinoId: "email",
       explicacaoPendente: comProblema
-        ? "O e-mail da loja está com problema: seus clientes podem não receber o e-mail do pedido"
-        : "Sem ele, seus clientes não recebem e-mail do pedido",
+        ? "O e-mail da loja está com problema: seus clientes podem não receber o e-mail do pedido, confirmar cadastro nem recuperar senha"
+        : "Sem ele, seus clientes não recebem e-mail do pedido, não confirmam cadastro nem recuperam senha",
     });
   }
 

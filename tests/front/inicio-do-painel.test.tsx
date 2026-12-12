@@ -1045,6 +1045,39 @@ describe("Início do painel", () => {
     raiz = createRoot(hospedeiro);
   });
 
+  it("loja sem vendas mostra 'Sua loja' antes dos blocos de números zerados", async () => {
+    h.respostas.set("painel_inicio", {
+      data: {
+        ...PAINEL,
+        hoje: { ...PAINEL.hoje, pedidos: 0, receita: 0 },
+        mes: {
+          ...PAINEL.mes,
+          pedidos: 0,
+          receita: 0,
+          receita_mes_anterior: 0,
+        },
+        pendencias: { ...PAINEL.pendencias, pedidos_para_preparar: 0 },
+        serie_14d: [],
+      },
+      error: null,
+    });
+    await montar();
+
+    const ids = Array.from(
+      hospedeiro.querySelectorAll('section[aria-labelledby^="inicio-"]'),
+    ).map((secao) => secao.getAttribute("aria-labelledby"));
+    const indiceSuaLoja = ids.indexOf("inicio-sua-loja-titulo");
+    expect(indiceSuaLoja).toBeGreaterThan(-1);
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-hoje-titulo"));
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-mes-titulo"));
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-contas-titulo"));
+
+    const loja = hospedeiro.querySelector<HTMLElement>(".inicio-sua-loja")!;
+    const estilo = aplicarCssDoInicio(1280);
+    expect(getComputedStyle(loja).order).toBe("1");
+    estilo.remove();
+  });
+
   it("tela inativa (atrás de outra aba) não chama o banco nem abre canal", async () => {
     const { AdminDashboardView } = await import(
       "@/views/admin/AdminDashboardView"

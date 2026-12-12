@@ -364,6 +364,10 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // de ser "ligado" (pausou, o servidor desligou, a leitura mudou) — senão
   // voltaria aberto na próxima vez que o pagamento fosse retomado.
   const [confirmandoPausa, setConfirmandoPausa] = useState(false);
+  const [ajudaAberta, setAjudaAberta] = useState(false);
+  const ajudaInicialAplicadaRef = useRef(false);
+  // Decidido na primeira leitura: salvar as chaves nao pode mudar a ajuda de lugar.
+  const [ajudaNoTopo, setAjudaNoTopo] = useState(false);
 
   const copiadoTimer = useRef<number | null>(null);
   useEffect(
@@ -943,6 +947,22 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     (!config.configurado ||
       faltando.length > 0 ||
       estadoDoRecebimento === "pronto");
+  // Loja ainda sem nenhuma chave gravada: abre a ajuda e mostra antes dos campos.
+  const semNenhumaChave =
+    !carregando &&
+    !erroCarga &&
+    !config.configurado &&
+    !config.public_key &&
+    !config.mascara_token &&
+    !config.mascara_webhook;
+  useEffect(() => {
+    if (carregando || erroCarga) return;
+    if (!ajudaInicialAplicadaRef.current) {
+      ajudaInicialAplicadaRef.current = true;
+      setAjudaAberta(semNenhumaChave);
+      setAjudaNoTopo(semNenhumaChave);
+    }
+  }, [carregando, erroCarga, semNenhumaChave]);
   // Mesma trava do fluxo do dono nos DOIS botões de testar (o do formulário
   // e o do aviso âmbar): testar coisa diferente do que está salvo enganaria.
   const testeBloqueado =
@@ -1083,6 +1103,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
         )}
         <GuiaMercadoPagoEtapas
           endereco={enderecoDeAvisos}
+          ajudaAntes={ajudaNoTopo}
           progresso={
             carregando || erroCarga
               ? undefined
@@ -1105,7 +1126,11 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                 }
           }
           ajuda={
-            <details className="space-y-3 rounded-lg border border-admin-border p-3">
+            <details
+              open={ajudaAberta}
+              onToggle={(e) => setAjudaAberta(e.currentTarget.open)}
+              className="space-y-3 rounded-lg border border-admin-border p-3"
+            >
               <summary className="min-h-8 cursor-pointer font-semibold">
                 Ajuda para achar as chaves
               </summary>

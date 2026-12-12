@@ -340,6 +340,75 @@ export const AdminDashboardView = memo(function AdminDashboardView({
   }, [viewRef]);
 
   const semNumeros = carregando && !painel;
+  const semVendas = Boolean(painel && lojaSemVendasAinda(painel));
+  const secaoSuaLoja = (
+    <section
+      aria-labelledby="inicio-sua-loja-titulo"
+      data-sem-vendas={semVendas ? "true" : undefined}
+      className="inicio-sua-loja min-w-0"
+    >
+      <TituloDoInicio id="inicio-sua-loja-titulo">Sua loja</TituloDoInicio>
+      <div
+        className={`inicio-loja-conteudo ${CARTAO_LISTA_INICIO} divide-y divide-admin-border`}
+      >
+        <div className="inicio-loja-perfil">
+          <LocalErrorBoundary
+            fallback={
+              <PerfilDaLoja
+                nome={nomeDaLoja(null)}
+                logoUrl={null}
+                cidade={null}
+                uf={null}
+                responsavel={responsavel}
+              />
+            }
+          >
+            <PerfilDaLojaComDados responsavel={responsavel} />
+          </LocalErrorBoundary>
+        </div>
+        <div className="inicio-loja-servicos divide-y divide-admin-border">
+          <LocalErrorBoundary
+            fallback={
+              <CartaoDaAssinatura
+                assinatura={assinatura}
+                situacaoDasVendas={situacaoDasVendas}
+                lida={assinaturaLida}
+                carregando={carregando}
+                erro={erroAssinatura}
+                onTentarDeNovo={() => void atualizar()}
+              />
+            }
+          >
+            <CartaoDaAssinaturaDaLoja
+              assinatura={assinatura}
+              situacaoDasVendas={situacaoDasVendas}
+              lida={assinaturaLida}
+              carregando={carregando}
+              erro={erroAssinatura}
+              onTentarDeNovo={() => void atualizar()}
+            />
+          </LocalErrorBoundary>
+          {/* Montar só à vista preserva a releitura da permissão do aparelho. */}
+          {ativo ? (
+            <LocalErrorBoundary>
+              <CartaoDeAvisosDoAparelho aoFechar={focarNoTitulo} />
+            </LocalErrorBoundary>
+          ) : null}
+        </div>
+        <div className="inicio-loja-preparo divide-y divide-admin-border">
+          <LocalErrorBoundary>
+            <SecaoLojaProntaEEstoqueBaixo
+              estoqueBaixo={painel?.pendencias.estoqueBaixo ?? null}
+              estoqueCarregando={semNumeros}
+              onNavigate={irPara}
+              onTentarDeNovo={() => void atualizar()}
+              recomendadosLidos={recomendadosLidos}
+            />
+          </LocalErrorBoundary>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -444,6 +513,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
           </div>
         ) : null}
 
+        {semVendas ? secaoSuaLoja : null}
+
         {/* Uma árvore só: as pilhas continuam no celular; a grade local organiza o desktop. */}
         <div className="inicio-colunas space-y-6">
           <div className="inicio-coluna min-w-0 space-y-6">
@@ -516,73 +587,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 />
               </LocalErrorBoundary>
             </div>
-            <section
-              aria-labelledby="inicio-sua-loja-titulo"
-              className="inicio-sua-loja min-w-0"
-            >
-              <TituloDoInicio id="inicio-sua-loja-titulo">
-                Sua loja
-              </TituloDoInicio>
-              <div
-                className={`inicio-loja-conteudo ${CARTAO_LISTA_INICIO} divide-y divide-admin-border`}
-              >
-                <div className="inicio-loja-perfil">
-                  <LocalErrorBoundary
-                    fallback={
-                      <PerfilDaLoja
-                        nome={nomeDaLoja(null)}
-                        logoUrl={null}
-                        cidade={null}
-                        uf={null}
-                        responsavel={responsavel}
-                      />
-                    }
-                  >
-                    <PerfilDaLojaComDados responsavel={responsavel} />
-                  </LocalErrorBoundary>
-                </div>
-                <div className="inicio-loja-servicos divide-y divide-admin-border">
-                  <LocalErrorBoundary
-                    fallback={
-                      <CartaoDaAssinatura
-                        assinatura={assinatura}
-                        situacaoDasVendas={situacaoDasVendas}
-                        lida={assinaturaLida}
-                        carregando={carregando}
-                        erro={erroAssinatura}
-                        onTentarDeNovo={() => void atualizar()}
-                      />
-                    }
-                  >
-                    <CartaoDaAssinaturaDaLoja
-                      assinatura={assinatura}
-                      situacaoDasVendas={situacaoDasVendas}
-                      lida={assinaturaLida}
-                      carregando={carregando}
-                      erro={erroAssinatura}
-                      onTentarDeNovo={() => void atualizar()}
-                    />
-                  </LocalErrorBoundary>
-                  {/* Montar só à vista preserva a releitura da permissão do aparelho. */}
-                  {ativo ? (
-                    <LocalErrorBoundary>
-                      <CartaoDeAvisosDoAparelho aoFechar={focarNoTitulo} />
-                    </LocalErrorBoundary>
-                  ) : null}
-                </div>
-                <div className="inicio-loja-preparo divide-y divide-admin-border">
-                  <LocalErrorBoundary>
-                    <SecaoLojaProntaEEstoqueBaixo
-                      estoqueBaixo={painel?.pendencias.estoqueBaixo ?? null}
-                      estoqueCarregando={semNumeros}
-                      onNavigate={irPara}
-                      onTentarDeNovo={() => void atualizar()}
-                      recomendadosLidos={recomendadosLidos}
-                    />
-                  </LocalErrorBoundary>
-                </div>
-              </div>
-            </section>
+            {!semVendas ? secaoSuaLoja : null}
           </div>
         </div>
       </div>

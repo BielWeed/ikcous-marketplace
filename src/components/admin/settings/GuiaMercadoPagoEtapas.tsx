@@ -35,6 +35,7 @@ function AbrirMercadoPago() {
 export function GuiaMercadoPagoEtapas({
   endereco,
   ajuda,
+  ajudaAntes = false,
   chaves,
   senhaDosAvisos,
   conferencia,
@@ -42,6 +43,7 @@ export function GuiaMercadoPagoEtapas({
 }: {
   readonly endereco: string | null | undefined;
   readonly ajuda?: ReactNode;
+  readonly ajudaAntes?: boolean;
   readonly chaves: ReactNode;
   readonly senhaDosAvisos: ReactNode;
   readonly conferencia: ReactNode;
@@ -88,8 +90,17 @@ export function GuiaMercadoPagoEtapas({
                   campos abaixo.
                 </li>
               </ol>
-              {chaves}
-              {ajuda}
+              {ajudaAntes ? (
+                <>
+                  {ajuda}
+                  {chaves}
+                </>
+              ) : (
+                <>
+                  {chaves}
+                  {ajuda}
+                </>
+              )}
             </>
           ),
         },

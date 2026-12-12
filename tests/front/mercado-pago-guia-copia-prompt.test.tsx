@@ -70,7 +70,10 @@ async function abrirAjuda() {
   if (!resumo || resumo.closest("[hidden]")) {
     throw new Error("A ajuda do primeiro passo não está visível.");
   }
-  await act(async () => resumo.click());
+  // loja sem chave nenhuma ja abre a ajuda sozinha
+  if (!resumo.closest("details")?.open) {
+    await act(async () => resumo.click());
+  }
   const detalhes = resumo.closest("details")!;
   expect(detalhes.open).toBe(true);
   return detalhes;

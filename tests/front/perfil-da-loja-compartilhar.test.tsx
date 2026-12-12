@@ -65,6 +65,9 @@ describe("PerfilDaLoja — Compartilhar no lugar de Ver loja", () => {
     expect(botao.getAttribute("aria-label")).toBe(
       "Compartilhar o link da loja",
     );
+    const rotulo = botao.querySelector("span");
+    expect(rotulo?.textContent?.trim()).toBe("Compartilhar");
+    expect(rotulo?.classList.contains("sr-only")).toBe(false);
   });
 
   it("com navigator.share, compartilha o nome e a URL de origem da loja", async () => {

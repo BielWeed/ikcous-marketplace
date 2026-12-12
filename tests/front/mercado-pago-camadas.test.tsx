@@ -191,8 +191,8 @@ describe("MercadoPagoSection — configuração em uma única seção", () => {
     const ajuda = [...hospedeiro.querySelectorAll("summary")].find((resumo) =>
       resumo.textContent?.includes("Ajuda para achar as chaves"),
     )!;
-    expect(ajuda.closest("details")?.open).toBe(false);
-    await act(async () => ajuda.click());
+    // loja sem chave nenhuma: a ajuda ja nasce aberta
+    expect(ajuda.closest("details")?.open).toBe(true);
     const detalhes = ajuda.closest("details")!;
     expect(detalhes.open).toBe(true);
     await act(async () => botaoVisivelMp("Copiar prompt", detalhes).click());
