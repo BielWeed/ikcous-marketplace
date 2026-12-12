@@ -146,8 +146,8 @@ export function GuiaMercadoPagoEtapas({
                 </p>
               )}
               <p>
-                Marque <strong>Pagamentos</strong> e <strong>Pedidos</strong>,
-                se disponível, e salve no Mercado Pago. Copie a{" "}
+                Marque <strong>Order (Mercado Pago)</strong> e, se aparecer,{" "}
+                <strong>Pagamentos</strong>, e salve no Mercado Pago. Copie a{" "}
                 <strong>senha dos avisos</strong> (lá aparece como “
                 {SENHA_DOS_AVISOS_LA}”) e cole abaixo.
               </p>
