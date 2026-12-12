@@ -59,9 +59,9 @@ describe("truth_gate.ts não importa nada de fora de si", () => {
   });
 
   it("não tem import/export-from/require/import() nenhum", () => {
-    const achados = especificadores(
-      semComentarios(readFileSync(CAMINHO, "utf8")),
-    );
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho fixo do próprio repositório, montado de import.meta.url
+    const fonte = readFileSync(CAMINHO, "utf8");
+    const achados = especificadores(semComentarios(fonte));
     expect(
       achados,
       "src/utils/truth_gate.ts não pode importar NADA (nem de '../lib', nem de '@/'). " +

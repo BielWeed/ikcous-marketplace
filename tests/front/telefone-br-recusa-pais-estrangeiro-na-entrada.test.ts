@@ -36,7 +36,7 @@ describe("telefoneEstrangeiroNaEntrada", () => {
     "   ",
     null,
     undefined,
-    "‪+55 34 99999-1234‬",
+    "\u202a+55 34 99999-1234\u202c",
   ])(
     "não recusa entrada brasileira, vazia ou prefixo em digitação: %j",
     (entrada) => {
@@ -45,8 +45,10 @@ describe("telefoneEstrangeiroNaEntrada", () => {
   );
 
   it("recusa o número estrangeiro colado com marcas invisíveis de direção na frente", () => {
-    expect(telefoneEstrangeiroNaEntrada("‪+51 987 654 321‬")).toBe(true);
-    expect(telefoneEstrangeiroNaEntrada("﻿+51 987 654 321")).toBe(true);
+    expect(telefoneEstrangeiroNaEntrada("\u202a+51 987 654 321\u202c")).toBe(
+      true,
+    );
+    expect(telefoneEstrangeiroNaEntrada("\ufeff+51 987 654 321")).toBe(true);
   });
 
   it("limite conhecido: discagem internacional com 00 ainda não é reconhecida aqui", () => {

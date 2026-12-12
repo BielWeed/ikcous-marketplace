@@ -180,7 +180,7 @@ export const HomeView = React.memo(function HomeView({
     fetchCategories,
   } = useCategories();
   const tentarCategoriasDeNovo = useCallback(() => {
-    void fetchCategories?.();
+    void fetchCategories();
   }, [fetchCategories]);
   // O endereço pode pedir uma categoria que a loja não tem (link velho de
   // banner): nesse caso a vitrine mostra "Todas" em vez de ficar vazia.
@@ -921,9 +921,7 @@ export const HomeView = React.memo(function HomeView({
                 isLoading={(isLoading && !listaParcial) || isLoadingCategories}
                 vertical={computador}
                 erro={erroCategorias}
-                onTentarDeNovo={
-                  fetchCategories ? tentarCategoriasDeNovo : undefined
-                }
+                onTentarDeNovo={tentarCategoriasDeNovo}
               />
             </div>
             <div
