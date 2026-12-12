@@ -253,7 +253,7 @@ describe("casca de computador sem alterar o celular", () => {
     }
   });
 
-  it("App passa a mesma condição e o mesmo handler de Voltar aos dois cabeçalhos", () => {
+  it("App esconde Voltar e busca em /search só no Header do celular", () => {
     const arquivo = ts.createSourceFile(
       "App.tsx",
       appFonte,
@@ -261,24 +261,43 @@ describe("casca de computador sem alterar o celular", () => {
       true,
       ts.ScriptKind.TSX,
     );
-    const atributos: string[][] = [];
+    const atributosPorTag = new Map<string, Map<string, string>>();
     const visitar = (node: ts.Node) => {
       if (
         (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
         ["CabecalhoCliente", "Header"].includes(node.tagName.getText(arquivo))
       ) {
-        atributos.push(
-          node.attributes.properties.map((attr) => attr.getText(arquivo)),
-        );
+        const tag = node.tagName.getText(arquivo);
+        const mapa = new Map<string, string>();
+        for (const attr of node.attributes.properties) {
+          if (
+            ts.isJsxAttribute(attr) &&
+            attr.initializer &&
+            ts.isJsxExpression(attr.initializer) &&
+            attr.initializer.expression
+          ) {
+            const expr = attr.initializer.expression.getText(arquivo);
+            mapa.set(attr.name.getText(arquivo), expr.replace(/\s+/g, " "));
+          }
+        }
+        atributosPorTag.set(tag, mapa);
       }
       ts.forEachChild(node, visitar);
     };
     visitar(arquivo);
-    expect(atributos).toHaveLength(2);
-    for (const bloco of atributos) {
-      expect(bloco).toContain("showBackButton={mostrarVoltarCliente}");
-      expect(bloco).toContain("onBack={handleBack}");
-    }
+    expect(atributosPorTag.size).toBe(2);
+
+    const cabecalho = atributosPorTag.get("CabecalhoCliente");
+    expect(cabecalho?.get("showBackButton")).toBe("mostrarVoltarCliente");
+    expect(cabecalho?.get("onBack")).toBe("handleBack");
+    expect(cabecalho?.get("hideSearch")).not.toContain('"search"');
+
+    const header = atributosPorTag.get("Header");
+    expect(header?.get("showBackButton")).toBe(
+      'mostrarVoltarCliente && currentView !== "search"',
+    );
+    expect(header?.get("onBack")).toBe("handleBack");
+    expect(header?.get("hideSearch")).toContain('"search"');
   });
 
   it("PC mantém a região de status e acompanha online/offline sem empurrar o conteúdo", async () => {

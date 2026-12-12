@@ -4649,14 +4649,19 @@ const AppContent = () => {
             >
               <Header
                 onNavigate={handleNavigate}
-                showBackButton={mostrarVoltarCliente}
+                showBackButton={
+                  mostrarVoltarCliente && currentView !== "search"
+                }
                 onBack={handleBack}
                 onOpenNotifications={handleOpenNotifications}
                 // "checkout" some daqui: a busca navega para product-detail
                 // (alçapão) e o formulário do checkout convidado só persiste o
                 // CEP — sair da tela apaga nome, WhatsApp, rua, número e
-                // complemento já digitados.
-                hideSearch={["address-form", "checkout"].includes(currentView)}
+                // complemento já digitados. Em "search" no celular, a própria
+                // SearchView já desenha Voltar e campo de busca (lg:hidden).
+                hideSearch={["address-form", "checkout", "search"].includes(
+                  currentView,
+                )}
                 searchQuery={searchQuery}
                 onSearch={handleSearch}
                 onCategorySelect={handleSearchCategorySelect}

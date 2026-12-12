@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { EstornoEmCurso } from "@/hooks/useEstornosEmCursoDosPedidos";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { JANELA_PEDIDOS_CANCELADOS_DIAS } from "@/lib/janela-cancelados";
 import {
   TERMO_EM_ANDAMENTO,
@@ -80,6 +81,8 @@ interface PedidoDaLista {
 }
 
 interface AlertasCanceladosProps {
+  /** Aba de Pedidos visível (AdminArea mantém montada com active=false). */
+  readonly active?: boolean;
   /** Contagem do servidor (`analyticsStats.paidOnCancelled`): dinheiro
    * ENTROU e o pedido está cancelado — cobre as três portas de pagamento. */
   readonly pagoCanceladoCount: number;
@@ -121,6 +124,7 @@ interface AlertasCanceladosProps {
 }
 
 export function AlertasCancelados({
+  active = true,
   pagoCanceladoCount,
   avisoPagoAposCancelado,
   onTentarConferirAlertas,
@@ -150,6 +154,10 @@ export function AlertasCancelados({
     numero: string;
   } | null>(null);
   const [perguntaAberta, setPerguntaAberta] = useState(false);
+  useVoltarFechaAFolha(perguntaAberta, () => setPerguntaAberta(false));
+  useEffect(() => {
+    if (!active) setPerguntaAberta(false);
+  }, [active]);
   const raizRef = useRef<HTMLDivElement>(null);
   const alavancaRef = useRef<HTMLButtonElement>(null);
   const tentarRef = useRef<HTMLButtonElement>(null);

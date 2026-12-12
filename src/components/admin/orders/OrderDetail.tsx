@@ -2874,6 +2874,7 @@ export const OrderDetail = memo(function OrderDetail({
         return;
       }
       setLocalTrackingCode(codigo);
+      setTrackingValue(codigo);
       setIsEditingTracking(false);
       onTrackingSaved?.(pedidoId, codigo);
       if (

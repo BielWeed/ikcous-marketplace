@@ -1,4 +1,16 @@
 {
+  "1.5.308": {
+    "titulo": "Busca da loja mais certa",
+    "novidades": [],
+    "correcoes": [
+      "No celular, a tela de busca não mostra mais duas barras de busca e dois botões Voltar empilhados.",
+      "Apertar Enter (ou tocar numa sugestão) na barra do topo, com uma categoria marcada, mostra os mesmos resultados que a caixinha prometeu.",
+      "Quando a busca não acha nada, o botão \"Ver todos os resultados\" não aparece mais.",
+      "No painel, o aviso \"O produto voltou?\" fecha ao apertar Voltar do aparelho e não fica mais por cima de outra tela.",
+      "No painel, salvar um código de rastreio que só muda espaços ou maiúsculas não deixa mais um aviso falso de rascunho."
+    ],
+    "melhorias": []
+  },
   "1.5.307": {
     "titulo": "Planilhas e acesso mais certos",
     "novidades": [],

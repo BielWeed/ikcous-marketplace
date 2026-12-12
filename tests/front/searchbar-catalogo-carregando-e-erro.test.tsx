@@ -215,10 +215,20 @@ describe("SearchBar — catálogo carregando, falha, termo longo e plural", () =
     );
     expect(aviso?.className).toContain("break-words");
     expect(aviso?.className).toContain("[overflow-wrap:anywhere]");
+    expect(
+      [...hospedeiro.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Ver todos os resultados"),
+      ),
+    ).toBeUndefined();
+
+    const longoEncontrado = "y".repeat(300);
+    estado.catalogo = [produto(longoEncontrado, "p2")];
+    await digitar(longoEncontrado);
 
     const verTodos = [...hospedeiro.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Ver todos os resultados"),
     );
+    expect(verTodos).toBeDefined();
     const texto = verTodos?.querySelector("span");
     expect(texto?.className).toContain("truncate");
     expect(texto?.className).toContain("min-w-0");

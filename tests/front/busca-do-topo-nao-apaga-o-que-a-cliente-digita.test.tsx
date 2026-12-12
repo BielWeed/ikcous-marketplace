@@ -154,6 +154,32 @@ vi.mock("@/components/ui/custom/Header", async () => {
       ),
   };
 });
+vi.mock("@/components/desktop/CabecalhoDoComputador", async () => {
+  const { SearchBar } = await import("@/components/ui/custom/SearchBar");
+  return {
+    CabecalhoDoComputador: ({
+      searchQuery,
+      onSearch,
+      onCategorySelect,
+      onNavigate,
+      hideSearch,
+    }: {
+      readonly searchQuery?: string;
+      readonly onSearch?: (query: string) => void;
+      readonly onCategorySelect?: (category: string) => void;
+      readonly onNavigate: (view: string, id?: string) => void;
+      readonly hideSearch?: boolean;
+    }) =>
+      hideSearch ? null : (
+        <SearchBar
+          value={searchQuery ?? ""}
+          onChange={onSearch ?? (() => {})}
+          onCategorySelect={onCategorySelect}
+          onProductClick={(id) => onNavigate("product-detail", id)}
+        />
+      ),
+  };
+});
 vi.mock("@/components/ui/custom/BottomNav", () => ({
   BottomNav: () => null,
 }));
@@ -360,14 +386,16 @@ function dubleDeArmazem() {
 describe("a busca do topo nao apaga o que a cliente digita fora da Home", () => {
   let raiz: Root | null = null;
   let container: HTMLDivElement | null = null;
+  let telaComputador = false;
 
   beforeEach(() => {
+    telaComputador = false;
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
     vi.stubGlobal("IntersectionObserver", ObservadorDeInterseccao);
     vi.stubGlobal("scrollTo", () => {});
     vi.stubGlobal("matchMedia", (consulta: string) => ({
-      matches: false,
+      matches: telaComputador && consulta === "(min-width: 1024px)",
       media: consulta,
       onchange: null,
       addEventListener: () => {},
@@ -593,6 +621,8 @@ describe("a busca do topo nao apaga o que a cliente digita fora da Home", () => 
   });
 
   it("na tela de busca, digitar no topo NAO leva a Home (ela filtra sozinha)", async () => {
+    // No celular /search esconde a busca do topo; no computador ela segue lá.
+    telaComputador = true;
     await abrir();
     await irPara("tela-de-busca", "/search");
 
@@ -697,6 +727,7 @@ describe("a busca do topo nao apaga o que a cliente digita fora da Home", () => 
   ])(
     "chip de categoria em %s leva à Home filtrada, sem termo de texto",
     async (origem, destino) => {
+      if (origem === "tela-de-busca") telaComputador = true;
       await abrir();
       if (origem !== "home") {
         await irPara(origem, destino);

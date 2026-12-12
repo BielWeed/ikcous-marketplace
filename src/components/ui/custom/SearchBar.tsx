@@ -295,7 +295,7 @@ export function SearchBar({
     marcarEnvioParaHome(suggestion);
     cancelarDebounce();
     setLocalValue(suggestion);
-    onChange(suggestion);
+    onChange(suggestion, true);
     setIsOpen(false);
   };
 
@@ -306,7 +306,9 @@ export function SearchBar({
       haptic.light();
       marcarEnvioParaHome(localValue);
       cancelarDebounce();
-      onChange(localValue);
+      // `true` limpa a categoria marcada; com o campo vazio (ou so espacos)
+      // nao ha busca a confirmar, entao a categoria fica como esta.
+      onChange(localValue, nomeTemConteudoVisivel(localValue));
       setIsOpen(false);
       if (inputRef.current) inputRef.current.blur();
     }
@@ -451,6 +453,12 @@ export function SearchBar({
         ? "Nenhum produto encontrado"
         : `${total} ${total === 1 ? "resultado" : "resultados"}`;
   }
+
+  const esconderVerTodos =
+    allResults.length === 0 &&
+    !catalogoIncompleto &&
+    !loadingProducts &&
+    !catalogoErro;
 
   return (
     <div
@@ -771,24 +779,26 @@ export function SearchBar({
             </div>
 
             {/* 4. ACTION BANNER FOR FULL SEARCH RESULTS */}
-            <div className="sticky bottom-0 -mx-4 -mb-4 mt-3 border-t border-zinc-100 bg-white px-4 pb-4 pt-2.5 sm:-mx-5 sm:-mb-5 sm:px-5 sm:pb-5">
-              <button
-                type="button"
-                onClick={() => {
-                  haptic.medium();
-                  marcarEnvioParaHome(localValue);
-                  cancelarDebounce();
-                  onChange(localValue, true);
-                  setIsOpen(false);
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-3 text-xs font-bold text-white shadow-md transition-all hover:bg-zinc-800 active:scale-[0.98]"
-              >
-                <Search className="size-3.5" />
-                <span className="min-w-0 truncate">
-                  Ver todos os resultados para "{localValue}"
-                </span>
-              </button>
-            </div>
+            {!esconderVerTodos && (
+              <div className="sticky bottom-0 -mx-4 -mb-4 mt-3 border-t border-zinc-100 bg-white px-4 pb-4 pt-2.5 sm:-mx-5 sm:-mb-5 sm:px-5 sm:pb-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.medium();
+                    marcarEnvioParaHome(localValue);
+                    cancelarDebounce();
+                    onChange(localValue, true);
+                    setIsOpen(false);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-3 text-xs font-bold text-white shadow-md transition-all hover:bg-zinc-800 active:scale-[0.98]"
+                >
+                  <Search className="size-3.5" />
+                  <span className="min-w-0 truncate">
+                    Ver todos os resultados para "{localValue}"
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}
