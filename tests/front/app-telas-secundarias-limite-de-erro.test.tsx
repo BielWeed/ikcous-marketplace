@@ -639,9 +639,13 @@ describe.each([
       expect(
         container?.querySelector('[data-testid="cabecalho-cliente"]'),
       ).not.toBeNull();
+      // Em /search no celular o Voltar e a busca do topo saem de cena de
+      // proposito (a SearchView desenha os seus; ver
+      // busca-celular-header-sem-duplicar). Com a SearchView quebrada nao ha
+      // Voltar no topo, mas a barra inferior e o "Tentar de novo" seguem de saida.
       expect(
         container?.querySelector('[data-testid="botao-voltar"]'),
-      ).not.toBeNull();
+      ).toBeNull();
       expect(
         container?.querySelector('[data-testid="barra-inferior"]'),
       ).not.toBeNull();
