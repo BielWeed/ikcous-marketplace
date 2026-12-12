@@ -83,6 +83,7 @@ import {
 import { tomarCodigoParaCadastro } from "@/lib/codigo-para-cadastro";
 import { CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO } from "@/lib/cor-do-preco-promocional";
 import { descartarFotosDoProduto } from "@/lib/descartar-fotos-do-produto";
+import { dicaDoDescontoPorOpcao } from "@/lib/dica-desconto-por-opcao";
 import {
   type ConfigDeFrete,
   produtoTemFreteGratisPrometido,
@@ -5567,6 +5568,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     originalPrice: originalPriceVal || null,
     variants: formData.variants,
   });
+  const dicaDescontoPorOpcao =
+    isPromoActive && priceVal > 0 && !originalPriceError
+      ? dicaDoDescontoPorOpcao({
+          preco: priceVal,
+          precoOriginal: originalPriceVal || null,
+          variacoes: formData.variants,
+        })
+      : null;
   // O lucro é pelo MENOR preço que a cliente paga (o da vitrine), não pelo
   // preço-base: variação com preço próprio menor muda o lucro. Preço próprio
   // zero é preço cobrado (brinde), como no servidor. Sem opção à venda (tudo
@@ -7517,12 +7526,27 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                             </span>
                           )}
                         </div>
+                        {dicaDescontoPorOpcao && (
+                          <p
+                            role="note"
+                            data-testid="dica-desconto-por-opcao"
+                            className={cn(
+                              "mt-2 block break-words text-[11px] font-bold leading-tight",
+                              dicaDescontoPorOpcao.esgotada
+                                ? "text-amber-400"
+                                : "text-zinc-400",
+                            )}
+                          >
+                            {dicaDescontoPorOpcao.texto}
+                          </p>
+                        )}
                       </div>
                     )}
                   {isPromoActive &&
                     priceVal > 0 &&
                     originalPriceVal > priceVal &&
-                    vitrine.precoOriginal === null && (
+                    vitrine.precoOriginal === null &&
+                    !dicaDescontoPorOpcao?.esgotada && (
                       <p
                         data-testid="previa-promocao-sem-efeito"
                         className="ml-1 block text-[11px] font-bold leading-tight text-amber-400"
@@ -7530,6 +7554,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                         Com os preços das variações, a loja não mostra promoção.
                       </p>
                     )}
+                  {dicaDescontoPorOpcao && vitrine.precoOriginal === null && (
+                    <p
+                      role="note"
+                      data-testid="dica-desconto-por-opcao"
+                      className="ml-1 block break-words text-[11px] font-bold leading-tight text-amber-400"
+                    >
+                      {dicaDescontoPorOpcao.texto}
+                    </p>
+                  )}
                 </div>
 
                 {formData.name && (
