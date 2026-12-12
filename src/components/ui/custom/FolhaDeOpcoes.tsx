@@ -13,10 +13,14 @@ import { textoEstoqueBaixo } from "@/lib/texto-estoque-baixo";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { Product } from "@/types";
 import {
+  coresDoNome,
+  estiloDaAmostra,
+  nomeEhDeCor,
+} from "@/utils/cor-da-variacao";
+import {
   type EixoDaVariacao,
   type ModeloDeEixos,
   disponibilidadeDoValor,
-  eixoEhCor,
 } from "@/utils/eixos-da-variacao";
 import {
   Check,
@@ -29,33 +33,26 @@ import {
 import type { ComponentProps } from "react";
 import { QuantitySelector } from "./QuantitySelector";
 
-const cores = new Map([
-  ["azul", "#2563EB"],
-  ["verde", "#16A34A"],
-  ["preto", "#18181B"],
-  ["branco", "#FFFFFF"],
-  ["vermelho", "#DC2626"],
-  ["rosa", "#F472B6"],
-  ["cinza", "#9CA3AF"],
-  ["bege", "#E7D8BB"],
-  ["marrom", "#92400E"],
-  ["amarelo", "#FACC15"],
-  ["roxo", "#7C3AED"],
-  ["laranja", "#F97316"],
-]);
-
 function BolinhaDaCor({
   eixo,
   valor,
-}: { eixo: EixoDaVariacao; valor?: string }) {
-  const cor = eixoEhCor(eixo)
-    ? cores.get(valor?.toLocaleLowerCase() ?? "")
-    : undefined;
-  return cor ? (
+  selecionada = false,
+}: {
+  eixo: EixoDaVariacao;
+  valor?: string;
+  selecionada?: boolean;
+}) {
+  const amostra = valor && nomeEhDeCor(eixo.nome) ? coresDoNome(valor) : [];
+  return amostra.length > 0 ? (
     <span
       aria-hidden="true"
-      className="size-4 shrink-0 rounded-full border border-black/15"
-      style={{ backgroundColor: cor }}
+      className={cn(
+        "size-4 shrink-0 rounded-full border",
+        selecionada
+          ? "border-transparent ring-1 ring-white"
+          : "border-black/15",
+      )}
+      style={estiloDaAmostra(amostra)}
     />
   ) : null;
 }
@@ -331,56 +328,76 @@ export function CorpoDaFolhaDeOpcoes({
                   <div className="min-h-0 overflow-hidden">
                     <div className="flex flex-wrap gap-2 px-3 pb-3">
                       {valores.map(
-                        ({ valor, disponivel, compativel, ultima }) => (
-                          <button
-                            key={valor}
-                            type="button"
-                            aria-label={
-                              !disponivel
-                                ? `${valor}, esgotado`
-                                : !compativel
-                                  ? `${valor}, indisponível com a sua escolha. Toque para trocar`
-                                  : ultima
-                                    ? `${valor}, última unidade`
-                                    : valor
-                            }
-                            disabled={!disponivel}
-                            aria-pressed={escolhido === valor}
-                            title={
-                              !disponivel
-                                ? `${valor} — sem estoque`
-                                : !compativel
-                                  ? `${valor} — indisponível nesta combinação. Toque para trocar.`
-                                  : undefined
-                            }
-                            onClick={() => onEscolher(eixo.chave, valor)}
-                            className={cn(
-                              "flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 border px-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-zinc-900 min-[360px]:min-w-[52px]",
-                              eixoEhCor(eixo) ? "rounded-full" : "rounded-xl",
-                              escolhido === valor
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-900",
-                              !compativel &&
-                                "border-dashed text-zinc-500 line-through",
-                              !disponivel && "cursor-not-allowed",
-                            )}
-                          >
-                            <BolinhaDaCor eixo={eixo} valor={valor} />
-                            <span className="min-w-0 break-words">{valor}</span>
-                            {ultima && (
-                              <span
-                                aria-hidden="true"
-                                className={
-                                  escolhido === valor
-                                    ? "text-white"
-                                    : "text-rose-700"
-                                }
-                              >
-                                · última
+                        ({ valor, disponivel, compativel, ultima }) => {
+                          const apagadoPelaCombinacao =
+                            disponivel && !compativel;
+                          return (
+                            <button
+                              key={valor}
+                              type="button"
+                              aria-label={
+                                !disponivel
+                                  ? `${valor}, esgotado`
+                                  : !compativel
+                                    ? `${valor}, indisponível com a sua escolha. Toque para trocar`
+                                    : ultima
+                                      ? `${valor}, última unidade`
+                                      : valor
+                              }
+                              disabled={!disponivel}
+                              aria-pressed={escolhido === valor}
+                              title={
+                                !disponivel
+                                  ? `${valor} — sem estoque`
+                                  : !compativel
+                                    ? `${valor} — indisponível nesta combinação. Toque para trocar.`
+                                    : undefined
+                              }
+                              onClick={() => onEscolher(eixo.chave, valor)}
+                              className={cn(
+                                "flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 border px-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-zinc-900 min-[360px]:min-w-[52px]",
+                                nomeEhDeCor(eixo.nome)
+                                  ? "rounded-full"
+                                  : "rounded-xl",
+                                escolhido === valor
+                                  ? "border-zinc-900 bg-zinc-900 text-white"
+                                  : apagadoPelaCombinacao
+                                    ? // Esmaecido, borda tracejada e SEM risco: não se
+                                      // confunde com o esgotado de vez (riscado, liso).
+                                      "border-zinc-900/50 bg-zinc-100/60 text-zinc-600"
+                                    : !disponivel
+                                      ? "border-zinc-200 bg-zinc-100/60 text-zinc-500"
+                                      : "border-zinc-200 bg-white text-zinc-900",
+                                apagadoPelaCombinacao
+                                  ? "border-dashed"
+                                  : "border-solid",
+                                !disponivel && "line-through",
+                                !disponivel && "cursor-not-allowed",
+                              )}
+                            >
+                              <BolinhaDaCor
+                                eixo={eixo}
+                                valor={valor}
+                                selecionada={escolhido === valor}
+                              />
+                              <span className="min-w-0 break-words">
+                                {valor}
                               </span>
-                            )}
-                          </button>
-                        ),
+                              {ultima && (
+                                <span
+                                  aria-hidden="true"
+                                  className={
+                                    escolhido === valor
+                                      ? "text-white"
+                                      : "text-rose-700"
+                                  }
+                                >
+                                  · última
+                                </span>
+                              )}
+                            </button>
+                          );
+                        },
                       )}
                     </div>
                     {avisoDoEixo && (
