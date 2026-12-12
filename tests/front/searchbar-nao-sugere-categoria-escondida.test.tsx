@@ -14,13 +14,17 @@ import type { Category, Product } from "@/types";
 const estado = vi.hoisted(() => ({
   produtos: [] as unknown[],
   categorias: [] as unknown[],
+  carregando: false,
 }));
 
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({ products: estado.produtos }),
 }));
 vi.mock("@/hooks/useCategories", () => ({
-  useCategories: () => ({ categories: estado.categorias, isLoading: false }),
+  useCategories: () => ({
+    categories: estado.categorias,
+    isLoading: estado.carregando,
+  }),
   categoriasEmMemoria: () => estado.categorias,
 }));
 vi.mock("@/lib/dataVault", () => ({
@@ -63,6 +67,7 @@ describe("busca do topo — categoria escondida não é sugerida", () => {
       produto("Blusa Verde", "Vestuário"),
     ];
     estado.categorias = [];
+    estado.carregando = false;
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -72,7 +77,7 @@ describe("busca do topo — categoria escondida não é sugerida", () => {
     hospedeiro.remove();
   });
 
-  async function buscarPorVest() {
+  async function buscarPor(termo: string) {
     const { SearchBar } = await import("@/components/ui/custom/SearchBar");
     function Involucro() {
       const [valor, setValor] = useState("");
@@ -88,7 +93,7 @@ describe("busca do topo — categoria escondida não é sugerida", () => {
     )?.set;
     await act(async () => {
       campo.focus();
-      setter?.call(campo, "vest");
+      setter?.call(campo, termo);
       campo.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
@@ -102,6 +107,8 @@ describe("busca do topo — categoria escondida não é sugerida", () => {
       await Promise.resolve();
     });
   }
+
+  const buscarPorVest = () => buscarPor("vest");
 
   // Os botões de um bloco da caixinha, pelo título dele.
   const botoesDoBloco = (titulo: string) => {
@@ -182,5 +189,67 @@ describe("busca do topo — categoria escondida não é sugerida", () => {
       "Vestidos",
       "Vestuário",
     ]);
+  });
+
+  it("deduplica categorias iguais e mantém a primeira grafia", async () => {
+    const prod = (id: string, name: string, category: string): Product => ({
+      ...produto(name, category),
+      id,
+    });
+    estado.produtos = [
+      prod("55555555-5555-4555-8555-555555555501", "Camisa", "Roupas"),
+      prod("55555555-5555-4555-8555-555555555502", "Blusa", "roupas"),
+      prod("55555555-5555-4555-8555-555555555503", "Calça", "Roupas "),
+    ];
+    estado.categorias = [
+      {
+        ...categoria("Roupas", true),
+        id: "55555555-5555-4555-8555-555555555510",
+      },
+    ];
+    await buscarPor("roup");
+
+    expect(botoesDoBloco("Categorias Encontradas")).toEqual(["Roupas"]);
+    expect(botoesDoBloco("Sugestões de Busca")).toEqual(["Roupas"]);
+  });
+
+  it("não oferece Geral fora das categorias ativas", async () => {
+    const prod = (id: string, name: string, category: string): Product => ({
+      ...produto(name, category),
+      id,
+    });
+    estado.produtos = [
+      prod("66666666-6666-4666-8666-666666666601", "Item Solto", "Geral"),
+      prod("66666666-6666-4666-8666-666666666602", "Vestido", "Vestidos"),
+    ];
+    estado.categorias = [
+      {
+        ...categoria("Vestidos", true),
+        id: "66666666-6666-4666-8666-666666666610",
+      },
+    ];
+    await buscarPor("geral");
+
+    expect(botoesDoBloco("Categorias Encontradas")).toEqual([]);
+  });
+
+  it("enquanto as categorias carregam, não descarta Geral", async () => {
+    const prod = (id: string, name: string, category: string): Product => ({
+      ...produto(name, category),
+      id,
+    });
+    estado.produtos = [
+      prod("77777777-7777-4777-8777-777777777701", "Item Solto", "Geral"),
+    ];
+    estado.categorias = [
+      {
+        ...categoria("Vestidos", true),
+        id: "77777777-7777-4777-8777-777777777710",
+      },
+    ];
+    estado.carregando = true;
+    await buscarPor("geral");
+
+    expect(botoesDoBloco("Categorias Encontradas")).toEqual(["Geral"]);
   });
 });

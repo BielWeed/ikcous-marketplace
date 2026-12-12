@@ -16,6 +16,7 @@ import {
   produtoCombinaComBusca,
 } from "@/lib/busca-de-produtos";
 import { soFotosReais } from "@/lib/foto-do-produto";
+import { chaveDaCategoria } from "@/lib/gestao-de-categorias";
 import { miniaturaDaSugestao, usarImagemOriginal } from "@/lib/imageUrl";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
@@ -158,18 +159,29 @@ export function SearchBar({
   };
 
   // Categoria que a lojista escondeu não é sugerida (mesma régua da tela
-  // /search: minúscula, sem espaço nas pontas). Só tira o que sabe estar
-  // escondido: se a lista de categorias ainda não chegou, nada sai.
-  const { categories } = useCategories();
+  // /search: minúscula, sem espaço nas pontas). Só filtra quando a lista de
+  // categorias já chegou: antes disso, nenhuma categoria é descartada.
+  const { categories, isLoading: carregandoCategorias } = useCategories();
   const escondidas = useMemo(
     () =>
       new Set(
         categories
           .filter((c) => !c.isActive)
-          .map((c) => c.name.toLowerCase().trim()),
+          .map((c) => chaveDaCategoria(c.name)),
       ),
     [categories],
   );
+  const ativas = useMemo(
+    () =>
+      new Set(
+        categories
+          .filter((c) => c.isActive)
+          .map((c) => chaveDaCategoria(c.name)),
+      ),
+    [categories],
+  );
+  const listaDeCategoriasPronta =
+    !carregandoCategorias && categories.length > 0;
 
   // Keep localValue in sync with props
   useEffect(() => {
@@ -323,6 +335,13 @@ export function SearchBar({
     const palavras = palavrasDaBusca(query);
 
     const termSet = new Set<string>();
+    const termosVistos = new Set<string>();
+    const adicionarTermo = (termo: string) => {
+      const chave = chaveDaCategoria(termo);
+      if (!chave || termosVistos.has(chave)) return;
+      termosVistos.add(chave);
+      termSet.add(termo);
+    };
 
     products.forEach((p) => {
       if (!p.isActive) return;
@@ -343,7 +362,7 @@ export function SearchBar({
         ) {
           const formatted =
             clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
-          termSet.add(formatted);
+          adicionarTermo(formatted);
         }
       });
 
@@ -351,9 +370,9 @@ export function SearchBar({
       // entra: "anel" sugere "Anéis")
       if (
         categoriaComecaCom(p.category, query, palavras) &&
-        !escondidas.has(p.category.toLowerCase().trim())
+        !escondidas.has(chaveDaCategoria(p.category))
       ) {
-        termSet.add(p.category);
+        adicionarTermo(p.category);
       }
     });
 
@@ -382,19 +401,31 @@ export function SearchBar({
     if (!query) return [];
     const palavras = palavrasDaBusca(query);
 
-    const catSet = new Set<string>();
+    const vistas = new Set<string>();
+    const encontradas: string[] = [];
     products.forEach((p) => {
+      if (!p.isActive) return;
+      const chave = chaveDaCategoria(p.category);
+      if (!chave || vistas.has(chave)) return;
+      if (!categoriaCombina(p.category, palavras)) return;
+      // Só oferece atalhos que a Home aceita (ativas, quando a lista chegou).
       if (
-        p.isActive &&
-        categoriaCombina(p.category, palavras) &&
-        !escondidas.has(p.category.toLowerCase().trim())
+        listaDeCategoriasPronta ? !ativas.has(chave) : escondidas.has(chave)
       ) {
-        catSet.add(p.category);
+        return;
       }
+      vistas.add(chave);
+      encontradas.push(p.category);
     });
 
-    return Array.from(catSet).slice(0, 3);
-  }, [products, deferredLocalValue, escondidas]);
+    return encontradas.slice(0, 3);
+  }, [
+    products,
+    deferredLocalValue,
+    ativas,
+    escondidas,
+    listaDeCategoriasPronta,
+  ]);
 
   // Produtos que a busca acha, do mais ao menos relevante. QUEM decide se um
   // produto entra e' `produtoCombinaComBusca` -- a mesma regra da lista da
