@@ -29,7 +29,10 @@ export function aoVoltarAAba(
   const tentar = () => {
     if (document.visibilityState !== "visible") return;
     const agora = Date.now();
-    if (agora - ultimaLeitura < intervaloMinimoMs) return;
+    const decorrido = agora - ultimaLeitura;
+    // Diferença negativa significa que o relógio do aparelho voltou para trás:
+    // trata como janela vencida para não congelar a releitura.
+    if (decorrido >= 0 && decorrido < intervaloMinimoMs) return;
     ultimaLeitura = agora;
     try {
       const resultado = refazer();

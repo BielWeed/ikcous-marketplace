@@ -14,14 +14,18 @@ export function useRevalidarAoVoltar(
     if (!active) return;
     let emVoo = false;
     const aoVoltar = async () => {
+      const agora = Date.now();
+      const decorrido = agora - ultimaVolta.current;
+      // Diferença negativa significa que o relógio do aparelho voltou para trás:
+      // trata como janela vencida para não congelar a releitura.
       if (
         document.visibilityState !== "visible" ||
         emVoo ||
-        Date.now() - ultimaVolta.current < 30_000 ||
+        (decorrido >= 0 && decorrido < 30_000) ||
         !atual.current.podeReler()
       )
         return;
-      ultimaVolta.current = Date.now();
+      ultimaVolta.current = agora;
       emVoo = true;
       try {
         await atual.current.reler();

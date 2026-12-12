@@ -101,6 +101,7 @@ import {
   ExternalLink,
   Loader2,
   MapPin,
+  Package,
   Plus,
   Printer,
   Tag,
@@ -1227,19 +1228,31 @@ function OrderItemsCard({
               ? variacoesVencidas[item.variantId]
               : undefined;
           const variacao = variacaoEmDia || variacaoVencida;
+          const foto = item.image?.trim();
 
           return (
             <div
               key={`${item.productId}-${item.variantId || "default"}-${indice}`}
               className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
             >
-              <div className="size-12 shrink-0 overflow-hidden rounded-xl border border-admin-border">
-                <LazyImage
-                  src={item.image}
-                  alt={item.name}
-                  className="size-full object-cover"
-                />
-              </div>
+              {foto ? (
+                <div className="size-12 shrink-0 overflow-hidden rounded-xl border border-admin-border">
+                  <LazyImage
+                    src={foto}
+                    alt={item.name}
+                    className="size-full object-cover"
+                  />
+                </div>
+              ) : (
+                // Sem foto (produto sem imagem ou apagado): mostra o icone no
+                // mesmo tamanho em vez de deixar o esqueleto piscando.
+                <span
+                  data-testid="item-sem-foto"
+                  className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-indigo-300/20 bg-indigo-300/10 text-indigo-300"
+                >
+                  <Package aria-hidden="true" className="size-6" />
+                </span>
+              )}
               <div className="min-w-0 flex-1">
                 <p className="break-words text-sm font-medium text-white">
                   {item.name}

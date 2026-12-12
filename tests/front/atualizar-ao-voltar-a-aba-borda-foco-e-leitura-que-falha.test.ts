@@ -147,4 +147,25 @@ describe("aoVoltarAAba — bordas de tempo, foco e leitura que falha", () => {
     expect(acao).toHaveBeenCalledTimes(2);
     soltar();
   });
+
+  it("relógio do aparelho voltando 1 hora para trás permite revalidar e atualiza a marca", () => {
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+    const acao = vi.fn();
+    const soltar = aoVoltarAAba(acao);
+
+    // Relógio recua 1 hora (ex.: ajuste NTP ou manual): trata como janela vencida.
+    vi.setSystemTime(Date.now() - 60 * 60 * 1000);
+    voltarAAba();
+    expect(acao).toHaveBeenCalledTimes(1);
+
+    // Marca atualizada para o novo relógio: volta a respeitar os 30 s.
+    vi.advanceTimersByTime(29_999);
+    voltarAAba();
+    expect(acao).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
+    voltarAAba();
+    expect(acao).toHaveBeenCalledTimes(2);
+    soltar();
+  });
 });

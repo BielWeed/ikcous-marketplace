@@ -307,8 +307,8 @@ export function AbaExtrato({
     () => cortarEmBloco(visiveis, limite),
     [visiveis, limite],
   );
-  const faltam =
-    quantidade - desenhados.reduce((soma, g) => soma + g.linhas.length, 0);
+  const desenhadas = desenhados.reduce((soma, g) => soma + g.linhas.length, 0);
+  const faltam = quantidade - desenhadas;
   const houveEntrada = paraCentavos(totais.entradas) > 0;
   const houveSaida = paraCentavos(totais.saidas) > 0;
   const erroSemDados =
@@ -491,9 +491,14 @@ export function AbaExtrato({
               {faltam > 0 ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    setAmpliado({ visao, limite: limite + TAMANHO_DO_BLOCO })
-                  }
+                  onClick={() => {
+                    // Parte do que ja esta desenhado para um dia grande nao
+                    // prender o proximo clique no mesmo corte.
+                    setAmpliado({
+                      visao,
+                      limite: Math.max(limite, desenhadas) + TAMANHO_DO_BLOCO,
+                    });
+                  }}
                   className={CLASSE_BOTAO_SECUNDARIO}
                 >
                   Ver mais ({faltam}{" "}
