@@ -2212,6 +2212,7 @@ export function OrderDetailsView({
                 type="button"
                 onClick={handleCopyTracking}
                 title="Copiar código de rastreio"
+                aria-label="Copiar código de rastreio"
                 className={cn(
                   "relative flex size-9 flex-shrink-0 items-center justify-center rounded-xl transition-colors after:absolute after:-inset-1 after:content-[''] active:scale-95",
                   order.status === "cancelled"

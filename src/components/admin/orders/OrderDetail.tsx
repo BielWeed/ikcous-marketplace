@@ -430,6 +430,10 @@ const versoesDasNotas = new Map<string, string | null>();
 // já existe (um aparelho criou depois que o outro leu "sem anotação").
 const CODIGO_LINHA_JA_EXISTE = "23505";
 
+// Teto do código de rastreio (o banco não tem trava); a devolução usa o mesmo
+// 60 no banco. Vale para o código JÁ sem espaços.
+const LIMITE_CODIGO_RASTREIO = 60;
+
 const MENSAGEM_RASTREIO_NAO_GRAVADO =
   "O código de rastreio não foi salvo. Tente de novo ou recarregue a página: sua sessão pode ter expirado.";
 
@@ -689,6 +693,7 @@ function OrderHeader({
           }
           className="size-11 shrink-0 rounded-[12px] border border-solid border-admin-border bg-white/5 p-0 text-zinc-200 transition-colors hover:bg-white/10 active:scale-95"
           title="Imprimir Pedido"
+          aria-label="Imprimir Pedido"
         >
           <Printer className="size-5" />
         </Button>
@@ -1668,6 +1673,7 @@ function OrderLogisticsCard({
           id="tracking-input"
           name="trackingCode"
           autoComplete="off"
+          maxLength={LIMITE_CODIGO_RASTREIO}
           value={trackingValue}
           onChange={(e) => setTrackingValue(e.target.value.toUpperCase())}
           placeholder="EX: BR123456789BR"
@@ -1759,6 +1765,7 @@ function OrderLogisticsCard({
           onClick={onCopyTracking}
           className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
           title="Copiar Código"
+          aria-label="Copiar Código"
         >
           {copiedTracking ? (
             <Check className="size-4 text-emerald-400" />
@@ -1773,6 +1780,7 @@ function OrderLogisticsCard({
             rel="noopener noreferrer"
             className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
             title="Rastrear o pacote"
+            aria-label="Rastrear o pacote"
           >
             <ExternalLink className="size-4" />
           </a>
@@ -1782,6 +1790,7 @@ function OrderLogisticsCard({
           disabled={isOffline}
           className="flex size-11 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-white/5 hover:text-white disabled:pointer-events-none disabled:opacity-40"
           title="Editar Código"
+          aria-label="Editar Código"
         >
           <Edit3 className="size-4" />
         </button>
@@ -2880,6 +2889,12 @@ export const OrderDetail = memo(function OrderDetail({
     if (codigo && !codigoDeRastreioTemLetraOuDigito(codigo)) {
       toast.error(
         "O código de rastreio precisa ter pelo menos uma letra ou número.",
+      );
+      return;
+    }
+    if (codigo.length > LIMITE_CODIGO_RASTREIO) {
+      toast.error(
+        "O código de rastreio passa de 60 caracteres. Cole só o código, sem texto em volta.",
       );
       return;
     }

@@ -444,4 +444,15 @@ describe("CheckoutView — barra fixa explica falta de endereço da conta logada
     expect(botaoPendenciaDaBarra()).toBeNull();
     expect(botaoFinalizar().disabled).toBe(false);
   });
+
+  it("o botão de pendência da barra tem área de toque mínima (min-h-11 e py-2)", async () => {
+    armazem.set("ikcous_last_shipping_cep", "38500-000");
+
+    await montar();
+
+    const pendencia = botaoPendenciaDaBarra();
+    expect(pendencia).not.toBeNull();
+    expect(pendencia?.classList.contains("min-h-11")).toBe(true);
+    expect(pendencia?.classList.contains("py-2")).toBe(true);
+  });
 });

@@ -10749,7 +10749,7 @@ export function CheckoutViewDaConta({
                                   block: "start",
                                 });
                           }}
-                          className="mx-auto mt-1.5 flex max-w-md items-center gap-1.5 text-left text-[11px] font-bold text-red-600 underline underline-offset-2"
+                          className="mx-auto mt-1.5 flex min-h-11 max-w-md items-center gap-1.5 py-2 text-left text-[11px] font-bold text-red-600 underline underline-offset-2"
                         >
                           <AlertCircle className="size-3.5 shrink-0" />
                           {pendenciaDeIdentificacao}
