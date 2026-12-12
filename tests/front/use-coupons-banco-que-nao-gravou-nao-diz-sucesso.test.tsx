@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { setCachedCouponsData } from "@/utils/admin_cache";
+import { cachedCouponsData, setCachedCouponsData } from "@/utils/admin_cache";
 import { act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { toast } from "sonner";
@@ -17,10 +17,14 @@ const banco = vi.hoisted(() => ({
     data: unknown;
     error: { code?: string; message?: string } | null;
   },
+  listar: vi.fn<() => Promise<{ data: unknown; error: unknown }>>(),
 }));
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: () => ({
+      select: () => ({
+        order: () => banco.listar(),
+      }),
       update: () => ({
         eq: () => ({ select: async () => banco.resposta }),
       }),
@@ -57,6 +61,7 @@ describe("cupom: o painel só confirma o que o banco gravou", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     banco.resposta = { data: [{ id: "c" }], error: null };
+    banco.listar.mockReset().mockResolvedValue({ data: [], error: null });
     vi.spyOn(console, "error").mockImplementation(() => {});
     setCachedCouponsData([cupomNaTela]);
     hospedeiro = document.createElement("div");
@@ -107,17 +112,54 @@ describe("cupom: o painel só confirma o que o banco gravou", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("delete com 0 linhas rejeita e NÃO diz 'Cupom removido'", async () => {
+  it("delete com 0 linhas avisa já excluído e relê a lista", async () => {
     banco.resposta = { data: [], error: null };
     await act(async () => {
       await expect(hook.deleteCoupon("c")).rejects.toThrow(
         "Nenhum cupom foi apagado.",
       );
     });
+    await act(async () => {});
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Este cupom já tinha sido excluído.",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(banco.listar).toHaveBeenCalledTimes(1);
+    expect(hook.coupons).toEqual([]);
+    expect(cachedCouponsData).toEqual([]);
+    expect(hook.loading).toBe(false);
+  });
+
+  it("delete com 0 linhas e releitura falha dá só um toast", async () => {
+    banco.resposta = { data: [], error: null };
+    banco.listar.mockResolvedValueOnce({
+      data: null,
+      error: { message: "rede instável" },
+    });
+    await act(async () => {
+      await expect(hook.deleteCoupon("c")).rejects.toThrow(
+        "Nenhum cupom foi apagado.",
+      );
+    });
+    await act(async () => {});
+    expect(banco.listar).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Este cupom já tinha sido excluído.",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("delete com erro genérico mantém 'Erro ao remover cupom'", async () => {
+    const error = { code: "PGRST000", message: "falha de rede" };
+    banco.resposta = { data: null, error };
+    await act(async () => {
+      await expect(hook.deleteCoupon("c")).rejects.toBe(error);
+    });
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       "Erro ao remover cupom",
     );
     expect(toast.success).not.toHaveBeenCalled();
+    expect(banco.listar).not.toHaveBeenCalled();
   });
 
   it("delete de cupom já usado (23503) rejeita e aponta a saída: DESATIVAR", async () => {
@@ -133,5 +175,6 @@ describe("cupom: o painel só confirma o que o banco gravou", () => {
       }),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    expect(banco.listar).not.toHaveBeenCalled();
   });
 });

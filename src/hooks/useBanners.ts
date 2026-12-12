@@ -72,8 +72,8 @@ const TEXTO_SEM_RESPOSTA_AO_ADICIONAR = `${SEM_RESPOSTA_DO_BANNER} o banner foi 
 const TEXTO_SEM_RESPOSTA_AO_EDITAR = `${SEM_RESPOSTA_DO_BANNER} a mudança foi salva. ${CONFIRA_A_LISTA}`;
 const TEXTO_SEM_RESPOSTA_AO_REORDENAR = `${SEM_RESPOSTA_DO_BANNER} a nova ordem foi salva. ${CONFIRA_A_LISTA}`;
 const TEXTO_SEM_RESPOSTA_AO_EXCLUIR = `${SEM_RESPOSTA_DO_BANNER} o banner foi excluído. ${CONFIRA_A_LISTA}`;
-// O banner sumiu do banco entre a leitura da tela e a gravação (editar ou
-// trocar a ordem): mesma frase nos dois caminhos.
+// O banner sumiu do banco entre a leitura da tela e a gravação (editar,
+// excluir ou trocar a ordem): mesma frase nos três caminhos.
 const TEXTO_BANNER_EXCLUIDO_EM_OUTRO_APARELHO =
   "Este banner foi excluído em outro aparelho ou você não tem mais acesso a ele.";
 // A resposta do INSERT se perdeu (erro sem código): o banco pode ter gravado.
@@ -1434,7 +1434,11 @@ export function useBanners(adminMode = false) {
       );
 
       if (error) throw error;
-      if (!apagadas?.length) throw new Error("Nenhum banner foi apagado.");
+      if (!apagadas?.length) {
+        const indisponivel = new Error("Nenhum banner foi apagado.");
+        indisponivel.name = "BannerIndisponivel";
+        throw indisponivel;
+      }
 
       const atuais = bannersRef.current;
       const deletedBanner = atuais.find((b) => b.id === id);
@@ -1454,7 +1458,17 @@ export function useBanners(adminMode = false) {
       toast.success("Banner excluído com sucesso!");
     } catch (error) {
       console.error("Error deleting banner:", error);
-      if (!aoFicarSemResposta(error)) toast.error("Erro ao excluir banner.");
+      if (aoFicarSemResposta(error)) {
+        // Aviso e releitura já saíram: nada a acrescentar.
+      } else if (
+        error instanceof Error &&
+        error.name === "BannerIndisponivel"
+      ) {
+        toast.error(TEXTO_BANNER_EXCLUIDO_EM_OUTRO_APARELHO);
+        await fetchBanners(false, true, true);
+      } else {
+        toast.error("Erro ao excluir banner.");
+      }
       throw error;
     } finally {
       mutacoesEmVooPorIdRef.current.delete(id);

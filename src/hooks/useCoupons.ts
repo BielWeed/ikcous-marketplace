@@ -674,7 +674,11 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       );
 
       if (error) throw error;
-      if (!apagadas?.length) throw new Error("Nenhum cupom foi apagado.");
+      if (!apagadas?.length) {
+        const jaExcluido = new Error("Nenhum cupom foi apagado.");
+        jaExcluido.name = "CupomJaExcluido";
+        throw jaExcluido;
+      }
 
       if (montadoRef.current) {
         setCoupons((prev) => prev.filter((c) => c.id !== id));
@@ -700,6 +704,11 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       const mensagem = String((error as { message?: string })?.message ?? "");
       if (ehConsultaSemResposta(error)) {
         toast.error(MENSAGEM_GRAVACAO_SEM_RESPOSTA);
+        if (montadoRef.current && geracao === lerGeracaoDosCachesDeAdmin()) {
+          void fetchCoupons(true, false);
+        }
+      } else if (error instanceof Error && error.name === "CupomJaExcluido") {
+        toast.error("Este cupom já tinha sido excluído.");
         if (montadoRef.current && geracao === lerGeracaoDosCachesDeAdmin()) {
           void fetchCoupons(true, false);
         }

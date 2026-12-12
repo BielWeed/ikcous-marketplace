@@ -2865,9 +2865,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       await deleteBanner(alvo.id, alvo.imageUrl);
     } catch (error) {
       console.error("Erro ao deletar banner:", error);
-      // Sem resposta: o hook já avisou que não se sabe se excluiu.
-      if (!ehConsultaSemResposta(error))
-        toast.error("Erro ao excluir o banner.");
+      // o toast de erro já foi dado no hook (useBanners)
     } finally {
       acoesEmVooRef.current.delete(alvo.id);
       setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
