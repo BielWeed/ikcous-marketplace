@@ -9,9 +9,50 @@ const FORMATADOR_ANO_DA_LOJA = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
+const FORMATADOR_MES_ANO_CURTO_DA_LOJA = new Intl.DateTimeFormat("pt-BR", {
+  month: "short",
+  year: "numeric",
+  timeZone: FUSO_DA_LOJA,
+});
+
+const FORMATADOR_MES_ANO_LONGO_DA_LOJA = new Intl.DateTimeFormat("pt-BR", {
+  month: "long",
+  year: "numeric",
+  timeZone: FUSO_DA_LOJA,
+});
+
 /** Ano de 4 dígitos ("2026") no calendário da loja (Brasília). */
 export function anoNoFusoDaLoja(quando: Date = new Date()): string {
   return FORMATADOR_ANO_DA_LOJA.format(quando);
+}
+
+/**
+ * Mês e ano de um instante no calendário da loja (Brasília):
+ * - "curto": "out/2026" (selo "Cliente desde" no Perfil);
+ * - "longo": "março de 2026" (selo "Membro desde" no Perfil público).
+ * Entrada ausente ou ilegível devolve `null`.
+ */
+export function mesAnoNoFusoDaLoja(
+  iso: string | null | undefined,
+  formato: "curto" | "longo",
+): string | null {
+  if (typeof iso !== "string" || !iso) return null;
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return null;
+
+  const formatador =
+    formato === "curto"
+      ? FORMATADOR_MES_ANO_CURTO_DA_LOJA
+      : FORMATADOR_MES_ANO_LONGO_DA_LOJA;
+  const partes = formatador.formatToParts(data);
+  const mes = partes.find((parte) => parte.type === "month")?.value;
+  const ano = partes.find((parte) => parte.type === "year")?.value;
+  if (!mes || !ano) return null;
+
+  if (formato === "curto") {
+    return `${mes.replace(/\./g, "").toLowerCase()}/${ano}`;
+  }
+  return `${mes.toLowerCase()} de ${ano}`;
 }
 
 export function dataNoFusoDaLoja(

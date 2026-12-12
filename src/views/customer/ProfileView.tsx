@@ -96,6 +96,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { AVISO_DE_PEDIDOS_SALVOS } from "@/lib/aviso-de-pedidos-salvos";
+import { mesAnoNoFusoDaLoja } from "@/lib/data-da-loja";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
@@ -886,15 +887,10 @@ export function ProfileView({
   }, [orders]);
 
   // "Cliente desde mês/ano": só com a data de criação que a conta JÁ traz no
-  // contexto de auth; sem ela (ou ilegível) o selo some, nada é inventado.
+  // contexto de auth, no calendário da loja; sem ela (ou ilegível) o selo some.
   const clienteDesde = useMemo(() => {
     const bruto = user?.created_at ?? profile?.created_at;
-    const data = bruto ? new Date(bruto) : null;
-    if (!data || Number.isNaN(data.getTime())) return null;
-    const mes = data
-      .toLocaleDateString("pt-BR", { month: "short" })
-      .replace(".", "");
-    return `${mes}/${data.getFullYear()}`;
+    return mesAnoNoFusoDaLoja(bruto, "curto");
   }, [user, profile]);
   const whatsapp = String(profile?.whatsapp ?? "").trim();
 

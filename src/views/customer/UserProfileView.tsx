@@ -2,6 +2,7 @@ import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { StarRating } from "@/components/ui/custom/StarRating";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useStore } from "@/contexts/StoreContext";
+import { mesAnoNoFusoDaLoja } from "@/lib/data-da-loja";
 import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -13,8 +14,6 @@ import { tempoRelativo } from "@/lib/tempo-relativo";
 import type { View } from "@/types";
 import { CAPA_PADRAO_URL } from "@/utils/covers";
 import { haptic } from "@/utils/haptic";
-import { format } from "date-fns/format";
-import { ptBR } from "date-fns/locale/pt-BR";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -312,13 +311,8 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
   };
 
   const formattedMemberSince = useMemo(() => {
-    if (!profile?.created_at) return "";
-    try {
-      const date = new Date(profile.created_at);
-      return `Membro desde ${format(date, "MMMM 'de' yyyy", { locale: ptBR })}`;
-    } catch {
-      return "";
-    }
+    const mesAno = mesAnoNoFusoDaLoja(profile?.created_at, "longo");
+    return mesAno ? `Membro desde ${mesAno}` : "";
   }, [profile]);
 
   // Nome só com espaços não tem inicial (cai no "U"), e `Array.from` pega o

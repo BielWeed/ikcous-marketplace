@@ -182,31 +182,35 @@ export const OrderReceipt = memo(function OrderReceipt({
 
         <div className="mb-4">
           <p className="mb-1 border-b border-black font-bold">ITENS:</p>
-          <div className="space-y-1">
-            {order.items.map((item, i) => {
-              const rotulo =
-                rotuloDaVariacaoGuardada(item) ||
-                (item.variantId ? variacoes?.[item.variantId] : "");
-              return (
-                <div
-                  key={i}
-                  className="flex justify-between gap-2 print:break-inside-avoid"
-                >
-                  <span className="min-w-0 flex-1 break-words">
-                    {item.quantity}x {item.name?.trim() || "Produto"}
-                    {rotulo && (
-                      <span className="block break-words pl-4 text-xs">
-                        {rotulo}
-                      </span>
-                    )}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap">
-                    R$ {reais((item.price || 0) * (item.quantity || 0))}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          {order.items.length === 0 ? (
+            <p className="text-xs">Sem itens registrados</p>
+          ) : (
+            <div className="space-y-1">
+              {order.items.map((item, i) => {
+                const rotulo =
+                  rotuloDaVariacaoGuardada(item) ||
+                  (item.variantId ? variacoes?.[item.variantId] : "");
+                return (
+                  <div
+                    key={i}
+                    className="flex justify-between gap-2 print:break-inside-avoid"
+                  >
+                    <span className="min-w-0 flex-1 break-words">
+                      {item.quantity}x {item.name?.trim() || "Produto"}
+                      {rotulo && (
+                        <span className="block break-words pl-4 text-xs">
+                          {rotulo}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap">
+                      R$ {reais((item.price || 0) * (item.quantity || 0))}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="mb-4 border-t border-dashed border-black pt-4 print:break-inside-avoid">

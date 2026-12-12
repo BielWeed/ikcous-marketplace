@@ -138,7 +138,7 @@ export function mensagemMototaxi(order: Order, loja: string): string {
   const completa = juntar(
     ...dadosDaEntrega,
     linhaDaNota(observacao),
-    `Itens: ${itens.join("; ")}`,
+    itens.length > 0 ? `Itens: ${itens.join("; ")}` : "",
     pagamento,
     linhaDaLoja,
   );
