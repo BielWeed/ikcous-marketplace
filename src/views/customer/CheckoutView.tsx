@@ -126,6 +126,7 @@ import {
 } from "@/lib/cpf-da-conta";
 import { descartarPendenteDaConta } from "@/lib/cpf-pendente-do-cadastro";
 import {
+  type OrigemDaEscolhaDoEndereco,
   enderecoDeEntregaEfetivo,
   resumoDoEndereco,
 } from "@/lib/endereco-de-entrega";
@@ -1394,6 +1395,7 @@ export function CheckoutViewDaConta({
     // D1: o endereço ESCOLHIDO mora no CartContext — fonte compartilhada
     // com o carrinho, cuja calculadora aponta para o CEP deste endereço.
     enderecoSelecionadoId: selectedAddressId,
+    enderecoEscolhidoPelaCliente,
     setEnderecoSelecionadoId: setSelectedAddressId,
     freteIndefinido: ctxFreteIndefinido,
     freteGratis,
@@ -3363,7 +3365,11 @@ export function CheckoutViewDaConta({
   // escolhido ou, na falta, o principal/primeiro do cadastro — o mesmo que
   // o auto-select grava no CartContext para o carrinho seguir.
   const enderecoEfetivo = user
-    ? enderecoDeEntregaEfetivo(addresses, selectedAddressId)
+    ? enderecoDeEntregaEfetivo(
+        addresses,
+        selectedAddressId,
+        enderecoEscolhidoPelaCliente,
+      )
     : undefined;
   const enderecoVivoRef = useRef(enderecoEfetivo);
   enderecoVivoRef.current = enderecoEfetivo;
@@ -4856,8 +4862,8 @@ export function CheckoutViewDaConta({
   useReleituraDosEnderecosAoVoltar(user?.id, true, fetchAddresses);
 
   const handleSelectAddress = useCallback(
-    (address: Address) => {
-      setSelectedAddressId(address.id);
+    (address: Address, origem: OrigemDaEscolhaDoEndereco = "cliente") => {
+      setSelectedAddressId(address.id, origem);
     },
     [setSelectedAddressId],
   );
@@ -4867,15 +4873,31 @@ export function CheckoutViewDaConta({
   // principal (`enderecoDeEntregaEfetivo`), mas o pedido saía com o id velho e
   // o servidor o recusava. Id que não está na lista (já carregada: lista vazia
   // é "ainda não sei", nunca "apagado") cede à escolha automática.
+  //
+  // TROCA DO PRINCIPAL APÓS ESCOLHA AUTOMÁTICA: se o id guardado veio do
+  // próprio checkout (`enderecoEscolhidoPelaCliente === false`), ele também
+  // acompanha quando outro endereço vira o principal da lista. Escolha
+  // explícita da cliente (`true`) ou dublê sem origem (`undefined`) segue
+  // preservada enquanto existir na lista.
   useEffect(() => {
     if (addresses.length === 0) return;
     const escolhaValida =
       !!selectedAddressId && addresses.some((a) => a.id === selectedAddressId);
-    if (!escolhaValida) {
-      const defaultAddr = addresses.find((a) => a.is_default) || addresses[0];
-      handleSelectAddress(defaultAddr);
+    const principal = addresses.find((a) => a.is_default);
+    const automaticaSuperadaPeloPrincipal =
+      enderecoEscolhidoPelaCliente === false &&
+      !!principal &&
+      principal.id !== selectedAddressId;
+    if (!escolhaValida || automaticaSuperadaPeloPrincipal) {
+      const defaultAddr = principal || addresses[0];
+      handleSelectAddress(defaultAddr, "automatica");
     }
-  }, [addresses, selectedAddressId, handleSelectAddress]);
+  }, [
+    addresses,
+    selectedAddressId,
+    enderecoEscolhidoPelaCliente,
+    handleSelectAddress,
+  ]);
   // A LISTA CONFIRMADA VAZIA (27/11/2026): o efeito de cima não age com a
   // lista vazia ("ainda não sei"), mas `contaSemEnderecoSalvo` só é true
   // quando o SERVIDOR confirmou a lista vazia — aí o id é de um endereço
@@ -5880,7 +5902,7 @@ export function CheckoutViewDaConta({
       // Use history.back() to close instead of direct state set
       // This ensures history is cleared and triggers our backOverride cleanup
       globalThis.history.back();
-      handleSelectAddress(result);
+      handleSelectAddress(result, "cliente");
       // Auto-scroll back to summary section if needed
       globalThis.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -9688,7 +9710,7 @@ export function CheckoutViewDaConta({
                       selectable
                       selectedId={selectedAddressId || undefined}
                       onSelect={(endereco) => {
-                        handleSelectAddress(endereco);
+                        handleSelectAddress(endereco, "cliente");
                         // Escolheu um endereço da lista: recolhe de volta ao
                         // resumo, já com o novo endereço — mesmo gesto de
                         // "Trocar" da ShippingCalculator em `modoResumo`, logo

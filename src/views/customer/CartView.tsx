@@ -351,6 +351,7 @@ function ConteudoDoCarrinho({
     shippingCep,
     setShippingCep,
     enderecoSelecionadoId,
+    enderecoEscolhidoPelaCliente,
     setEnderecoSelecionadoId,
   } = useCart();
 
@@ -372,6 +373,27 @@ function ConteudoDoCarrinho({
     loading: enderecosCarregando,
     erroAoCarregar: enderecosNaoCarregaram,
   } = useAddresses();
+  // Mesmo critério do checkout (`contaSemEnderecoSalvo` em CheckoutView.tsx):
+  // lista vazia só significa "conta sem endereço" quando a leitura do servidor
+  // terminou com sucesso para ESTA conta — nunca durante carregamento nem em
+  // falha de leitura.
+  const [enderecosLidosDaConta, setEnderecosLidosDaConta] = useState<
+    string | null
+  >(null);
+  const contaSemEnderecoSalvo =
+    !!user &&
+    enderecosLidosDaConta === user.id &&
+    addresses.length === 0 &&
+    !enderecosCarregando &&
+    !enderecosNaoCarregaram;
+  const lerEnderecosDaConta = useCallback(() => {
+    const idDaConta = user?.id;
+    return fetchAddresses({
+      aoLer: () => {
+        if (idDaConta) setEnderecosLidosDaConta(idDaConta);
+      },
+    });
+  }, [user?.id, fetchAddresses]);
   // Lista vazia NÃO prova "sem endereço": num aparelho sem lista guardada, é
   // também o que sobra enquanto a leitura roda ou depois que ela falhou. Só
   // com a leitura terminada e boa é que "Cadastrar endereço" é verdade
@@ -380,7 +402,11 @@ function ConteudoDoCarrinho({
   const enderecosFalharam =
     !enderecosCarregando && enderecosNaoCarregaram && addresses.length === 0;
   const enderecoDestino = user
-    ? enderecoDeEntregaEfetivo(addresses, enderecoSelecionadoId)
+    ? enderecoDeEntregaEfetivo(
+        addresses,
+        enderecoSelecionadoId,
+        enderecoEscolhidoPelaCliente,
+      )
     : undefined;
   const cepDoDestino = user
     ? (enderecoDestino?.cep ?? null)
@@ -396,12 +422,59 @@ function ConteudoDoCarrinho({
   const usuarioId = user?.id;
   useEffect(() => {
     if (usuarioId) {
-      fetchAddresses();
+      lerEnderecosDaConta();
     }
-  }, [usuarioId, fetchAddresses]);
+  }, [usuarioId, lerEnderecosDaConta]);
   // A aba fica montada no fundo: outro aparelho pode ter mudado o endereço
   // (e portanto o frete) enquanto ela estava escondida ou o app em segundo plano.
   useReleituraDosEnderecosAoVoltar(user?.id, isActive, fetchAddresses);
+
+  // Escolha automática (feita pelo checkout, não por toque da cliente) acompanha
+  // a troca do endereço principal assim que a lista atualiza.
+  useEffect(() => {
+    if (
+      !user ||
+      !enderecoSelecionadoId ||
+      enderecoEscolhidoPelaCliente !== false
+    ) {
+      return;
+    }
+    const principal = addresses.find((a) => a.is_default);
+    if (principal && principal.id !== enderecoSelecionadoId) {
+      setEnderecoSelecionadoId(principal.id, "automatica");
+    }
+  }, [
+    user,
+    addresses,
+    enderecoSelecionadoId,
+    enderecoEscolhidoPelaCliente,
+    setEnderecoSelecionadoId,
+  ]);
+
+  // Conta com lista de endereços CONFIRMADA vazia (ex.: apagou o único
+  // endereço em outra tela): limpa o frete de ENTREGA guardado para o total
+  // voltar a "A calcular". Preserva retirada na loja (CEP não depende de
+  // endereço salvo) e nunca limpa durante carregamento ou em erro.
+  // SÓ com o carrinho à frente (`isActive`): esta aba fica montada atrás do
+  // checkout, e ali a conta sem endereço salvo cota e escolhe frete pelo CEP
+  // digitado (retirada na loja) — o carrinho de fundo não pode desfazer a
+  // cotação do checkout nem apagar o CEP dela. Ao voltar, o efeito roda de novo.
+  useEffect(() => {
+    if (!isActive || !contaSemEnderecoSalvo) return;
+    if (
+      selectedShippingOption &&
+      !ehRetiradaNaLoja(selectedShippingOption.id)
+    ) {
+      setSelectedShippingOption(null);
+      setShippingCep(null);
+    }
+  }, [
+    isActive,
+    contaSemEnderecoSalvo,
+    selectedShippingOption,
+    setSelectedShippingOption,
+    setShippingCep,
+  ]);
 
   const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
   const computador = useTelaDeComputador();
@@ -560,7 +633,7 @@ function ConteudoDoCarrinho({
     const novo = addresses.find((a) => !antes.has(a.id));
     if (!novo) return;
     idsAntesDoCadastroRef.current = null;
-    setEnderecoSelecionadoId(novo.id);
+    setEnderecoSelecionadoId(novo.id, "cliente");
   }, [addresses, setEnderecoSelecionadoId]);
   // Voltou ao carrinho: o cadastro iniciado daqui já terminou (salvo — e aí
   // o efeito acima, que roda antes, já escolheu o novo) ou foi abandonado.
@@ -1572,7 +1645,7 @@ function ConteudoDoCarrinho({
                             lendoOsEnderecos ? null : enderecosFalharam ? (
                               <button
                                 type="button"
-                                onClick={() => void fetchAddresses()}
+                                onClick={() => void lerEnderecosDaConta()}
                                 className="min-h-11 select-none rounded-xl border border-solid border-border bg-background px-3 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted"
                               >
                                 Tentar de novo
@@ -1683,10 +1756,18 @@ function ConteudoDoCarrinho({
                                   // mostra o principal como "Selecionado" —
                                   // tocá-lo tem de trocar o id morto pelo
                                   // dele, ou o checkout envia um addressId
-                                  // que não existe. Mesmo id guardado: só
-                                  // fecha.
-                                  if (endereco.id !== enderecoSelecionadoId) {
-                                    setEnderecoSelecionadoId(endereco.id);
+                                  // que não existe. Se a escolha atual era
+                                  // automática (`=== false`), tocar no mesmo
+                                  // id promove a escolha para explícita da
+                                  // cliente. Mesmo id já explícito: só fecha.
+                                  if (
+                                    endereco.id !== enderecoSelecionadoId ||
+                                    enderecoEscolhidoPelaCliente === false
+                                  ) {
+                                    setEnderecoSelecionadoId(
+                                      endereco.id,
+                                      "cliente",
+                                    );
                                   }
                                   setEscolhendoEndereco(false);
                                 }}
