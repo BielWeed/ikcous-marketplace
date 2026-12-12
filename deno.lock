@@ -209,7 +209,6 @@
         "npm:@types/node@^24.10.1",
         "npm:@types/react-dom@^19.2.3",
         "npm:@types/react@^19.2.5",
-        "npm:@vercel/global-config@^1.5.1",
         "npm:@vitejs/plugin-react@^5.2.0",
         "npm:autoprefixer@^10.6.1",
         "npm:canvas-confetti@^1.9.4",
