@@ -130,4 +130,24 @@ describe("ProductView — aviso de estoque baixo concorda em número", () => {
     expect(hospedeiro.textContent).toContain("Restam apenas 3!");
     expect(hospedeiro.textContent).not.toContain("Apenas 3 restam!");
   });
+
+  it("borda do limiar — 5 unidades: avisa 'Restam apenas 5!' em âmbar e não diz 'Em estoque:'", async () => {
+    await montar(5);
+    const rotulo = [...hospedeiro.querySelectorAll("span")].find(
+      (el) => el.textContent === "Restam apenas 5!",
+    );
+    expect(rotulo).toBeDefined();
+    expect(rotulo?.classList.contains("text-amber-800")).toBe(true);
+    expect(hospedeiro.textContent).not.toContain("Em estoque:");
+  });
+
+  it("borda do limiar — 6 unidades: mostra 'Em estoque: 6' em verde e não avisa 'Restam apenas'", async () => {
+    await montar(6);
+    const rotulo = [...hospedeiro.querySelectorAll("span")].find(
+      (el) => el.textContent === "Em estoque: 6",
+    );
+    expect(rotulo).toBeDefined();
+    expect(rotulo?.classList.contains("text-emerald-700")).toBe(true);
+    expect(hospedeiro.textContent).not.toContain("Restam apenas");
+  });
 });

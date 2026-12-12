@@ -29,6 +29,7 @@ import {
 } from "@/lib/gravar-foto-com-piramide";
 import { projetoDaFotoTransforma } from "@/lib/imageUrl";
 import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { mapProductFromDB } from "@/lib/mappers";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { marcaDe, nomesDasCopias } from "@/lib/piramide-da-foto-nomes";
@@ -74,7 +75,6 @@ import {
   lerGeracaoDosCachesDeAdmin,
   registrarLimpadorDeCachesDeAdmin,
 } from "@/utils/admin-cache-generation";
-import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/utils/avisos-do-lojista";
 import { produtoSemCustoEmEstoque } from "@/utils/produtos-sem-custo";
 import { TruthGate } from "@/utils/truth_gate";
 import { useCallback, useEffect, useRef, useState } from "react";

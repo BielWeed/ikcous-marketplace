@@ -423,7 +423,7 @@ describe("Ofertas Lateral em duas fileiras", () => {
 
   it("estoque âmbar para pouco, vermelho para esgotado, nada quando sobra; linha de 12px bold", async () => {
     await montar([
-      produto("pouco", { stock: 8 }),
+      produto("pouco", { stock: 5 }),
       produto("fim", { stock: 0 }),
       produto("cheio", { stock: 50 }),
       produto("um", { stock: 1 }),
@@ -432,7 +432,7 @@ describe("Ofertas Lateral em duas fileiras", () => {
       por(id).querySelector("[data-estoque-oferta]") as HTMLElement;
     const ponto = (c: HTMLElement) =>
       c.querySelector("span[aria-hidden='true'].rounded-full") as HTMLElement;
-    expect(estoque("pouco").textContent).toBe("Restam 8");
+    expect(estoque("pouco").textContent).toBe("Restam 5");
     expect(estoque("pouco").className).toContain("text-amber-700");
     expect(ponto(por("pouco")).className).toContain("bg-amber-600");
     expect(estoque("fim").textContent).toBe("Esgotado");

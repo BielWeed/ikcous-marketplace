@@ -199,7 +199,7 @@ describe("Ofertas Lateral", () => {
 
   it("estoque no rodapé com ponto colorido: âmbar para pouco, vermelho para esgotado", async () => {
     await montar([
-      produto("pouco", { stock: 8 }),
+      produto("pouco", { stock: 5 }),
       produto("fim", { stock: 0 }),
       produto("cheio", { stock: 50 }),
     ]);
@@ -212,7 +212,7 @@ describe("Ofertas Lateral", () => {
     expect(ponto(por("cheio"))).toBeNull();
     // O ponto vem logo antes do texto, na mesma linha do carrinho.
     const rodape = ponto(por("pouco")).parentElement as HTMLElement;
-    expect(rodape.textContent).toContain("Restam 8");
+    expect(rodape.textContent).toContain("Restam 5");
     expect(rodape.contains(ponto(por("pouco")))).toBe(true);
     expect(rodape.className).toContain("mt-auto");
   });
@@ -313,32 +313,32 @@ describe("Ofertas Lateral", () => {
   });
 
   it("preço e disponibilidade vêm antes do botão, e o nome é cortado em duas linhas", async () => {
-    await montar([produto("Bobbie Goods", { stock: 8 }), produto("b")]);
+    await montar([produto("Bobbie Goods", { stock: 5 }), produto("b")]);
     const c = cartoes()[0];
     expect(c.querySelector("h3")?.className).toContain("line-clamp-2");
     const texto = c.textContent ?? "";
     expect(texto).toContain("50% OFF");
     expect(texto).toContain("De R$");
     expect(texto).toContain("50,00");
-    expect(texto).toContain("Restam 8");
+    expect(texto).toContain("Restam 5");
     const preco = c.querySelector("[data-preco-oferta]") as Element;
     const compra = c.querySelector("[data-compra-oferta]") as Element;
     expect(
       preco.compareDocumentPosition(compra) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const restam = [...c.querySelectorAll("span")]
-      .filter((s) => s.textContent === "Restam 8")
+      .filter((s) => s.textContent === "Restam 5")
       .pop() as HTMLElement;
     expect(restam.className).toContain("text-amber-700");
   });
 
   it("estoque só aparece quando é pouco; último e esgotado têm texto próprio", async () => {
     await montar([
-      produto("normal", { stock: 11 }),
+      produto("normal", { stock: 6 }),
       produto("um", { stock: 1 }),
       produto("fim", { stock: 0 }),
     ]);
-    expect(host.textContent).not.toContain("Restam 11");
+    expect(host.textContent).not.toContain("Restam 6");
     expect(host.textContent).toContain("Resta 1!");
     const fim = cartoes().find((c) => c.dataset.ofertaLateral === "fim");
     expect(fim?.textContent).toContain("Esgotado");

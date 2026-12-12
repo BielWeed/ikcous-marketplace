@@ -1,18 +1,11 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
 import { prazoParaAceitarVisitante } from "@/lib/vagas-de-visitante";
 import type { Order, View } from "@/types";
 
-/**
- * O limiar de estoque baixo do projeto quando o produto nao tem um proprio.
- *
- * NAO e' um numero escolhido aqui: vem de `COALESCE(estoque_minimo, 5)` em
- * `supabase/migrations/20260902000000_kpi_usa_o_mesmo_estoque_que_a_tela.sql`,
- * que e' o mesmo limiar do KPI "Estoque Baixo" do painel. Dois numeros
- * diferentes para a mesma pergunta e' pior que nenhum.
- */
-export const LIMIAR_PADRAO_DE_ESTOQUE = 5;
+export { LIMIAR_PADRAO_DE_ESTOQUE };
 
 export type TipoDeAviso =
   | "pedido"

@@ -236,12 +236,12 @@ describe("desenho Compacto - selo na linha do preço antigo, estoque em texto", 
     expect(foto(fim).textContent).not.toMatch(/Esgotado/);
   });
 
-  it("estoque 10 ainda avisa, 11 não (a linha continua reservada, vazia)", async () => {
-    const dez = await montar(produto("a", { originalPrice: 82, stock: 10 }));
-    expect(estoque(dez)?.textContent).toBe("Restam 10");
-    const onze = await montar(produto("a", { originalPrice: 82, stock: 11 }));
-    expect(estoque(onze)).not.toBeNull();
-    expect(estoque(onze)?.textContent).toBe("");
+  it("estoque 5 ainda avisa, 6 não (a linha continua reservada, vazia)", async () => {
+    const cinco = await montar(produto("a", { originalPrice: 82, stock: 5 }));
+    expect(estoque(cinco)?.textContent).toBe("Restam 5");
+    const seis = await montar(produto("a", { originalPrice: 82, stock: 6 }));
+    expect(estoque(seis)).not.toBeNull();
+    expect(estoque(seis)?.textContent).toBe("");
   });
 
   it("sem desconto: a linha do preço antigo continua lá, vazia e com a mesma altura", async () => {

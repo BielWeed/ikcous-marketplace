@@ -108,7 +108,7 @@ describe("ProductView — rótulo 'Em estoque: N' usa text-emerald-700 (contrast
     vi.unstubAllGlobals();
   });
 
-  it("estoque saudável (>3 unidades): o rótulo troca de tom", async () => {
+  it("estoque saudável (>5 unidades): o rótulo troca de tom", async () => {
     const { ProductView } = await import("@/views/customer/ProductView");
 
     await act(async () => {

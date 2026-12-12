@@ -401,14 +401,14 @@ describe("Ofertas Compactas", () => {
         originalPrice: 1599.9,
         stock: 1,
       }),
-      produto("normal", { stock: 11 }),
-      produto("dez", { stock: 10 }),
+      produto("normal", { stock: 6 }),
+      produto("cinco", { stock: 5 }),
       produto("simples", { originalPrice: undefined }),
       produto("fim", { stock: 0 }),
     ]);
     expect(host.textContent).toContain("Resta 1!");
-    expect(host.textContent).toContain("Restam 10");
-    expect(host.textContent).not.toContain("Restam 11");
+    expect(host.textContent).toContain("Restam 5");
+    expect(host.textContent).not.toContain("Restam 6");
     expect(host.textContent).toContain("Esgotado");
     expect(host.querySelectorAll("[data-sem-foto]")).toHaveLength(5);
     const longo = cartoes().find((c) =>

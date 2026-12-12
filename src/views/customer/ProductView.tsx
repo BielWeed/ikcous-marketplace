@@ -48,6 +48,7 @@ import {
 import { soFotosReais } from "@/lib/foto-do-produto";
 import { entregaPropriaLigada } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada } from "@/lib/imageUrl";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { medirRodapeCliente } from "@/lib/medir-rodape-cliente";
 import { montarMensagemDeCompartilhar } from "@/lib/mensagem-de-compartilhar";
@@ -999,7 +1000,8 @@ export const ProductView = React.memo(function ProductView({
     setQuantity((atual) => Math.min(atual, Math.max(currentStock, 1)));
   }, [currentStock]);
 
-  const isLowStock = currentStock <= 3 && currentStock > 0;
+  const isLowStock =
+    currentStock <= LIMIAR_PADRAO_DE_ESTOQUE && currentStock > 0;
   const escolhaIndisponivel =
     Object.entries(selectedVariants).some(([name, value]) => {
       const fileira = fileiras.find((f) => f.nome === name);

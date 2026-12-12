@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/sheet";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO } from "@/lib/cor-do-preco-promocional";
+import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { textoEstoqueBaixo } from "@/lib/texto-estoque-baixo";
 import { cn, formatCurrency } from "@/lib/utils";
@@ -206,7 +207,7 @@ export function CorpoDaFolhaDeOpcoes({
               "pr-24 text-xs font-medium leading-4",
               estoque <= 0
                 ? "text-zinc-500"
-                : estoque <= 5
+                : estoque <= LIMIAR_PADRAO_DE_ESTOQUE
                   ? "text-rose-600"
                   : "text-emerald-700",
             )}
@@ -214,7 +215,7 @@ export function CorpoDaFolhaDeOpcoes({
             <span aria-hidden="true">• </span>
             {estoque <= 0
               ? "Esgotado"
-              : estoque <= 5
+              : estoque <= LIMIAR_PADRAO_DE_ESTOQUE
                 ? textoEstoqueBaixo(estoque)
                 : `Estoque: ${estoque}`}
           </span>
