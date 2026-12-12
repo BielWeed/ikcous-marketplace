@@ -1269,6 +1269,10 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
   const carregando =
     (loading || firstLoadRef.current) && adminReviews.length === 0;
+  const filtroDeListaAtivo =
+    ratingFilter !== "all" || searchQuery.trim().length > 0;
+  const contagemDoChip = (n: number | null) =>
+    n === null ? "—" : filtroDeListaAtivo ? `${n} (total)` : n;
 
   return (
     <div
@@ -1361,12 +1365,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
               valor: "pendente",
               rotulo: "Em moderação",
               // A contagem é a da fila inteira no banco (a mesma do cartão "para aprovar"), não a da página.
-              contagem:
-                pendentesNoBanco === null
-                  ? "—"
-                  : ratingFilter !== "all" || searchQuery.trim()
-                    ? `${pendentesNoBanco} (total)`
-                    : pendentesNoBanco,
+              contagem: contagemDoChip(pendentesNoBanco),
               tomDaContagem:
                 pendentesNoBanco !== null && pendentesNoBanco > 0
                   ? "atencao"
@@ -1376,7 +1375,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
               valor: "sem_resposta",
               rotulo: "Sem resposta",
               // A contagem é a de todas as sem resposta no banco (a mesma regra do sino), não a da página.
-              contagem: semRespostaNoBanco ?? "—",
+              contagem: contagemDoChip(semRespostaNoBanco),
               tomDaContagem:
                 semRespostaNoBanco !== null && semRespostaNoBanco > 0
                   ? "atencao"

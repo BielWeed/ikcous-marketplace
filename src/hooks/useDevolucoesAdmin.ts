@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import {
   AVISO_RESGATE_ETIQUETA,
   corpoDoErroDaEdge,
@@ -295,12 +296,14 @@ export function useDevolucoesAdmin(args: {
   };
 }
 
-/** Quantas devoluções estão em andamento (botão da tela de Pedidos). */
+/** Quantas devoluções estão em andamento e desistências por contato a conferir (botão da tela de Pedidos). */
 export function useDevolucoesAbertas(ativo = true): {
   abertas: number | null;
   solicitadas: number;
+  desistencias: number | null;
 } {
   const [contagem, setContagem] = useState<ContagemPorStatus | null>(null);
+  const [desistencias, setDesistencias] = useState<number | null>(null);
 
   useEffect(() => {
     if (!ativo) return;
@@ -308,29 +311,44 @@ export function useDevolucoesAbertas(ativo = true): {
     // Leitura mais nova atropela a mais velha: resposta atrasada não volta o
     // número no tempo (mesmo padrão do `useAvisosDoLojista`).
     let rodadaAtual = 0;
-    const ler = async () => {
+    const ler = () => {
       const rodada = ++rodadaAtual;
-      try {
-        const { data, error } = await supabase.rpc("admin_devolucoes_listar", {
-          p_limite: 1,
-        });
-        const lista = error ? null : lerListaAdmin(data);
-        if (vivo && rodada === rodadaAtual && lista) {
-          setContagem(lista.contagem);
+      void (async () => {
+        try {
+          const { data, error } = await supabase.rpc(
+            "admin_devolucoes_listar",
+            {
+              p_limite: 1,
+            },
+          );
+          const lista = error ? null : lerListaAdmin(data);
+          if (vivo && rodada === rodadaAtual && lista) {
+            setContagem(lista.contagem);
+          }
+        } catch {
+          // Botão continua existindo, só sem o número: a tela de Devoluções
+          // diz a verdade quando aberta. Na releitura, o número anterior fica.
         }
-      } catch {
-        // Botão continua existindo, só sem o número: a tela de Devoluções
-        // diz a verdade quando aberta. Na releitura, o número anterior fica.
-      }
+      })();
+      void contarDesistenciasDoPainel()
+        .then((total) => {
+          if (vivo && rodada === rodadaAtual) {
+            setDesistencias(total);
+          }
+        })
+        .catch(() => {
+          // Falha em desistências não derruba a contagem de devoluções. Na
+          // releitura, o número anterior fica.
+        });
     };
-    void ler();
+    ler();
     // A tela de Pedidos fica aberta no balcão: relê quando a página volta ao
     // foco (celular desbloqueado) e quando o painel pede recontagem (prazo de
     // devolução salvo), os mesmos gatilhos do sino. Sem apagar o número.
     const aoMudarAVisibilidade = () => {
-      if (document.visibilityState === "visible") void ler();
+      if (document.visibilityState === "visible") ler();
     };
-    const aoPedirRecontagem = () => void ler();
+    const aoPedirRecontagem = () => ler();
     document.addEventListener("visibilitychange", aoMudarAVisibilidade);
     window.addEventListener(EVENTO_RECONTAR_AVISOS, aoPedirRecontagem);
     return () => {
@@ -343,6 +361,7 @@ export function useDevolucoesAbertas(ativo = true): {
   return {
     abertas: contagem ? totalAbertas(contagem) : null,
     solicitadas: contagem?.solicitada ?? 0,
+    desistencias,
   };
 }
 

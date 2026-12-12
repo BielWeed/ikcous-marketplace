@@ -52,6 +52,7 @@ export function lojaSemVendasAinda(painel: PainelInicio | null): boolean {
  */
 export function ParaFazer({
   painel,
+  desistenciasPorContato,
   carregando,
   onNavigate,
   aoAbrirCancelados,
@@ -62,6 +63,7 @@ export function ParaFazer({
   aoRecarregarCatalogo,
 }: Readonly<{
   painel: PainelInicio | null;
+  desistenciasPorContato?: number | null;
   carregando: boolean;
   onNavigate: (view: View, id?: string) => void;
   aoAbrirCancelados?: () => void;
@@ -77,6 +79,7 @@ export function ParaFazer({
   const pend = painel?.pendencias;
   const preparar = pend?.pedidosParaPreparar ?? null;
   const devolucoes = pend?.devolucoesAbertas ?? null;
+  const desistencias = Math.max(0, desistenciasPorContato ?? 0);
   const vencidas = painel?.contasVencidas ?? null;
   const estoque = pend?.estoqueBaixo ?? null;
   const caixaAberto = pend?.caixaAberto ?? false;
@@ -145,6 +148,19 @@ export function ParaFazer({
       descricao: "Ver devoluções",
       contagem: devolucoes,
       pendente: (devolucoes ?? 0) > 0,
+      destino: "admin-devolucoes",
+    },
+    {
+      chave: "desistencias",
+      icone: RotateCcw,
+      tomDoIcone: "atencao",
+      tomDoValor: "atencao",
+      tomDaDescricao: "neutro",
+      rotulo: "Desistências por contato",
+      titulo: `${formatarInteiro(desistencias)} ${desistencias === 1 ? "desistência por contato a conferir" : "desistências por contato a conferir"}`,
+      descricao: "Conferir em Devoluções",
+      contagem: desistencias,
+      pendente: desistencias > 0,
       destino: "admin-devolucoes",
     },
     {

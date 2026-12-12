@@ -5,6 +5,7 @@ import {
   lerPainelInicio,
   mensagemDeErroDoPainel,
 } from "@/lib/crm";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
 import {
   abrirAposSaidaDoCanal,
@@ -57,6 +58,11 @@ interface RetratoDoPainel {
    * forma torta). Não herda a anterior: na dúvida o cartão não afirma pausa.
    */
   readonly situacaoDasVendas: SituacaoDasVendas | null;
+  /**
+   * Desistências por contato a conferir (`admin_desistencias_listar` sem
+   * itens), ou `null` quando a leitura falhou/não respondeu.
+   */
+  readonly desistenciasPorContato: number | null;
   readonly lidoEm: number;
   /** `geracaoDoPainel` quando a busca SAIU: se mudou, o retrato não é fresco. */
   readonly geracao: number;
@@ -142,12 +148,17 @@ async function buscarRetrato(
   iniciadaEm: number,
   geracao: number,
 ): Promise<RetratoDoPainel> {
-  const [respostaPainel, respostaAssinatura, respostaSituacao] =
-    await Promise.all([
-      comPrazoDaLeitura(supabase.rpc("painel_inicio")),
-      comPrazoDaLeitura(supabase.rpc("assinatura_da_loja_ler")),
-      comPrazoDaLeitura(supabase.rpc("situacao_das_vendas_da_loja")),
-    ]);
+  const [
+    respostaPainel,
+    respostaAssinatura,
+    respostaSituacao,
+    desistenciasPorContato,
+  ] = await Promise.all([
+    comPrazoDaLeitura(supabase.rpc("painel_inicio")),
+    comPrazoDaLeitura(supabase.rpc("assinatura_da_loja_ler")),
+    comPrazoDaLeitura(supabase.rpc("situacao_das_vendas_da_loja")),
+    comPrazo(contarDesistenciasDoPainel(), PRAZO_DA_BUSCA_MS).catch(() => null),
+  ]);
 
   let painel: PainelInicio | null = null;
   let erroPainel: string | null = null;
@@ -203,6 +214,7 @@ async function buscarRetrato(
     assinaturaLida: erroAssinatura === null,
     erroAssinatura,
     situacaoDasVendas,
+    desistenciasPorContato,
     lidoEm: iniciadaEm,
     geracao,
   };
@@ -257,6 +269,7 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
         assinaturaLida: false,
         erroAssinatura: mensagem,
         situacaoDasVendas: null,
+        desistenciasPorContato: null,
         lidoEm: iniciadaEm,
         geracao,
       };
@@ -284,6 +297,10 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
           retrato.assinaturaLida || (retratoEmCache?.assinaturaLida ?? false),
         erroAssinatura: retrato.erroAssinatura,
         situacaoDasVendas: retrato.situacaoDasVendas,
+        desistenciasPorContato:
+          retrato.desistenciasPorContato ??
+          anteriorDeHoje?.desistenciasPorContato ??
+          null,
         lidoEm: retrato.lidoEm,
         geracao: retrato.geracao,
       };
@@ -318,6 +335,7 @@ interface EstadoDoPainelInicio {
   readonly assinatura: AssinaturaDaLoja | null;
   readonly assinaturaLida: boolean;
   readonly situacaoDasVendas: SituacaoDasVendas | null;
+  readonly desistenciasPorContato: number | null;
   readonly carregando: boolean;
   readonly erro: string | null;
   readonly erroAssinatura: string | null;
@@ -589,6 +607,7 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     assinatura: retrato?.assinatura ?? null,
     assinaturaLida: retrato?.assinaturaLida ?? false,
     situacaoDasVendas: retrato?.situacaoDasVendas ?? null,
+    desistenciasPorContato: retratoDeHoje?.desistenciasPorContato ?? null,
     // "Carregando" de verdade é não ter número nenhum ainda: com retrato em
     // mãos, a revalidação acontece por baixo sem esqueleto.
     carregando: carregando || (retratoDeHoje === null && active && temSessao),
