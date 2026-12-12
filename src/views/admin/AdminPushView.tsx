@@ -488,6 +488,7 @@ type ContinuacaoDePush = {
   administrador: string;
   logId: string;
   entregues: number;
+  incertos?: number;
 };
 
 function enviarLotePush(mensagem: MensagemPush, tokens: TokenPush[]) {
@@ -495,6 +496,25 @@ function enviarLotePush(mensagem: MensagemPush, tokens: TokenPush[]) {
     supabase.functions.invoke("send-push", { body: { ...mensagem, tokens } }),
     PRAZO_DA_EDGE_DE_ENVIO_DE_PUSH_MS,
   ).catch((error: unknown) => ({ data: null, error }));
+}
+
+function textoDeAvisoDeErroDeLote(
+  incertos: number,
+  naoTentados: number,
+  podeContinuar: boolean,
+): string {
+  const parteIncertos =
+    incertos === 1
+      ? "1 aparelho pode já ter recebido esta campanha"
+      : `${incertos} aparelhos podem já ter recebido esta campanha`;
+  if (podeContinuar && naoTentados > 0) {
+    const parteContinuar =
+      naoTentados === 1
+        ? "Continuar envia só 1 aparelho que nem foi tentado."
+        : `Continuar envia só os ${naoTentados} que nem foram tentados.`;
+    return `${parteIncertos}; ${parteContinuar}`;
+  }
+  return `${parteIncertos} e não sobrou nenhum aparelho sem tentativa; por isso não há como continuar sem repetir o aviso.`;
 }
 
 export const AdminPushView = memo(function AdminPushView({
@@ -1236,12 +1256,15 @@ export const AdminPushView = memo(function AdminPushView({
       const enviados = resultado.entregues;
       const falharam = resultado.falharam;
       const naoTentados = resultado.naoTentados;
+      const incertos = resultado.incertos;
       const entregues = entreguesAnteriores + enviados;
-      if (resultado.tokensRestantes.length > 0) {
+      const podeContinuar = resultado.tokensRestantes.length > 0;
+      if (podeContinuar) {
         setContinuacao({
           ...lotePendente,
           entregues,
           tokens: resultado.tokensRestantes,
+          incertos,
         });
       }
       const semConfirmacao = Math.min(
@@ -1252,8 +1275,8 @@ export const AdminPushView = memo(function AdminPushView({
         ? `${falharam - semConfirmacao} com falha, ${semConfirmacao} sem confirmação`
         : `${falharam} com falha`;
       setEstadoDaContinuacao(
-        resultado.parouPor === "erro_de_lote"
-          ? `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "pendente" : "pendentes"} após falha em um lote.`
+        resultado.parouPor === "erro_de_lote" && incertos > 0
+          ? `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas}. ${textoDeAvisoDeErroDeLote(incertos, naoTentados, podeContinuar)}`
           : `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "não tentado" : "não tentados"}.`,
       );
 
@@ -1671,6 +1694,7 @@ export const AdminPushView = memo(function AdminPushView({
         falharam,
         mortos,
         naoTentados,
+        incertos,
         falhas: falhasAgregadas,
         parouPor,
       } = resultadoDosLotes;
@@ -1682,19 +1706,30 @@ export const AdminPushView = memo(function AdminPushView({
 
       // A send-push preserva a ordem dos tokens e para entre lotes. Só
       // oferecemos Continuar quando já houve entrega (`entregues > 0`) e há
-      // tokens restantes exatos, nunca com `entregues === 0`.
-      if (
+      // tokens restantes nunca tentados — nunca com `entregues === 0` e nunca
+      // incluindo o lote incerto que falhou.
+      const podeContinuar =
         envioConfirmado &&
         entregues > 0 &&
-        resultadoDosLotes.tokensRestantes.length > 0
-      ) {
+        resultadoDosLotes.tokensRestantes.length > 0;
+      if (podeContinuar) {
         setContinuacao({
           mensagem: mensagemEnviada,
           tokens: resultadoDosLotes.tokensRestantes,
           administrador: administradorDoEnvio,
           logId: logRow.id,
           entregues,
+          incertos,
         });
+      } else if (
+        envioConfirmado &&
+        entregues > 0 &&
+        parouPor === "erro_de_lote" &&
+        incertos > 0
+      ) {
+        setEstadoDaContinuacao(
+          textoDeAvisoDeErroDeLote(incertos, naoTentados, false),
+        );
       }
 
       let avisoDoHistorico: string | undefined;
@@ -1747,7 +1782,7 @@ export const AdminPushView = memo(function AdminPushView({
               .join(" "),
           },
         );
-      } else if (falharam > 0 || naoTentados > 0) {
+      } else if (falharam > 0 || incertos > 0 || naoTentados > 0) {
         const detalheParcial =
           listaDeFalhas.length > 1 &&
           listaDeFalhas.some(falhaDePushSemConfirmacao)
@@ -1756,18 +1791,22 @@ export const AdminPushView = memo(function AdminPushView({
                 "O aviso sem confirmação ainda pode chegar",
               )
             : detalheDaFalha;
+        const avisoDeParada =
+          parouPor === "erro_de_lote" && incertos > 0
+            ? textoDeAvisoDeErroDeLote(incertos, naoTentados, podeContinuar)
+            : naoTentados > 0
+              ? podeContinuar
+                ? `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Use Continuar para enviar só para quem nem foi tentado; se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
+                : `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
+              : undefined;
         toast.warning(
-          `Envio aceito para ${entregues} de ${entregues + falharam + naoTentados} aparelhos`,
+          `Envio aceito para ${entregues} de ${entregues + falharam + incertos + naoTentados} aparelhos`,
           {
             description:
               [
                 avisoDeAlcanceMenor,
                 detalheParcial,
-                naoTentados > 0
-                  ? parouPor === "erro_de_lote"
-                    ? `${naoTentados} ${naoTentados === 1 ? "dispositivo ficou pendente" : "dispositivos ficaram pendentes"} porque um lote falhou. Use Continuar para enviar o restante sem repetir para quem já recebeu.`
-                    : `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
-                  : undefined,
+                avisoDeParada,
                 avisoDoHistorico,
               ]
                 .filter(Boolean)
@@ -1833,12 +1872,13 @@ export const AdminPushView = memo(function AdminPushView({
             ? "error"
             : entregues === 0
               ? "error"
-              : falharam > 0 || naoTentados > 0
+              : falharam > 0 || incertos > 0 || naoTentados > 0
                 ? "partial"
                 : "success",
           entregues,
           falharam,
           ...(mortos > 0 ? { removidas: mortos } : {}),
+          ...(incertos > 0 ? { incertos } : {}),
           ...(naoTentados > 0 ? { naoTentados } : {}),
           falhas: falhasAgregadas,
           timestamp: new Date().toISOString(),
@@ -2597,7 +2637,9 @@ export const AdminPushView = memo(function AdminPushView({
               >
                 {estadoDaContinuacao ||
                   (lotePendente
-                    ? `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
+                    ? lotePendente.incertos
+                      ? `${lotePendente.incertos === 1 ? "1 aparelho pode já ter recebido" : `${lotePendente.incertos} aparelhos podem já ter recebido`} o aviso “${lotePendente.mensagem.title}”. ${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"}: ${lotePendente.tokens.length}.`
+                      : `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
                     : "")}
               </p>
               {lotePendente && (
