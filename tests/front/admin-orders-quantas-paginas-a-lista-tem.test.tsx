@@ -180,13 +180,13 @@ describe("AdminOrdersView — quantas páginas a lista tem", () => {
     expect((botao("Próximo") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("página salva exatamente no fim (índice 2 com 24 pedidos = só 2 páginas) volta para a primeira", async () => {
+  it("página salva além do fim (índice 2 com 24 pedidos = só 2 páginas) volta para a última existente", async () => {
     armazem.set("admin_orders_current_page", JSON.stringify(2));
     mockTotalOrders = 24;
 
     await montar();
-    await esperarAte(() => armazem.get("admin_orders_current_page") === "0");
+    await esperarAte(() => armazem.get("admin_orders_current_page") === "1");
 
-    expect(armazem.get("admin_orders_current_page")).toBe("0");
+    expect(armazem.get("admin_orders_current_page")).toBe("1");
   });
 });

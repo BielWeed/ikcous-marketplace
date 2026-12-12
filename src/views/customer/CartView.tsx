@@ -874,6 +874,10 @@ function ConteudoDoCarrinho({
     });
     return { activeOrdersCount: active, historyOrdersCount: history };
   }, [orders]);
+  const sufixoMaisPedidos =
+    user && temMaisPedidosDoCliente && !consultaSemContaAberta ? "+" : "";
+  const contagemEmAndamento = `${activeOrdersCount}${sufixoMaisPedidos}`;
+  const contagemHistorico = `${historyOrdersCount}${sufixoMaisPedidos}`;
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -2262,7 +2266,7 @@ function ConteudoDoCarrinho({
                         : "border-border text-foreground/80 hover:bg-muted",
                     )}
                   >
-                    Em andamento ({activeOrdersCount})
+                    Em andamento ({contagemEmAndamento})
                   </button>
 
                   <button
@@ -2278,7 +2282,7 @@ function ConteudoDoCarrinho({
                         : "border-border text-foreground/80 hover:bg-muted",
                     )}
                   >
-                    Histórico ({historyOrdersCount})
+                    Histórico ({contagemHistorico})
                   </button>
                 </div>
               )}
