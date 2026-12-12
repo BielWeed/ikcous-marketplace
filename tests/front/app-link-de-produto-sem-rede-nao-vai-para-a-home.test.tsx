@@ -187,7 +187,11 @@ vi.mock("@/contexts/StoreContext", async () => {
           atualizar((v) => v + 1);
         }
       }, []);
-      return { config: null, incluirProduto };
+      // A tela de manutenção lê o WhatsApp da loja; fora dela o App não usa.
+      return {
+        config: catalogo.emManutencao ? { whatsappNumber: "" } : null,
+        incluirProduto,
+      };
     },
   };
 });
@@ -228,6 +232,8 @@ const catalogo = vi.hoisted(() => ({
   consultasDoProduto: 0,
   // Textos que o App mandou para `toast.info` (o aviso que a cliente vê).
   avisos: [] as string[],
+  // Loja em manutenção (ficha embutida com `manutencao: true`).
+  emManutencao: false,
 }));
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
@@ -298,6 +304,11 @@ vi.mock("@/lib/supabase", () => {
   };
 });
 
+vi.mock("@/config/configuracaoDaLoja", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/config/configuracaoDaLoja")>()),
+  modoManutencao: () => catalogo.emManutencao,
+}));
+
 import App from "@/App";
 
 // --- Buracos do jsdom -------------------------------------------------
@@ -344,6 +355,7 @@ describe("link de produto aberto sem rede nao vai para a Home", () => {
     catalogo.fetchProducts = () => {};
     catalogo.consultasDoProduto = 0;
     catalogo.avisos = [];
+    catalogo.emManutencao = false;
     catalogo.respostaDoProduto = { data: null, error: PGRST116 };
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -594,5 +606,29 @@ describe("link de produto aberto sem rede nao vai para a Home", () => {
       container?.querySelector('[data-testid="tela-produto"]'),
     ).not.toBeNull();
     expect(container?.textContent).not.toContain("Não conseguimos carregar");
+  });
+
+  it("loja em manutenção: link de produto removido NÃO solta aviso nem troca o endereço", async () => {
+    catalogo.emManutencao = true;
+    globalThis.history.replaceState(null, "", "/product-detail?id=produto-Z");
+    await act(async () => {
+      raiz?.render(<App />);
+    });
+    await assentar(20);
+
+    expect(catalogo.avisos).toEqual([]);
+    expect(catalogo.consultasDoProduto).toBe(0);
+    expect(caminho()).toBe("/product-detail?id=produto-Z");
+  });
+
+  it("fora da manutenção, o mesmo link de produto removido avisa e vai para a Home", async () => {
+    globalThis.history.replaceState(null, "", "/product-detail?id=produto-Z");
+    await act(async () => {
+      raiz?.render(<App />);
+    });
+    await assentar(20);
+
+    expect(catalogo.avisos).toEqual([AVISO_REMOVIDO]);
+    expect(caminho()).toBe("/");
   });
 });

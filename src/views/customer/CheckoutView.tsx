@@ -7164,6 +7164,23 @@ export function CheckoutViewDaConta({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     globalThis.open(url, "_blank", "noopener,noreferrer");
   };
+  // Pagamento pausado com o PEDIDO JÁ CRIADO (tela de erro e retomada): a
+  // lojista precisa ver o número, senão a mensagem de cima ("a loja não está
+  // aceitando pedidos") nega um pedido que existe. Sem pedido em mãos, cai na
+  // mensagem de sempre.
+  const falarComALojaSobrePausaDoPedido = () => {
+    const idDoPedido = retomarPedidoId ?? orderId;
+    if (!idDoPedido) {
+      falarComALojaSobrePausa();
+      return;
+    }
+    if (!lojaTemWhatsappNoCheckout) return;
+    let phone = numeroLimpoDoCheckout;
+    if (phone.length === 11 || phone.length === 10) phone = `55${phone}`;
+    const mensagem = `Olá! Tentei pagar o pedido #${numeroDoPedido(idDoPedido)} pelo app, mas o pagamento pelo app está pausado. Podem me ajudar a combinar o pagamento?`;
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
+    globalThis.open(url, "_blank", "noopener,noreferrer");
+  };
   // C4 (M1): o pedido vem por parâmetro — na retomada do cartão em dúvida o
   // `orderId` ainda não foi ligado (nada monta), e o pedido é o retomado.
   // Caça r0912 (achado 4): o texto segue o método do pedido — "ja_pago" é o
@@ -7421,52 +7438,71 @@ export function CheckoutViewDaConta({
         <p className="text-sm text-muted-foreground">
           Nada é cobrado até você escolher e confirmar o pagamento.
         </p>
-        {/* A lista de formas SÓ aparece quando a config do cartão está
-            pronta: com ela ainda carregando, "Pagar com PIX" sozinho
-            pareceria a lista final (bug do teste real da 1.5.14/1.5.15). Em
-            erro, a frase diz a verdade — não deu para conferir — em vez de
-            fingir "cartão desligado"; o PIX não depende dessa leitura e fica
-            como opção explícita. Nenhum caminho cobra sozinho: PIX e cartão
-            só com toque. */}
-        {estadoDoCartao.estado === "carregando" && (
-          <p
-            role="status"
-            aria-live="polite"
-            className="flex items-center gap-2 text-sm text-muted-foreground"
-          >
-            <Loader2 className="size-4 animate-spin" />
-            Carregando formas de pagamento…
-          </p>
-        )}
-        {estadoDoCartao.estado === "erro" && (
+        {!onlineLigado ? (
           <>
             <p role="alert" className="text-sm font-medium text-amber-800">
-              Não foi possível conferir se o cartão está disponível agora.
+              A loja pausou o pagamento pelo app. Fale com a loja para combinar
+              o pagamento.
             </p>
-            <Button
-              onClick={() => estadoDoCartao.tentarDeNovo()}
-              className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
-            >
-              Tentar de novo
-            </Button>
+            {lojaTemWhatsappNoCheckout && (
+              <BotaoWhatsapp
+                onClick={falarComALojaSobrePausaDoPedido}
+                className="rounded-xl"
+              >
+                Falar com a loja
+              </BotaoWhatsapp>
+            )}
           </>
-        )}
-        {configDoCartao && (
-          <Button
-            onClick={() => escolherFormaDaRetomada("cartao")}
-            className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
-          >
-            {rotuloDaOpcaoDeCartao(configDoCartao)}
-          </Button>
-        )}
-        {estadoDoCartao.estado !== "carregando" && (
-          <Button
-            onClick={() => escolherFormaDaRetomada("pix")}
-            variant="outline"
-            className="min-h-11 w-full rounded-xl"
-          >
-            Pagar com PIX
-          </Button>
+        ) : (
+          <>
+            {/* A lista de formas SÓ aparece quando a config do cartão está
+                pronta: com ela ainda carregando, "Pagar com PIX" sozinho
+                pareceria a lista final (bug do teste real da 1.5.14/1.5.15). Em
+                erro, a frase diz a verdade — não deu para conferir — em vez de
+                fingir "cartão desligado"; o PIX não depende dessa leitura e fica
+                como opção explícita. Nenhum caminho cobra sozinho: PIX e cartão
+                só com toque. */}
+            {estadoDoCartao.estado === "carregando" && (
+              <p
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+              >
+                <Loader2 className="size-4 animate-spin" />
+                Carregando formas de pagamento…
+              </p>
+            )}
+            {estadoDoCartao.estado === "erro" && (
+              <>
+                <p role="alert" className="text-sm font-medium text-amber-800">
+                  Não foi possível conferir se o cartão está disponível agora.
+                </p>
+                <Button
+                  onClick={() => estadoDoCartao.tentarDeNovo()}
+                  className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+                >
+                  Tentar de novo
+                </Button>
+              </>
+            )}
+            {configDoCartao && (
+              <Button
+                onClick={() => escolherFormaDaRetomada("cartao")}
+                className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+              >
+                {rotuloDaOpcaoDeCartao(configDoCartao)}
+              </Button>
+            )}
+            {estadoDoCartao.estado !== "carregando" && (
+              <Button
+                onClick={() => escolherFormaDaRetomada("pix")}
+                variant="outline"
+                className="min-h-11 w-full rounded-xl"
+              >
+                Pagar com PIX
+              </Button>
+            )}
+          </>
         )}
       </div>
     );
@@ -7809,13 +7845,23 @@ export function CheckoutViewDaConta({
                 cartão): a tela de pedidos não oferece nada que cobra, e
                 cancelar por lá esbarra na MESMA guarda P0001. */}
             {erroPagamento.pagamentoPausado ? (
-              <Button
-                onClick={() => onNavigate("orders")}
-                variant="outline"
-                className="w-full rounded-xl"
-              >
-                Ver meus pedidos
-              </Button>
+              <>
+                {lojaTemWhatsappNoCheckout && (
+                  <BotaoWhatsapp
+                    onClick={falarComALojaSobrePausaDoPedido}
+                    className="rounded-xl"
+                  >
+                    Falar com a loja
+                  </BotaoWhatsapp>
+                )}
+                <Button
+                  onClick={() => onNavigate("orders")}
+                  variant="outline"
+                  className="w-full rounded-xl"
+                >
+                  Ver meus pedidos
+                </Button>
+              </>
             ) : pedidoTemCobrancaIncerta ? (
               erroPagamento.categoria !== "terminal" ? (
                 // Fase 3 (04/10/2026, R2 da revisão): erro RECUPERÁVEL com a

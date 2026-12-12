@@ -3567,7 +3567,10 @@ const AppContent = () => {
     // O catálogo AINDA carregando não segura mais a checagem: o produto do
     // link é lido sozinho (mesma consulta pública da vitrine) e a tela abre
     // sem esperar as páginas do catálogo.
-    if (currentView === "product-detail" && !authLoading) {
+    // Loja em manutenção: a tela de manutenção já cobre o link. Conferir o
+    // produto agora soltaria o aviso "não está mais disponível" por cima dela
+    // e trocaria o endereço da barra por "/" antes da loja voltar.
+    if (currentView === "product-detail" && !authLoading && !modoManutencao()) {
       const product = selectedProductId
         ? getProductById(products, selectedProductId)
         : null;

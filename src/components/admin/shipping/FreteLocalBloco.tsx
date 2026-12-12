@@ -440,7 +440,7 @@ export const FreteLocalBloco = memo(function FreteLocalBloco({
                 O prazo vai de 0 a 30 dias.
               </span>
             ) : (
-              "Valor vazio = entrega grátis. Prazo de 0 a 30 dias; 0 = no mesmo dia."
+              "Valor vazio = entrega grátis. Prazo de 0 a 30 dias; 0 = no mesmo dia, só para pedidos feitos dentro do seu horário de atendimento (fora dele, use 1)."
             )
           }
         >

@@ -222,7 +222,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // finalizar (paragrafo e icone), so acrescimo; nenhuma classe antiga mudou.
         // 10/12/2026 (retomada): a recarga sobre pedido encerrado ganhou a tela do
         // código que não vale mais — 402 → 406 literais, só acréscimos.
-        "d852c4661e44539c1c514d24663f4ac0053373c14311141797fa7dde70517cdd",
+        // 11/12/2026 (1.5.304, pagamento pausado): "Falar com a loja" no erro de
+        // pagamento pausado e a tela de retomada com forma de pagamento pausada
+        // (aviso âmbar + o mesmo botão); só acréscimos ("rounded-xl" x2 e o
+        // parágrafo "text-sm font-medium text-amber-800"), nenhuma classe antiga mudou.
+        "0953fe5a0871b5079858322b0488d8efedba08a3f30bdfe26bb0012985923d88",
       ],
       [
         caminhos.favoritos,
