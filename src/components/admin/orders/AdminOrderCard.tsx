@@ -16,6 +16,10 @@ import {
 } from "@/components/admin/orders/aviso-de-pix-vencido";
 import { avisoDeRastreio } from "@/components/admin/orders/aviso-de-rastreio";
 import { podeRegistrarPagamento } from "@/components/admin/orders/podeRegistrarPagamento";
+import {
+  corpoFinalizarPedido,
+  tituloFinalizarPedido,
+} from "@/components/admin/orders/texto-de-finalizar-pedido";
 import { AnularVendaDoBalcao } from "@/components/admin/pdv/AnularVendaDoBalcao";
 import { AlcaDaFolha } from "@/components/admin/primitivos/AlcaDaFolha";
 import { IconeWhatsapp } from "@/components/icons/IconeWhatsapp";
@@ -132,21 +136,6 @@ const ETAPAS: readonly OrderStatus[] = [
   "delivered",
 ];
 const TRAVA_CONFIRMAR_FINALIZAR_MS = 500;
-
-function tituloFinalizarPedido(
-  numero: string,
-  nomeCliente?: string | null,
-): string {
-  const primeiroNome = (nomeCliente ?? "").trim().split(/\s+/)[0] || "";
-  return primeiroNome
-    ? `Finalizar o pedido #${numero} da ${primeiroNome}?`
-    : `Finalizar o pedido #${numero}?`;
-}
-
-function corpoFinalizarPedido(retiradaNaLoja?: boolean): string {
-  const aviso = retiradaNaLoja ? "Pedido retirado" : "Pedido entregue";
-  return `A cliente recebe o aviso "${aviso}", e o prazo de devolução começa a contar hoje. Depois não dá para voltar etapa.`;
-}
 
 /** Menu e confirmações são apresentação: as escritas continuam nos callbacks da tela. */
 export const AdminOrderCard = memo(function AdminOrderCard({

@@ -363,6 +363,31 @@ describe("Confirmação antes de finalizar pedido — AdminOrderCard", () => {
       soltar();
     });
   });
+
+  it("se o pedido muda de status em outro aparelho com a pergunta aberta, fecha com aviso e confirmar não grava", async () => {
+    const aviso = vi.spyOn(toast, "warning").mockImplementation(() => "");
+    montar(pedidoBase());
+    await act(async () => botaoAvancarEm(hospedeiro)!.click());
+    expect(dialogo()?.textContent).toContain(
+      "Finalizar o pedido #ABC123 da Maria?",
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    const confirmar = botaoPorTexto(dialogo()!, "Sim, finalizar")!;
+
+    // Outro aparelho muda o status do pedido enquanto a pergunta está aberta.
+    montar(pedidoBase({ status: "cancelled" }));
+
+    expect(dialogo()).toBeNull();
+    expect(aviso).toHaveBeenCalledTimes(1);
+    expect(aviso).toHaveBeenCalledWith(
+      "O pedido mudou de situação. Confira antes de avançar.",
+    );
+    await act(async () => confirmar.click());
+    expect(onStatusChange).not.toHaveBeenCalled();
+  });
 });
 
 describe("Confirmação antes de finalizar pedido — OrderDetail", () => {
