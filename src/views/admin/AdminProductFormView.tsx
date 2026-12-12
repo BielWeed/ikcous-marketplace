@@ -103,7 +103,7 @@ import {
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { percentualComUmaCasa } from "@/lib/percentual";
 import { pluralizar } from "@/lib/pluralizar";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { precoDeVitrine, precosPossiveis } from "@/lib/preco-de-vitrine";
 import {
   AVISO_ESTOQUE_NAO_RESTAURADO,
   AVISO_PRODUTO_ALTERADO_DEPOIS,
@@ -2920,15 +2920,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     if (isPromoActive && formData.originalPrice && Number.isNaN(orig)) {
       setOriginalPriceError("Use um preço válido, como 1.250,00.");
     } else if (isPromoActive && formData.originalPrice && !Number.isNaN(orig)) {
-      // Na loja (`precoDeVitrine`), uma variação à venda mais barata que o
-      // preço base pode ter promoção válida mesmo quando "De" <= preço base.
-      const vitrineAtual = precoDeVitrine({
-        price,
-        originalPrice: orig,
-        variants: formData.variants,
-      });
+      // Mesma regra do TruthGate (opções ativas sem olhar estoque) para a variação barata esgotada não travar a edição.
       const menorPreco =
-        price > 0 ? Math.min(price, vitrineAtual.preco) : price;
+        price > 0
+          ? Math.min(
+              price,
+              ...precosPossiveis(
+                { price, originalPrice: orig, variants: formData.variants },
+                false,
+              ),
+            )
+          : price;
       if (
         acimaDoTetoDePreco(orig) &&
         valorNovoOuMexido(formData.originalPrice, initialData.originalPrice)

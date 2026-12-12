@@ -465,9 +465,16 @@ async function aplicarEdicaoSobreAVersaoAtual(
     // A edição foi conferida contra o produto de QUANDO foi feita; o que mudou
     // em outro campo desde então (custo, preço de antes) pode torná-la
     // inválida junto com ele.
+    // `vw_produtos_admin` vem sem a grade: só aplica o axioma do "De" se o patch altera preço ou "De".
+    const alteraPrecoOuDe =
+      item.updates.price !== undefined ||
+      item.updates.originalPrice !== undefined;
+    const conferido = produtoParaConferir(doServidor, item.updates);
     try {
       TruthGate.verifyProductAxiom(
-        produtoParaConferir(doServidor, item.updates),
+        alteraPrecoOuDe
+          ? conferido
+          : { ...conferido, originalPrice: undefined },
       );
     } catch {
       return {

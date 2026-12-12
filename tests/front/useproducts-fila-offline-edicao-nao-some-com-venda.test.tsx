@@ -591,4 +591,47 @@ describe("fila offline de produtos — a venda não derruba a edição", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("produto com 'De' menor que o base (promoção só numa variação): edição offline que não mexe em preço/De não vira conflito na releitura sem grade", async () => {
+    // `vw_produtos_admin` volta sem `variants`; pausar o produto não pode ser
+    // barrado pelo axioma do "De" sobre a linha sem grade.
+    mock.linha.preco_venda = 100;
+    mock.linha.preco_original = 90;
+    guardar({ isActive: false }, { isActive: true });
+    vendaMexeNoProduto();
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(true);
+
+    expect(mock.payloads).toEqual([{ ativo: false }]);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("edição offline que altera preço e 'De' levando as variações do pedido passa na releitura sem grade", async () => {
+    guardar(
+      {
+        price: 100,
+        originalPrice: 90,
+        variants: [
+          {
+            id: "v1",
+            productId: "p1",
+            name: "Tamanho",
+            value: "Mini",
+            stockIncrement: 5,
+            priceOverride: 70,
+            active: true,
+          },
+        ],
+      },
+      { price: 30, originalPrice: null },
+    );
+    vendaMexeNoProduto();
+
+    expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(true);
+
+    expect(mock.payloads).toEqual([{ preco_venda: 100, preco_original: 90 }]);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
 });

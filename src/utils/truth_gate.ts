@@ -3,6 +3,9 @@
  * Garante a integridade lógica dos dados no domínio do marketplace.
  */
 
+// Import relativo porque tests/truth_gate_test.ts roda no Deno sem o alias "@/".
+import { precosPossiveis } from "../lib/preco-de-vitrine";
+
 export const ESTOQUE_MAXIMO_DA_VARIACAO = 10_000;
 
 export interface VerificationReceipt {
@@ -269,8 +272,28 @@ export const TruthGate = {
       );
     }
 
-    // Axioma 5: Preço original (De:) deve ser maior que o preço de venda (Por:) se definido
-    if (originalPrice !== null && price !== null && originalPrice <= price) {
+    // Axioma 5: Preço original (De:) deve ser maior que o menor preço à venda (opções ativas, sem olhar estoque)
+    const menorAVenda =
+      price !== null && price > 0 && Array.isArray(product.variants)
+        ? Math.min(
+            price,
+            ...precosPossiveis(
+              {
+                price,
+                originalPrice,
+                variants: product.variants.filter(
+                  (v: unknown) => v != null && typeof v === "object",
+                ),
+              },
+              false,
+            ),
+          )
+        : price;
+    if (
+      originalPrice !== null &&
+      menorAVenda !== null &&
+      originalPrice <= menorAVenda
+    ) {
       violations.push(
         "Axiom violation: original_price_must_be_greater_than_promo_price",
       );
