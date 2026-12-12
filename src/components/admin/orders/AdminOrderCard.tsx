@@ -131,6 +131,22 @@ const ETAPAS: readonly OrderStatus[] = [
   "shipping",
   "delivered",
 ];
+const TRAVA_CONFIRMAR_FINALIZAR_MS = 500;
+
+function tituloFinalizarPedido(
+  numero: string,
+  nomeCliente?: string | null,
+): string {
+  const primeiroNome = (nomeCliente ?? "").trim().split(/\s+/)[0] || "";
+  return primeiroNome
+    ? `Finalizar o pedido #${numero} da ${primeiroNome}?`
+    : `Finalizar o pedido #${numero}?`;
+}
+
+function corpoFinalizarPedido(retiradaNaLoja?: boolean): string {
+  const aviso = retiradaNaLoja ? "Pedido retirado" : "Pedido entregue";
+  return `A cliente recebe o aviso "${aviso}", e o prazo de devolução começa a contar hoje. Depois não dá para voltar etapa.`;
+}
 
 /** Menu e confirmações são apresentação: as escritas continuam nos callbacks da tela. */
 export const AdminOrderCard = memo(function AdminOrderCard({
@@ -151,7 +167,13 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   onJanelaDeAcaoAberta,
 }: AdminOrderCardProps) {
   const [painel, setPainel] = useState<
-    "acoes" | "cancelar" | "receber" | "avancar" | "entregar" | null
+    | "acoes"
+    | "cancelar"
+    | "receber"
+    | "avancar"
+    | "entregar"
+    | "finalizar"
+    | null
   >(null);
   // O Voltar do aparelho fecha só a pergunta de dinheiro/cancelar e a lista de
   // Pedidos fica. O menu "Ações do pedido" fica de fora: "Ver detalhes" navega
@@ -169,10 +191,13 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     return () => onJanelaDeAcaoAberta(order.id, false);
   }, [janelaAberta, onJanelaDeAcaoAberta, order.id]);
   const [processando, setProcessando] = useState(false);
+  const [finalizarLiberado, setFinalizarLiberado] = useState(false);
+  const finalizarAbertoEmRef = useRef(0);
   const [destinoConfirmado, setDestinoConfirmado] = useState<{
     status: OrderStatus;
     statusOrigem: OrderStatus;
     pagamentoOrigem: Order["paymentStatus"];
+    receberAntes?: boolean;
   }>();
   const [cancelamentoFoto, setCancelamentoFoto] = useState<{
     status: OrderStatus;
@@ -268,10 +293,21 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               : (avisoDePixVencido(order, agora) ?? avisoDeEspera);
 
   const avancoDesatualizado =
-    (painel === "avancar" || painel === "entregar") &&
+    (painel === "avancar" || painel === "entregar" || painel === "finalizar") &&
     destinoConfirmado !== undefined &&
     (destinoConfirmado.statusOrigem !== order.status ||
       destinoConfirmado.pagamentoOrigem !== order.paymentStatus);
+
+  useEffect(() => {
+    if (painel !== "finalizar") {
+      setFinalizarLiberado(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setFinalizarLiberado(true);
+    }, TRAVA_CONFIRMAR_FINALIZAR_MS);
+    return () => clearTimeout(timer);
+  }, [painel]);
 
   useEffect(() => {
     if (avancoDesatualizado) {
@@ -398,6 +434,28 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     return true;
   }
 
+  function abrirFinalizacao(receberAntes: boolean) {
+    finalizarAbertoEmRef.current = Date.now();
+    setFinalizarLiberado(false);
+    setDestinoConfirmado({
+      status: "delivered",
+      statusOrigem: order.status,
+      pagamentoOrigem: order.paymentStatus,
+      receberAntes,
+    });
+    setPainel("finalizar");
+  }
+
+  function confirmarFinalizacao() {
+    if (
+      !finalizarLiberado &&
+      Date.now() - finalizarAbertoEmRef.current < TRAVA_CONFIRMAR_FINALIZAR_MS
+    ) {
+      return;
+    }
+    confirmarAvanco(Boolean(destinoConfirmado?.receberAntes));
+  }
+
   function avancar() {
     if (!proximo || bloqueado || emVoo.current) return;
     setDestinoConfirmado({
@@ -411,10 +469,14 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     }
     if (proximo === "delivered" && faltaReceber && onReceberAntesDeAvancar) {
       if (pedidoSemValorAPagar(order)) {
-        void executar(proximo, true);
+        abrirFinalizacao(true);
         return;
       }
       setPainel("entregar");
+      return;
+    }
+    if (proximo === "delivered") {
+      abrirFinalizacao(false);
       return;
     }
     void executar(proximo);
@@ -480,7 +542,9 @@ export const AdminOrderCard = memo(function AdminOrderCard({
         ? "Cancelar pedido"
         : painelExibido === "avancar"
           ? "Avançar sem pagamento confirmado"
-          : "Confirmar recebimento";
+          : painelExibido === "finalizar"
+            ? "Finalizar pedido"
+            : "Confirmar recebimento";
   const textoCancelamento = textoCancelamentoDoPainel({
     status: order.status,
     payment_status: order.paymentStatus,
@@ -1025,7 +1089,9 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   ? `Cancelar o pedido #${numero}?`
                   : painelExibido === "avancar"
                     ? "Este pedido não está com o pagamento confirmado"
-                    : `Recebeu os R$ ${total} deste pedido?`}
+                    : painelExibido === "finalizar"
+                      ? tituloFinalizarPedido(numero, order.customer?.name)
+                      : `Recebeu os R$ ${total} deste pedido?`}
               </h3>
               <p
                 className={cn(
@@ -1033,7 +1099,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   classeDoTexto(
                     painelExibido === "cancelar"
                       ? "negativo"
-                      : painelExibido === "avancar"
+                      : painelExibido === "avancar" ||
+                          painelExibido === "finalizar"
                         ? "atencao"
                         : "positivo",
                   ),
@@ -1049,12 +1116,20 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                     ? order.paymentStatus === "estornado"
                       ? "O pagamento deste pedido foi estornado. Se avançar, o pedido segue sem esse pagamento. Depois de finalizado, não dá mais para cancelar e devolver ao estoque."
                       : `${order.paymentStatus === "aguardando" ? "O pagamento ainda não foi confirmado. Não despache até aparecer “Pago”." : "O dinheiro deste pedido não entrou."} Se você avançar, a mercadoria caminha para sair mesmo assim — e, depois de finalizado, não dá mais para cancelar e devolver ao estoque. Se a cliente pagou na loja, feche este aviso, cancele o pedido (botão Cancelar pedido) e registre a venda em Vender.`
-                    : `Pedido de pagamento na ${momentoDoPagamentoNaMao(order.retiradaNaLoja)}. Se você já recebeu o dinheiro na mão, confirme abaixo — o registro fica salvo no pedido.`}
+                    : painelExibido === "finalizar"
+                      ? corpoFinalizarPedido(order.retiradaNaLoja)
+                      : `Pedido de pagamento na ${momentoDoPagamentoNaMao(order.retiradaNaLoja)}. Se você já recebeu o dinheiro na mão, confirme abaixo — o registro fica salvo no pedido.`}
                 {painelExibido === "avancar" &&
                   aguardaPixOnline(order) &&
                   ` ${AVISO_DE_RESERVA_AO_AVANCAR_PIX}`}
               </p>
-              <div className="flex flex-col gap-3">
+              <div
+                className={
+                  painelExibido === "finalizar"
+                    ? "flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"
+                    : "flex flex-col gap-3"
+                }
+              >
                 <button
                   type="button"
                   onClick={() =>
@@ -1066,7 +1141,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                 >
                   {painelExibido === "cancelar"
                     ? "Manter pedido"
-                    : painelExibido === "avancar"
+                    : painelExibido === "avancar" ||
+                        painelExibido === "finalizar"
                       ? "Voltar"
                       : "Finalizar sem registrar recebimento"}
                 </button>
@@ -1075,10 +1151,17 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   disabled={
                     bloqueado || (painelExibido === "cancelar" && !podeCancelar)
                   }
+                  aria-disabled={
+                    painelExibido === "finalizar" && !finalizarLiberado
+                      ? true
+                      : undefined
+                  }
                   onClick={() =>
                     painelExibido === "cancelar"
                       ? confirmarCancelamento()
-                      : confirmarAvanco(painelExibido === "entregar")
+                      : painelExibido === "finalizar"
+                        ? confirmarFinalizacao()
+                        : confirmarAvanco(painelExibido === "entregar")
                   }
                   className={
                     painelExibido === "cancelar"
@@ -1092,6 +1175,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                     "Cancelar pedido"
                   ) : painelExibido === "avancar" ? (
                     "Avançar sem pagamento confirmado"
+                  ) : painelExibido === "finalizar" ? (
+                    "Sim, finalizar"
                   ) : (
                     <>
                       <Check aria-hidden="true" className="size-5" />

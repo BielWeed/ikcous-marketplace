@@ -1473,6 +1473,11 @@ export const AdminProductsView = memo(function AdminProductsView({
     setCurrentPage,
   ]);
 
+  const produtoParaExcluir =
+    productToDelete !== null
+      ? lista.find((p) => p.id === productToDelete)
+      : undefined;
+
   return (
     <div
       ref={viewRef}
@@ -2594,18 +2599,35 @@ export const AdminProductsView = memo(function AdminProductsView({
                 Confirmar Exclusão
               </AlertDialogTitle>
               <AlertDialogDescription className="text-xs text-zinc-400 [overflow-wrap:anywhere]">
-                “
-                {lista.find((p) => p.id === productToDelete)?.name ??
-                  "Este produto"}
-                ” sai do catálogo para sempre. Não dá para desfazer. Banners que
-                apontam para este produto ficam com o link quebrado. Revise os
-                banners após excluir.
+                “{produtoParaExcluir?.name ?? "Este produto"}” sai do catálogo e
+                não dá para desfazer. Os códigos deste produto (código interno e
+                código de barras das variações) ficam presos a ele e não poderão
+                ser usados em outro cadastro. Se você só quer tirar da vitrine
+                por um tempo, use Pausar: dá para voltar quando quiser. Banners
+                que apontam para este produto ficam com o link quebrado. Revise
+                os banners após excluir.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter className="mt-4 gap-2">
+            <AlertDialogFooter className="mt-4 !flex-col gap-2">
               <AlertDialogCancel className="produto-secundario w-full">
                 Cancelar
               </AlertDialogCancel>
+              {produtoParaExcluir?.isActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProductToDelete(null);
+                    void handleToggleStatus(
+                      produtoParaExcluir.id,
+                      produtoParaExcluir.isActive,
+                    );
+                  }}
+                  className="produto-secundario w-full"
+                >
+                  <Pause aria-hidden="true" className="mr-2 size-4" /> Pausar em
+                  vez de excluir
+                </button>
+              )}
               <AlertDialogAction
                 onClick={() => {
                   foco.marcarExclusao();

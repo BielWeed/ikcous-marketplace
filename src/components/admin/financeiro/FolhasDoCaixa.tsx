@@ -768,6 +768,18 @@ interface ResultadoDoFechamento {
  */
 type ComoFechou = "agora" | "antes" | "sem-confirmar";
 
+const TRAVA_CONFIRMAR_DIFERENCA_MS = 700;
+
+interface ConfirmacaoDeDiferenca {
+  readonly contadoCentavos: number;
+  readonly esperadoCentavos: number;
+  readonly contado: number;
+  readonly esperado: number;
+  readonly diferencaAbsoluta: number;
+  readonly situacao: "quebra" | "sobra";
+  readonly armadaEm: number;
+}
+
 function semConfirmarQuando(
   jaEstavaFechado: ResultadoDoFechamento["jaEstavaFechado"],
 ): boolean {
@@ -819,9 +831,34 @@ export function FecharCaixaFolha({
   const observacaoRef = useRef("");
   const { registro: registroDeRascunhos, descarregarRascunhos } =
     useRascunhosBufferizados({ propagarAoPai: true });
+  const [confirmacaoDiferenca, setConfirmacaoDiferenca] =
+    useState<ConfirmacaoDeDiferenca | null>(null);
+  const [diferencaLiberada, setDiferencaLiberada] = useState(false);
+  // Espelho síncrono do estado acima: o campo avisa a digitação entre duas
+  // renderizações, e o toque em "Fechar" precisa ler o par já armado. Só se
+  // escreve junto de `setConfirmacaoDiferenca` (arma e desarma), nunca no render.
+  const confirmacaoDiferencaRef = useRef<ConfirmacaoDeDiferenca | null>(null);
+
+  const desarmarDiferenca = () => {
+    confirmacaoDiferencaRef.current = null;
+    setConfirmacaoDiferenca(null);
+    setDiferencaLiberada(false);
+  };
+
+  const desarmarSeValorMudou = (proximo: string) => {
+    const atual = confirmacaoDiferencaRef.current;
+    if (!atual) return;
+    const numero = parseValorBR(proximo);
+    if (numero !== null && paraCentavos(numero) === atual.contadoCentavos) {
+      return;
+    }
+    desarmarDiferenca();
+  };
+
   const atualizarValor = (proximo: string) => {
     valorRef.current = proximo;
     setValor(proximo);
+    desarmarSeValorMudou(proximo);
   };
   const atualizarObservacao = (proxima: string) => {
     observacaoRef.current = proxima;
@@ -843,6 +880,16 @@ export function FecharCaixaFolha({
       montadoRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!confirmacaoDiferenca) {
+      setDiferencaLiberada(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDiferencaLiberada(true);
+    }, TRAVA_CONFIRMAR_DIFERENCA_MS);
+    return () => clearTimeout(timer);
+  }, [confirmacaoDiferenca]);
   // Esta folha já mandou um fechamento (a resposta pode ter se perdido): só
   // então um `replay` pode ser a repetição legítima do pedido dela. Fechar a
   // folha e abrir de novo não apaga isso: o pedido fica lembrado na aba
@@ -882,8 +929,46 @@ export function FecharCaixaFolha({
       contadoAtual < 0 ||
       contadoAtual > VALOR_MAXIMO
     ) {
+      desarmarDiferenca();
       focarPrimeiroCampoComErro(["fin-caixa-contado"]);
       return;
+    }
+    const contadoCentavos = paraCentavos(contadoAtual);
+    const esperadoCentavos = paraCentavos(esperadoAtual);
+    if (contadoCentavos !== esperadoCentavos) {
+      const armada = confirmacaoDiferencaRef.current;
+      const mesmoParArmado =
+        armada !== null &&
+        armada.contadoCentavos === contadoCentavos &&
+        armada.esperadoCentavos === esperadoCentavos;
+      if (!mesmoParArmado) {
+        const { diferenca, situacao } = diferencaDoFechamento(
+          esperadoAtual,
+          contadoAtual,
+        );
+        const novaConfirmacao: ConfirmacaoDeDiferenca = {
+          contadoCentavos,
+          esperadoCentavos,
+          contado: contadoAtual,
+          esperado: esperadoAtual,
+          diferencaAbsoluta: Math.abs(diferenca),
+          situacao: situacao === "sobra" ? "sobra" : "quebra",
+          armadaEm: Date.now(),
+        };
+        setAvisoDeMudanca(null);
+        confirmacaoDiferencaRef.current = novaConfirmacao;
+        setConfirmacaoDiferenca(novaConfirmacao);
+        setDiferencaLiberada(false);
+        return;
+      }
+      if (
+        !diferencaLiberada &&
+        Date.now() - armada.armadaEm < TRAVA_CONFIRMAR_DIFERENCA_MS
+      ) {
+        return;
+      }
+    } else if (confirmacaoDiferencaRef.current !== null) {
+      desarmarDiferenca();
     }
     const observacaoAtual = observacaoRef.current.trim() || null;
     void enviar(async () => {
@@ -897,6 +982,7 @@ export function FecharCaixaFolha({
             caixaAgora.id === caixa.id &&
             paraCentavos(caixaAgora.esperado) !== paraCentavos(esperadoAtual)
           ) {
+            desarmarDiferenca();
             setAvisoDeMudanca({
               anterior: esperadoAtual,
               novo: caixaAgora.esperado,
@@ -1068,6 +1154,13 @@ export function FecharCaixaFolha({
     );
   }
 
+  const rotuloBotaoFechar =
+    confirmacaoDiferenca === null
+      ? "Fechar caixa"
+      : confirmacaoDiferenca.situacao === "quebra"
+        ? `Fechar com falta de ${formatarBRL(confirmacaoDiferenca.diferencaAbsoluta)}`
+        : `Fechar com sobra de ${formatarBRL(confirmacaoDiferenca.diferencaAbsoluta)}`;
+
   return (
     <RascunhosBufferizados.Provider value={registroDeRascunhos}>
       <FolhaFinanceira
@@ -1080,7 +1173,7 @@ export function FecharCaixaFolha({
         rodape={
           <RodapeDeAcao
             erro={erro}
-            rotulo="Fechar caixa"
+            rotulo={rotuloBotaoFechar}
             rotuloEnviando="Fechando…"
             enviando={enviando}
             aoConfirmar={confirmar}
@@ -1105,6 +1198,7 @@ export function FecharCaixaFolha({
               placeholder="0,00"
               autoComplete="off"
               onFlush={atualizarValor}
+              onValorVivo={desarmarSeValorMudou}
               className={`${CLASSE_CAMPO} text-xl font-black tabular-nums`}
             />
           </Campo>
@@ -1130,6 +1224,36 @@ export function FecharCaixaFolha({
                 <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela
                 estava aberta. Confira o novo valor e a diferença abaixo e toque
                 em Fechar caixa de novo para confirmar.
+              </span>
+            </p>
+          ) : null}
+          {confirmacaoDiferenca !== null ? (
+            <p
+              role="alert"
+              className={cn(
+                "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
+                classeDoTexto("atencao"),
+              )}
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {confirmacaoDiferenca.situacao === "quebra"
+                  ? "Faltam "
+                  : "Sobram "}
+                <Dinheiro valor={confirmacaoDiferenca.diferencaAbsoluta} /> na
+                gaveta: o sistema esperava{" "}
+                <Dinheiro valor={confirmacaoDiferenca.esperado} /> e você contou{" "}
+                <Dinheiro valor={confirmacaoDiferenca.contado} />. Isso entra
+                como{" "}
+                {confirmacaoDiferenca.situacao === "quebra"
+                  ? "Quebra de caixa"
+                  : "Sobra de caixa"}{" "}
+                no resultado do mês, e caixa fechado não se reabre nem se
+                corrige depois. Conte de novo. Se estiver certo, toque em{" "}
+                {`"${rotuloBotaoFechar}"`}.
               </span>
             </p>
           ) : null}

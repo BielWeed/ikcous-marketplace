@@ -177,7 +177,7 @@ async function digitar(id: string, valor: string) {
 }
 async function tocar(rotulo: string) {
   const el = [...document.querySelectorAll("button")].find(
-    (b) => b.textContent?.trim() === rotulo,
+    (b) => b.textContent?.replace(/\s+/g, " ").trim() === rotulo,
   );
   if (!el) throw new Error(`Botão ${rotulo} não existe`);
   await act(async () => el.click());
@@ -222,6 +222,12 @@ describe.each(CASOS)("teto de valor — $nome", (caso) => {
     await act(async () => raiz.render(caso.montar()));
     await digitar(caso.campo, NO_TETO);
     await tocar(caso.rotulo);
+    if (caso.nome === "contagem do fechamento") {
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      await tocar("Fechar com sobra de R$ 99.999.899,99");
+    }
 
     caso.gravou(99999999.99);
     expect(document.body.textContent).not.toContain("Valor acima do limite.");

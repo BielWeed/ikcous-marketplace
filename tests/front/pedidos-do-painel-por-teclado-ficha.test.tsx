@@ -62,6 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -171,6 +172,7 @@ describe("ficha do pedido por teclado", () => {
   });
 
   it("ao finalizar, a barra some e o foco vai para o título da ficha", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const order = pedido({ status: "shipping", paymentMethod: "online" });
     let atual = order;
     const onStatusChange = vi.fn(async (_id: string, status: OrderStatus) => {
@@ -187,6 +189,16 @@ describe("ficha do pedido por teclado", () => {
     botao.focus();
     await act(async () => {
       botao.click();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    const confirmar = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Sim, finalizar",
+    );
+    expect(confirmar).toBeTruthy();
+    await act(async () => {
+      confirmar?.click();
     });
     expect(avancar()).toBeUndefined();
     expect(document.activeElement).toBe(titulo());

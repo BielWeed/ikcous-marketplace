@@ -279,9 +279,24 @@ describe("Achado 3 — cancelar na ficha um pedido em shipping fora de orders tr
 
     const botaoAvancar = botaoContendo(hospedeiro, "Avançar");
     expect(botaoAvancar).toBeDefined();
-    await act(async () => {
-      botaoAvancar?.click();
-    });
+    // Finalizar agora pergunta antes: só o relógio é falso para vencer a
+    // trava de 500 ms da pergunta; o `setTimeout` segue real.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await act(async () => {
+        botaoAvancar?.click();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      const confirmar = botaoContendo(document.body, "Sim, finalizar");
+      expect(confirmar).toBeDefined();
+      await act(async () => {
+        confirmar?.click();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     await assentar(8);
 
     expect(normal(hospedeiro.textContent)).toContain(

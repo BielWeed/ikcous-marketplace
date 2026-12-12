@@ -143,6 +143,22 @@ const statusFlow: OrderStatus[] = [
   "shipping",
   "delivered",
 ];
+const TRAVA_CONFIRMAR_FINALIZAR_MS = 500;
+
+function tituloFinalizarPedido(
+  numero: string,
+  nomeCliente?: string | null,
+): string {
+  const primeiroNome = (nomeCliente ?? "").trim().split(/\s+/)[0] || "";
+  return primeiroNome
+    ? `Finalizar o pedido #${numero} da ${primeiroNome}?`
+    : `Finalizar o pedido #${numero}?`;
+}
+
+function corpoFinalizarPedido(retiradaNaLoja?: boolean): string {
+  const aviso = retiradaNaLoja ? "Pedido retirado" : "Pedido entregue";
+  return `A cliente recebe o aviso "${aviso}", e o prazo de devolução começa a contar hoje. Depois não dá para voltar etapa.`;
+}
 
 function adicionarId(
   atual: ReadonlySet<string>,
@@ -2137,8 +2153,22 @@ export const OrderDetail = memo(function OrderDetail({
     status: OrderStatus;
     statusOrigem: OrderStatus;
     pagamentoOrigem: Order["paymentStatus"];
-    motivo: "naoPago" | "foraDoFluxo" | "recebimento";
+    motivo: "naoPago" | "foraDoFluxo" | "recebimento" | "finalizar";
+    receberAntes?: boolean;
   } | null>(null);
+  const [finalizarLiberado, setFinalizarLiberado] = useState(false);
+  const finalizarAbertoEmRef = useRef(0);
+
+  useEffect(() => {
+    if (pendingAdvance?.motivo !== "finalizar") {
+      setFinalizarLiberado(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setFinalizarLiberado(true);
+    }, TRAVA_CONFIRMAR_FINALIZAR_MS);
+    return () => clearTimeout(timer);
+  }, [pendingAdvance]);
 
   useVoltarFechaAFolha(
     active && pendingAdvance !== null,
@@ -2268,10 +2298,10 @@ export const OrderDetail = memo(function OrderDetail({
     }
 
     // Compra que fechou em R$ 0,00 (cupom de 100%): não há dinheiro a trocar
-    // de mão, então NÃO pergunta "Recebeu R$ 0,00?" — a ficha registra o
-    // "Recebi" sozinha, pelo MESMO caminho do botão "Recebi" (dinheiro
-    // primeiro, status depois), e o pedido segue como pago para devolução e
-    // troca. Mesmas condições da pergunta abaixo; só muda quem responde.
+    // de mão, então NÃO pergunta "Recebeu R$ 0,00?" — pergunta se quer
+    // finalizar e, ao confirmar, registra o "Recebi" pelo MESMO caminho
+    // (dinheiro primeiro, status depois), para o pedido seguir como pago para
+    // devolução e troca.
     if (
       onRegistrarPagamento &&
       nextStatus === "delivered" &&
@@ -2279,7 +2309,16 @@ export const OrderDetail = memo(function OrderDetail({
       podeRegistrarPagamento(order) &&
       pedidoSemValorAPagar(order)
     ) {
-      void registrarRecebimentoEAvancar(orderId, nextStatus);
+      finalizarAbertoEmRef.current = Date.now();
+      setFinalizarLiberado(false);
+      setPendingAdvance({
+        orderId,
+        status: nextStatus,
+        statusOrigem: order.status,
+        pagamentoOrigem: order.paymentStatus,
+        motivo: "finalizar",
+        receberAntes: true,
+      });
       return;
     }
 
@@ -2306,6 +2345,19 @@ export const OrderDetail = memo(function OrderDetail({
       return;
     }
 
+    if (nextStatus === "delivered") {
+      finalizarAbertoEmRef.current = Date.now();
+      setFinalizarLiberado(false);
+      setPendingAdvance({
+        orderId,
+        status: nextStatus,
+        statusOrigem: order.status,
+        pagamentoOrigem: order.paymentStatus,
+        motivo: "finalizar",
+      });
+      return;
+    }
+
     handleStatusChange(orderId, nextStatus);
   };
 
@@ -2325,6 +2377,22 @@ export const OrderDetail = memo(function OrderDetail({
     setPendingAdvance(null);
     if (avancoDesatualizado) return;
     await registrarRecebimentoEAvancar(orderId, status, statusOrigem);
+  };
+
+  const confirmarFinalizacao = (evento?: { preventDefault: () => void }) => {
+    if (!pendingAdvance) return;
+    if (
+      !finalizarLiberado &&
+      Date.now() - finalizarAbertoEmRef.current < TRAVA_CONFIRMAR_FINALIZAR_MS
+    ) {
+      evento?.preventDefault();
+      return;
+    }
+    if (pendingAdvance.receberAntes) {
+      void confirmarRecebimentoEAvancar();
+      return;
+    }
+    confirmPendingAdvance();
   };
 
   // Task 4b — botão "Marcar como recebido"/"Desfazer" DENTRO da ficha
@@ -3577,10 +3645,14 @@ export const OrderDetail = memo(function OrderDetail({
         <AlertDialogContent
           className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
           onOpenAutoFocus={(event) => {
-            // Na pergunta "Recebeu?", o foco vai para a própria janela (título
-            // e texto lidos), nunca para um botão: um Enter distraído não
-            // grava dinheiro nem status.
-            if (pendingAdvance?.motivo !== "recebimento") return;
+            // Na pergunta "Recebeu?" e "Finalizar?", o foco vai para a própria
+            // janela (título e texto lidos), nunca para um botão: um Enter
+            // distraído não grava dinheiro nem status.
+            if (
+              pendingAdvance?.motivo !== "recebimento" &&
+              pendingAdvance?.motivo !== "finalizar"
+            )
+              return;
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus();
           }}
@@ -3590,6 +3662,15 @@ export const OrderDetail = memo(function OrderDetail({
             if (botao?.isConnected && !botao.disabled) {
               event.preventDefault();
               botao.focus();
+              return;
+            }
+            if (
+              botaoQueAvancouRef.current &&
+              !botaoQueAvancouRef.current.isConnected
+            ) {
+              event.preventDefault();
+              botaoQueAvancouRef.current = null;
+              tituloDaFichaRef.current?.focus({ preventScroll: true });
             }
           }}
         >
@@ -3635,6 +3716,32 @@ export const OrderDetail = memo(function OrderDetail({
                   className="min-h-11 rounded-xl border-0 bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-500/90"
                 >
                   Recebi
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          ) : pendingAdvance?.motivo === "finalizar" ? (
+            <>
+              <AlertDialogHeader className="min-w-0">
+                <AlertDialogTitle className="text-lg font-bold tracking-tight text-white [overflow-wrap:anywhere]">
+                  {tituloFinalizarPedido(
+                    numeroDoPedido(order.id),
+                    order.customer?.name,
+                  )}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-xs text-zinc-400">
+                  {corpoFinalizarPedido(order.retiradaNaLoja)}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter className="mt-4 gap-2">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
+                  Voltar
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  aria-disabled={!finalizarLiberado ? true : undefined}
+                  onClick={confirmarFinalizacao}
+                  className="min-h-11 rounded-xl border-0 bg-foreground px-4 py-2 text-xs font-bold text-background hover:opacity-90 aria-disabled:opacity-60"
+                >
+                  Sim, finalizar
                 </AlertDialogAction>
               </AlertDialogFooter>
             </>

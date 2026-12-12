@@ -208,10 +208,29 @@ describe("AdminOrdersView — os números do topo andam com a ação da lojista"
     expect(botao).toBeTruthy();
     contagensDoTopo.entregues = 4;
 
-    await act(async () => {
-      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await Promise.resolve();
-    });
+    // Só o relógio é falso: o `setTimeout` segue real para o temporizador de
+    // coalescência dos números do topo (criado depois do clique) disparar de
+    // verdade depois que o relógio volta ao normal.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await act(async () => {
+        botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      const confirmar = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Sim, finalizar",
+      );
+      expect(confirmar).toBeTruthy();
+      await act(async () => {
+        confirmar!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await Promise.resolve();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(updateOrderStatus).toHaveBeenCalledTimes(1);
     expect(updateOrderStatus.mock.calls[0]?.[1]).toBe("delivered");
 

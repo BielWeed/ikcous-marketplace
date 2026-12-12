@@ -499,7 +499,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     );
     expect(quebra?.parentElement?.className).not.toMatch(/bg-red-|border-red-/);
 
-    await clicar(botaoEm(folhaFechar, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
 
     expect(rpcFalso).toHaveBeenCalledWith("fin_caixa_fechar_sessao", {
       p_sessao_id: CAIXA_ABERTO.id,
@@ -660,6 +660,21 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     expect(campo?.className).toMatch(/(^|\s)pt-7(\s|$)/);
     expect(campo?.className).not.toMatch(/(^|\s)py-2(\s|$)/);
   });
+
+  // Contado ≠ esperado: o 1º toque só arma o aviso e o 2º, depois da trava de
+  // 700 ms, fecha. O relógio já é falso desde o `beforeEach` (Date em AGORA);
+  // avançá-lo basta para vencer a trava — não se reinstala nem se desinstala
+  // o relógio aqui, para a data do teste não voltar à real no meio do caso.
+  async function confirmarFechamentoComDiferenca(
+    rotuloFinal = "Fechar com falta de R$ 10,50",
+  ) {
+    const painel = folha() as HTMLElement;
+    await clicar(botaoEm(painel, "Fechar caixa"));
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+    });
+    await clicar(botaoEm(painel, rotuloFinal));
+  }
 
   async function abrirSessao() {
     await clicar(botaoEm(hospedeiro, "Abrir caixa"));
@@ -998,12 +1013,14 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitar("fin-caixa-contado", "47000");
     servidor.falhasFechamento.push(falha);
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     const texto = normalizar(folha()?.textContent);
     expect(texto).toContain("O Financeiro ainda não foi instalado");
     // A sessão é a capturada pela folha; não simulamos recarga neste caso.
     servidor.replay = true;
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await clicar(
+      botaoEm(folha() as HTMLElement, "Fechar com falta de R$ 10,50"),
+    );
     const chamadas = rpcFalso.mock.calls.filter(
       ([nome]) => nome === "fin_caixa_fechar_sessao",
     );
@@ -1044,7 +1061,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
       ([nome]) => nome === "fin_caixa_atual",
     ).length;
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1087,11 +1104,13 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.caixa = CAIXA_DE_HOJE;
     servidor.historico = [HISTORICO_DE_ONTEM];
     servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     servidor.replay = true;
     vi.mocked(toast.success).mockClear();
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await clicar(
+      botaoEm(folha() as HTMLElement, "Fechar com falta de R$ 10,50"),
+    );
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1110,7 +1129,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.historico = [HISTORICO_DE_ONTEM];
     vi.mocked(toast.success).mockClear();
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1132,7 +1151,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.falhasLeituraCaixa.push(new TypeError("Failed to fetch"));
     vi.mocked(toast.success).mockClear();
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1156,7 +1175,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     vi.setSystemTime(AGORA);
 
     const painel = folha() as HTMLElement;
-    await clicar(botaoEm(painel, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     expect(botaoX(painel).disabled).toBe(true);
 
     await act(async () => {
@@ -1177,7 +1196,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitar("fin-caixa-contado", "47000");
     servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     // O banco fechou na primeira; a resposta é que se perdeu.
     servidor.caixa = null;
     servidor.historico = [HISTORICO_DE_ONTEM];
@@ -1188,7 +1207,9 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.info).mockClear();
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await clicar(
+      botaoEm(folha() as HTMLElement, "Fechar com falta de R$ 10,50"),
+    );
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1220,7 +1241,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitar("fin-caixa-contado", "47000");
     servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     expect(normalizar(folha()?.textContent)).not.toContain(
       "Fechamento registrado.",
     );
@@ -1232,7 +1253,9 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.replay = true;
     vi.mocked(toast.success).mockClear();
 
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await clicar(
+      botaoEm(folha() as HTMLElement, "Fechar com falta de R$ 10,50"),
+    );
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).toContain("Fechamento registrado.");
@@ -1248,7 +1271,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitar("fin-caixa-contado", "47000");
     servidor.falhasFechamento.push(new TypeError("Failed to fetch"));
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     expect(normalizar(folha()?.textContent)).not.toContain(
       "Fechamento registrado.",
     );
@@ -1267,7 +1290,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.replay = true;
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.info).mockClear();
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
   }
 
   it("resposta perdida + folha fechada e reaberta + mesmo valor: o fechamento é dela, 'Caixa fechado' com a quebra", async () => {
@@ -1319,7 +1342,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.caixa = null;
     servidor.historico = [HISTORICO_DE_ONTEM];
     servidor.replay = true;
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca("Fechar com falta de R$ 20,50");
 
     const texto = normalizar(folha()?.textContent);
     expect(texto).not.toContain("Fechamento registrado.");
@@ -1329,7 +1352,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
   it("o pedido lembrado vence em poucos minutos: depois disso o replay não é 'de agora'", async () => {
     const inicio = Date.now();
     await fecharPerdendoResposta();
-    vi.spyOn(Date, "now").mockReturnValue(inicio + 11 * 60_000);
+    vi.setSystemTime(inicio + 11 * 60_000);
     await reabrirEFecharDeNovo();
 
     const texto = normalizar(folha()?.textContent);
@@ -1632,12 +1655,11 @@ describe("Financeiro — abrir e fechar o caixa", () => {
         liberar = resolve;
       });
       const painel = folha() as HTMLElement;
-      await clicar(
-        botaoEm(
-          painel,
-          tipo === "movimento" ? "Registrar sangria" : "Fechar caixa",
-        ),
-      );
+      if (tipo === "movimento") {
+        await clicar(botaoEm(painel, "Registrar sangria"));
+      } else {
+        await confirmarFechamentoComDiferenca();
+      }
       await clicar(botaoX(painel));
       expect(folha()).toBe(painel);
       const atualizador = onSetBackOverride.mock.calls.at(
@@ -1706,7 +1728,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     const antes = rpcFalso.mock.calls.filter(
       ([nome]) => nome === "fin_caixa_atual",
     ).length;
-    await clicar(botaoEm(folha() as HTMLElement, "Fechar caixa"));
+    await confirmarFechamentoComDiferenca();
     expect(folha()).toBeNull();
     expect(toast.info).toHaveBeenCalledWith(
       expect.stringContaining("Confira o histórico antes de tentar de novo"),

@@ -102,7 +102,7 @@ async function digitarSemSair(id: string, valor: string) {
 
 function botao(rotulo: string): HTMLButtonElement {
   const achado = [...document.querySelectorAll("button")].find(
-    (b) => (b.textContent ?? "").trim() === rotulo,
+    (b) => (b.textContent ?? "").replace(/\s+/g, " ").trim() === rotulo,
   );
   if (!achado) throw new Error(`botão "${rotulo}" não existe`);
   return achado as HTMLButtonElement;
@@ -303,6 +303,10 @@ describe("Financeiro — salvar logo após digitar lê o valor vivo antes do atr
     await digitarSemSair("fin-caixa-contado", "47000");
     await digitarSemSair("fin-caixa-observacao", "Troco faltando");
     await clicar(botao("Fechar caixa"));
+    await act(async () => {
+      vi.advanceTimersByTime(700);
+    });
+    await clicar(botao("Fechar com falta de R$ 10,50"));
 
     expect(rpcFalso).toHaveBeenCalledWith("fin_caixa_fechar_sessao", {
       p_sessao_id: "sessao-1",

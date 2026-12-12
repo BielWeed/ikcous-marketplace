@@ -286,12 +286,22 @@ it.each([
 ] as const)(
   "pedido pago em $de: avançar pede $para, com $de como origem",
   async ({ de, para }) => {
+    if (para === "delivered") {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    }
     montar(pedido({ status: de, paymentStatus: "pago" }));
     const principal = [...host.querySelectorAll("button")].find((b) =>
       b.textContent?.trim().startsWith("Avançar →"),
     );
     expect(principal, "botão Avançar do cartão").toBeTruthy();
     await act(async () => principal!.click());
+    if (para === "delivered") {
+      expect(avancar).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      await clicar("Sim, finalizar");
+    }
     expect(avancar).toHaveBeenCalledTimes(1);
     expect(avancar).toHaveBeenCalledWith("pedido-abc123", para, de);
   },
