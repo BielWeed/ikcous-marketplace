@@ -108,6 +108,8 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T18:00:00.000Z"));
     armazem = new Map();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
@@ -139,6 +141,7 @@ describe("Pedidos — aviso de pedido novo fora do período filtrado", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 

@@ -64,6 +64,7 @@ import {
 // O aviso de "confira antes de tentar de novo" fica 15 s na tela: o padrão
 // (4 s) sumia antes de a lojista terminar de ler (caça 28/11, M5).
 const DURACAO_DO_AVISO = { duration: 15_000 };
+const AGORA = new Date("2026-09-26T18:00:00Z");
 
 const CONTAS = [
   {
@@ -295,6 +296,8 @@ describe("Financeiro — abrir e fechar o caixa", () => {
   let armazenamento: Storage;
 
   beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(AGORA);
     guardado.clear();
     armazenamento = {
       getItem: vi.fn((chave: string) => guardado.get(chave) ?? null),
@@ -1150,6 +1153,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.caixa = null;
     servidor.leituraHistoricoEmVoo = new Promise<void>(() => {});
     vi.useFakeTimers();
+    vi.setSystemTime(AGORA);
 
     const painel = folha() as HTMLElement;
     await clicar(botaoEm(painel, "Fechar caixa"));
@@ -1817,6 +1821,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
     servidor.caixa = CAIXA_ABERTO;
     servidor.emVoo = new Promise<void>(() => {});
     vi.useFakeTimers();
+    vi.setSystemTime(AGORA);
     const painel = folha() as HTMLElement;
     await clicar(botaoEm(painel, "Abrir caixa"));
     expect(botaoX(painel).disabled).toBe(true);
@@ -1870,6 +1875,7 @@ describe("Financeiro — abrir e fechar o caixa", () => {
         rpcFalso.mock.calls.filter(([n]) => n === "fin_conta_salvar").length;
       const antes = leiturasDeContas();
       vi.useFakeTimers();
+      vi.setSystemTime(AGORA);
       const painel = folha() as HTMLElement;
       await clicar(botaoEm(painel, "Salvar"));
       expect(gravacoes()).toBe(1);

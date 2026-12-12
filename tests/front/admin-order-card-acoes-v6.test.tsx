@@ -264,9 +264,10 @@ it("a leitura segue status, identificação, cliente/produto, total/pagamento e 
     "20,00",
     "Avançar → Em Separação",
   ];
-  expect(trechos.map((t) => texto.indexOf(t))).toEqual(
-    [...trechos.map((t) => texto.indexOf(t))].sort((a, b) => a - b),
-  );
+  const posicoes = trechos.map((t) => texto.indexOf(t));
+  expect(
+    posicoes.every((p, i) => p >= 0 && (i === 0 || p > posicoes[i - 1])),
+  ).toBe(true);
   const abrir = host.querySelector("button[data-abrir-pedido]");
   expect(abrir?.getAttribute("aria-label")).toContain(
     "Ver detalhes do pedido #ABC123",

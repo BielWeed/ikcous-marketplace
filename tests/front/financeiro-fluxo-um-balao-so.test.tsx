@@ -103,6 +103,7 @@ beforeEach(() => {
     value: ALTURA,
   });
   vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-08-30T15:00:00Z"));
 });
 
 afterEach(() => {
