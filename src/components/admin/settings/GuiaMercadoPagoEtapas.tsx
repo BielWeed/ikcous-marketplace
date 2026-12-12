@@ -90,6 +90,10 @@ export function GuiaMercadoPagoEtapas({
                   campos abaixo.
                 </li>
               </ol>
+              <p>
+                Ainda não precisa salvar: o botão “Salvar chaves” está no passo
+                3, o último.
+              </p>
               {ajudaAntes ? (
                 <>
                   {ajuda}
@@ -148,6 +152,10 @@ export function GuiaMercadoPagoEtapas({
                 {SENHA_DOS_AVISOS_LA}”) e cole abaixo.
               </p>
               {senhaDosAvisos}
+              <p>
+                Para salvar, toque em “Já fiz, próximo passo” e depois em
+                “Salvar chaves”.
+              </p>
             </>
           ),
         },

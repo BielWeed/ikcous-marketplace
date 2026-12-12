@@ -198,7 +198,9 @@ describe("PerfilDaLoja: compartilhar o link", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(tela.querySelector('[role="status"]')).not.toBeNull();
+    expect(tela.querySelector('[role="status"]')?.textContent).toContain(
+      "Endereço da loja copiado",
+    );
 
     await act(async () => {
       botao?.click();
@@ -208,7 +210,10 @@ describe("PerfilDaLoja: compartilhar o link", () => {
     expect(toast.error).toHaveBeenCalledWith(
       "Não foi possível compartilhar agora",
     );
-    expect(tela.querySelector('[role="status"]')).toBeNull();
+    // O "copiado" some; fica o aviso de que a cópia falhou, com o endereço.
+    const aviso = tela.querySelector('[role="status"]');
+    expect(aviso?.textContent).not.toContain("Endereço da loja copiado");
+    expect(aviso?.textContent).toContain("Não deu para copiar sozinho");
   });
 
   it("menu que falha sem dar nome ao erro (rejeita com null) cai na cópia do link", async () => {

@@ -272,3 +272,73 @@ describe("Início — faixa da loja que ainda não aceita pedidos", () => {
     expect(hospedeiro.textContent).toBe("");
   });
 });
+
+describe("Início — o botão da faixa leva ao bloqueio real", () => {
+  const onNavigate = vi.fn();
+  const onVerPassos = vi.fn();
+
+  async function montarComAcoes() {
+    await act(async () => {
+      raiz.render(
+        <FaixaLojaNaoAceitaPedidos
+          onNavigate={onNavigate}
+          onVerPassos={onVerPassos}
+        />,
+      );
+    });
+  }
+
+  function botoes(): HTMLButtonElement[] {
+    return [...hospedeiro.querySelectorAll("button")];
+  }
+
+  async function tocarNoUnico(rotulo: string) {
+    expect(botoes().map((b) => b.textContent?.trim())).toEqual([rotulo]);
+    await act(async () => botoes()[0].click());
+  }
+
+  beforeEach(() => {
+    onNavigate.mockClear();
+    onVerPassos.mockClear();
+  });
+
+  it("sem CEP (mesmo com o pagamento pendente): leva ao endereço, em Minha loja", async () => {
+    duble.config = {
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montarComAcoes();
+    await tocarNoUnico("Cadastrar o endereço");
+    expect(onNavigate.mock.calls).toEqual([["admin-about-store"]]);
+    expect(onVerPassos).not.toHaveBeenCalled();
+  });
+
+  it("CEP de rua com alcance vazio: leva a Entrega e frete", async () => {
+    duble.config = {
+      originCep: "30130-010",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montarComAcoes();
+    await tocarNoUnico("Abrir Entrega e frete");
+    expect(onNavigate.mock.calls).toEqual([["admin-shipping"]]);
+    expect(onVerPassos).not.toHaveBeenCalled();
+  });
+
+  it("só falta confirmar: abre os seis passos, onde mora o 'Está certo'", async () => {
+    duble.config = {
+      originCep: "38500-000",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+    };
+    await montarComAcoes();
+    await tocarNoUnico("Confirmar agora");
+    expect(onVerPassos).toHaveBeenCalledTimes(1);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("loja que recebe pedido: nem faixa nem botão", async () => {
+    await montarComAcoes();
+    expect(botoes()).toHaveLength(0);
+  });
+});

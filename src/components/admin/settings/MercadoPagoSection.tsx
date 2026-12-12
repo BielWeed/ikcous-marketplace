@@ -1371,7 +1371,8 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           {!servidorDesatualizado && (
             <span className="block text-[11px] leading-relaxed text-zinc-400">
               O pagamento pelo app liga sozinho quando as três chaves estão
-              salvas e o teste de conexão passa. Vale para Pix e cartão.
+              salvas e o teste de conexão passa. Isso libera o Pix. O cartão
+              começa desligado: você liga em Formas de pagamento.
             </span>
           )}
 

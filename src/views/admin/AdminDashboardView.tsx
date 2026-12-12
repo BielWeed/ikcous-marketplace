@@ -78,6 +78,7 @@ function SecaoLojaProntaEEstoqueBaixo({
   onTentarDeNovo,
   somenteBoasVindas,
   recomendadosLidos,
+  abrirListaGatilho,
 }: Readonly<{
   estoqueBaixo: number | null;
   estoqueCarregando: boolean;
@@ -85,6 +86,7 @@ function SecaoLojaProntaEEstoqueBaixo({
   onTentarDeNovo: () => void;
   somenteBoasVindas?: boolean;
   recomendadosLidos?: RecomendadosLidos;
+  abrirListaGatilho?: number;
 }>) {
   const {
     config,
@@ -136,6 +138,7 @@ function SecaoLojaProntaEEstoqueBaixo({
       onNavigate={onNavigate}
       onTentarDeNovo={onTentarDeNovo}
       somenteBoasVindas={somenteBoasVindas}
+      abrirListaGatilho={abrirListaGatilho}
       // "Está certo" do que veio de fábrica (20261652000000): grava a confirmação
       // pela mesma porta das telas de Frete e Pagamentos; o passo vira feito com a
       // config que o updateConfig devolve.
@@ -339,10 +342,21 @@ export const AdminDashboardView = memo(function AdminDashboardView({
     }
   }, [viewRef]);
 
+  // "Confirmar agora" da faixa do topo: abre os seis passos do cartão Sua loja.
+  const [seisPassosGatilho, setSeisPassosGatilho] = useState(0);
+  const verSeisPassos = useCallback(
+    () => setSeisPassosGatilho((n) => n + 1),
+    [],
+  );
+
   const semNumeros = carregando && !painel;
   const semVendas = Boolean(painel && lojaSemVendasAinda(painel));
+  // Irmã das colunas nas duas posições, com `key`: quando `semVendas` vira
+  // (leitura do painel, primeira venda) o React só move a seção, sem remontar —
+  // a lista aberta, os avisos em voo e o endereço copiado continuam.
   const secaoSuaLoja = (
     <section
+      key="inicio-sua-loja"
       aria-labelledby="inicio-sua-loja-titulo"
       data-sem-vendas={semVendas ? "true" : undefined}
       className="inicio-sua-loja min-w-0"
@@ -403,6 +417,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
               onNavigate={irPara}
               onTentarDeNovo={() => void atualizar()}
               recomendadosLidos={recomendadosLidos}
+              abrirListaGatilho={seisPassosGatilho}
             />
           </LocalErrorBoundary>
         </div>
@@ -481,6 +496,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         <LocalErrorBoundary>
           <FaixaLojaNaoAceitaPedidos
             transportadoraLigada={transportadoraLigada}
+            onNavigate={irPara}
+            onVerPassos={verSeisPassos}
           />
         </LocalErrorBoundary>
         {erro && !carregando ? (
@@ -587,9 +604,9 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 />
               </LocalErrorBoundary>
             </div>
-            {!semVendas ? secaoSuaLoja : null}
           </div>
         </div>
+        {!semVendas ? secaoSuaLoja : null}
       </div>
       <AdminHelpModal
         fecharAoVoltar

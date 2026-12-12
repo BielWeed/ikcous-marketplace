@@ -55,6 +55,45 @@ it("mantém os campos e as ações dentro da etapa em que são usados", () => {
   }
 });
 
+it("os passos 1 e 2 dizem onde fica o botão de salvar, que só existe no passo 3", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <GuiaMercadoPagoEtapas
+          endereco="https://exemplo.invalid/notificacoes"
+          chaves={null}
+          senhaDosAvisos={null}
+          conferencia={<button type="button">Salvar chaves</button>}
+        />,
+      ),
+    );
+    const visivel = () =>
+      host.querySelector("[data-etapa-guia]:not([hidden])")?.textContent ?? "";
+    const avancar = () =>
+      act(() =>
+        [...host.querySelectorAll("button")]
+          .find((el) => el.textContent?.trim() === "Já fiz, próximo passo")!
+          .click(),
+      );
+    expect(visivel()).toContain(
+      "Ainda não precisa salvar: o botão “Salvar chaves” está no passo 3, o último.",
+    );
+    avancar();
+    expect(visivel()).toContain(
+      "Para salvar, toque em “Já fiz, próximo passo” e depois em “Salvar chaves”.",
+    );
+    avancar();
+    expect(visivel()).not.toContain("Ainda não precisa salvar");
+    expect(visivel()).not.toContain("Para salvar, toque em");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("seleciona o endereço se o navegador bloquear a cópia", async () => {
   const host = document.createElement("div");
   document.body.appendChild(host);

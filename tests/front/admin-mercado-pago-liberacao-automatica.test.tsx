@@ -276,8 +276,10 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     expect(recebendo()).toBe(true);
     expect(estado).toContain("Receber pelo app (Pix e cartão)");
     expect(estado).toContain(
-      "O pagamento pelo app liga sozinho quando as três chaves estão salvas e o teste de conexão passa. Vale para Pix e cartão.",
+      "O pagamento pelo app liga sozinho quando as três chaves estão salvas e o teste de conexão passa. Isso libera o Pix. O cartão começa desligado: você liga em Formas de pagamento.",
     );
+    // Nunca de novo a frase que dava o cartão por ligado junto com o Pix.
+    expect(estado).not.toContain("Vale para Pix e cartão");
     expect(estado).toContain(
       "Para parar de receber Pix e cartão pelo app por um tempo, toque em Pausar.",
     );
