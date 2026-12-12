@@ -123,7 +123,7 @@ import {
   normalizeText,
   reaisComEspacoComum,
 } from "@/lib/utils";
-import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import type { Banner, View } from "@/types";
 import { camposQueMudaram } from "@/utils/campos-mexidos-do-produto";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
@@ -942,9 +942,9 @@ export const AdminBannersView = memo(function AdminBannersView({
   const isSubmittingRef = useRef(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
-  // Id do banner novo, gerado ao abrir o editor em modo novo e mandado no
-  // INSERT, o MESMO em toda nova tentativa: se a conexão cai depois de o banco
-  // gravar, repetir não cria um segundo banner igual para as clientes.
+  // Id do banner novo, gerado ao abrir o editor em modo novo (ou recuperado do
+  // rascunho após F5) e mandado no INSERT, o MESMO em toda nova tentativa: se a
+  // conexão cai depois de o banco gravar, repetir não cria um segundo banner.
   const idDoBannerNovoRef = useRef<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const geracaoDoUploadPendente = useRef<number | null>(null);
@@ -1706,6 +1706,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       setPerguntandoDescarte(false);
       setShowHelpModal(false);
       setEditingBanner(null);
+      idDoBannerNovoRef.current = null;
       setUploading(false);
       setIsSubmitting(false);
       setBannerToDelete(null);
@@ -1975,9 +1976,12 @@ export const AdminBannersView = memo(function AdminBannersView({
     }
 
     const timer = setTimeout(() => {
-      const draftData = {
+      const draftData: RascunhoDoBanner = {
         formData,
         editingBannerId: editingBanner?.id || undefined,
+        ...(!editingBanner && idDoBannerNovoRef.current
+          ? { idDoFormulario: idDoBannerNovoRef.current }
+          : {}),
         // Como o banner estava ao abrir: é o que diz, ao recuperar, quais
         // campos a lojista de fato editou.
         base: baseDoRascunho(initial),
@@ -2144,6 +2148,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       geracaoDoEditor.current += 1;
       setUploading(false);
       setProductSearch("");
+      idDoBannerNovoRef.current = null;
       if (!isSavedRef.current) {
         const orfas = [
           ...new Set([
@@ -2445,6 +2450,49 @@ export const AdminBannersView = memo(function AdminBannersView({
     });
   };
 
+  const guardarRascunhoDeBannerNovo = (
+    idDoFormulario: string,
+    sobrescreverOutroBanner: boolean,
+  ) => {
+    if (!chaveDoRascunho) return;
+    try {
+      if (!sobrescreverOutroBanner) {
+        const atual = localStorage.getItem(chaveDoRascunho);
+        if (atual) {
+          try {
+            if (
+              situacaoDoRascunhoDoBanner(JSON.parse(atual), undefined) ===
+              "ignorar"
+            ) {
+              return;
+            }
+          } catch {
+            // Rascunho ilegível pode ser substituído.
+          }
+        }
+      }
+      const defaultPosition = selectedTab !== "all" ? selectedTab : "home_top";
+      const defaultOrder =
+        banners.filter((b) => b.position === defaultPosition).length + 1;
+      const inicial = formularioAoAbrir.current ?? {
+        id: "",
+        ...defaultBannerFor(defaultPosition, defaultOrder),
+      };
+      const draftData: RascunhoDoBanner = {
+        formData,
+        editingBannerId: undefined,
+        idDoFormulario,
+        base: baseDoRascunho(inicial),
+        imagemEnviadaNaoSalva: imagemEnviadaNaoSalvaRef.current,
+        imagemDesktopEnviadaNaoSalva: imagemDesktopEnviadaNaoSalvaRef.current,
+        savedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(chaveDoRascunho, JSON.stringify(draftData));
+    } catch (erro) {
+      console.warn("[AdminBannersView] Não consegui guardar o rascunho:", erro);
+    }
+  };
+
   const handleSubmit = async (gatilho: HTMLButtonElement | null = null) => {
     // A confirmação "Salvar mesmo assim" vale para ESTA chamada só: lida e
     // zerada antes de qualquer retorno antecipado (offline, salvando...),
@@ -2630,14 +2678,17 @@ export const AdminBannersView = memo(function AdminBannersView({
         }
       } else {
         idDoBannerNovoRef.current ??= gerarUuidV4();
+        const idDoBannerNovo = idDoBannerNovoRef.current;
+        guardarRascunhoDeBannerNovo(idDoBannerNovo, false);
         const criado = await addBanner(
           dataToSubmit as Required<Omit<Banner, "id">>,
-          { idDoFormulario: idDoBannerNovoRef.current },
+          { idDoFormulario: idDoBannerNovo },
         );
         // A tentativa anterior já tinha gravado (a resposta se perdeu na
         // queda). O que está no ar é o que o banco guardou: se a lojista mexeu
         // depois, o editor fica aberto, já na edição dele, para salvar o resto.
         if (criado?.recuperadoAposConflito) {
+          idDoBannerNovoRef.current = null;
           setEditingBanner(criado.bannerGravado);
           if (isBannerFormDirty(dataToSubmit, criado.bannerGravado)) {
             toast.info(
@@ -2648,6 +2699,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         } else if (criado?.id) {
           // Se houve nova edição, o próximo salvar atualiza o banner criado.
           // A imagem enviada já está publicada e não é mais um upload órfão.
+          idDoBannerNovoRef.current = null;
           setEditingBanner({ ...dataToSubmit, id: criado.id } as Banner);
         }
       }
@@ -2668,6 +2720,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         return;
       }
       isSavedRef.current = true;
+      idDoBannerNovoRef.current = null;
       geracaoDoEditor.current += 1;
       camposPendentes.current.clear();
       setTemRascunhoPendente(false);
@@ -2722,6 +2775,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         // um banner publicado sem imagem). O rascunho segue no editor.
         imagemEnviadaNaoSalvaRef.current = null;
         imagemDesktopEnviadaNaoSalvaRef.current = null;
+        if (!editingBanner && idDoBannerNovoRef.current) {
+          guardarRascunhoDeBannerNovo(idDoBannerNovoRef.current, true);
+        }
       }
       if (
         !ehConsultaSemResposta(error) &&
@@ -2747,12 +2803,20 @@ export const AdminBannersView = memo(function AdminBannersView({
   // o editor sai de "Novo Banner", e o próximo Salvar edita em vez de criar.
   useEffect(() => {
     const idNovo = idDoBannerNovoRef.current;
-    if (!isDialogOpen || editingBanner || isSubmitting || !idNovo) return;
+    if (
+      !isDialogOpen ||
+      editingBanner ||
+      isSubmitting ||
+      draftToRecover !== null ||
+      !idNovo
+    )
+      return;
     const gravado = banners.find((b) => b.id === idNovo);
     if (!gravado) return;
+    idDoBannerNovoRef.current = null;
     setEditingBanner(gravado);
     toast.info("O banner foi salvo. Agora você está na edição dele.");
-  }, [banners, isDialogOpen, editingBanner, isSubmitting]);
+  }, [banners, isDialogOpen, editingBanner, isSubmitting, draftToRecover]);
 
   const handleDelete = (id: string, imageUrl: string) => {
     if (isOffline) {
@@ -3305,7 +3369,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                       className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                       onClick={() => {
                         if (chaveDoRascunho)
-                          localStorage.removeItem(chaveDoRascunho);
+                          apagarRascunhoDoBanner(chaveDoRascunho);
+                        if (!editingBanner) {
+                          idDoBannerNovoRef.current = gerarUuidV4();
+                        }
                         setDraftToRecover(null);
                       }}
                     >
@@ -3325,6 +3392,14 @@ export const AdminBannersView = memo(function AdminBannersView({
                             ...formData,
                           },
                         );
+                        if (!editingBanner) {
+                          const idDoRascunho = lerUuidValido(
+                            draftToRecover.idDoFormulario,
+                          );
+                          if (idDoRascunho) {
+                            idDoBannerNovoRef.current = idDoRascunho;
+                          }
+                        }
                         // O marcador de upload no rascunho não prova que o arquivo
                         // CONTINUA órfão: uma gravação pode ter sido aceita sem
                         // resposta. Recuperar nunca concede permissão de apagá-lo.
@@ -4395,6 +4470,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                   descarteDaEtapaRef.current = null;
                   if (!descartarEtapa) {
                     if (!isSubmittingRef.current) {
+                      idDoBannerNovoRef.current = null;
                       descartarRascunhoDoBanner(user?.id);
                     }
                     handleCloseDialog();

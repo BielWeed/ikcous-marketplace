@@ -22,6 +22,10 @@ import {
   PRAZO_DE_GRAVAR_O_PRODUTO_MS,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  descartarRascunhoDoProduto,
+  serializarRascunhoDoProduto,
+} from "@/lib/rascunho-do-produto";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -434,5 +438,295 @@ describe("AdminProductFormView — rede sem resposta", () => {
     await passar(3000);
     expect(addProduct).toHaveBeenCalledTimes(1);
     expect(armazem.has(CHAVE_NOVO)).toBe(false);
+  });
+
+  const UUID_V4 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  async function remontar(productId?: string) {
+    act(() => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    await montar(productId);
+  }
+
+  async function preencherProdutoNovo(nome = "Produto Teste") {
+    await act(async () => {
+      digitarInput("product-name", nome);
+      digitarTextarea("product-description", "Descrição de teste");
+      digitarInput("product-sale-price", "1000");
+      digitarInput("product-stock", "5");
+      escolherCategoriaDoProduto("Geral");
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  }
+
+  it("após prazo sem resposta + desmontar e remontar (F5), recupera o rascunho e reenvia o MESMO UUID", async () => {
+    addProduct
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, rejeitar) =>
+            setTimeout(
+              () =>
+                rejeitar(
+                  erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
+                ),
+              PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+            ),
+          ),
+      )
+      .mockImplementationOnce((_dados, opcoes) =>
+        Promise.resolve({
+          ...produtoDoBanco,
+          id: opcoes?.idDoFormulario,
+          recuperadoAposConflito: true,
+        }),
+      );
+
+    await montar();
+    await preencherProdutoNovo("Camisa Linho");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+    });
+    expect(addProduct).toHaveBeenCalledTimes(1);
+    const id1 = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(JSON.parse(armazem.get(CHAVE_NOVO)!).idDoFormulario).toBe(id1);
+
+    await passar(PRAZO_DE_GRAVAR_O_PRODUTO_MS);
+    expect(JSON.parse(armazem.get(CHAVE_NOVO)!).idDoFormulario).toBe(id1);
+
+    // Simula F5: desmonta e remonta o formulário, recuperando o rascunho.
+    await remontar();
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Rascunho recuperado automaticamente!",
+      expect.anything(),
+    );
+
+    // Editar após recuperar e esperar o salvamento automático preserva o UUID.
+    await act(async () => {
+      digitarInput("product-name", "Camisa Linho Atualizada");
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await passar(1500);
+    expect(JSON.parse(armazem.get(CHAVE_NOVO)!).idDoFormulario).toBe(id1);
+
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(2);
+    expect(addProduct.mock.calls[1][1]?.idDoFormulario).toBe(id1);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+      "admin-product-form",
+      id1,
+      true,
+    );
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+  });
+
+  it("F5 enquanto Publicar ainda está pendurado na rede mantém o mesmo UUID no reenvio", async () => {
+    addProduct
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce((_dados, opcoes) =>
+        Promise.resolve({
+          ...produtoDoBanco,
+          id: opcoes?.idDoFormulario,
+          recuperadoAposConflito: true,
+        }),
+      );
+
+    await montar();
+    await preencherProdutoNovo("Jaqueta Jeans");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+    });
+    expect(addProduct).toHaveBeenCalledTimes(1);
+    const id1 = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(JSON.parse(armazem.get(CHAVE_NOVO)!).idDoFormulario).toBe(id1);
+
+    await remontar();
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(2);
+    expect(addProduct.mock.calls[1][1]?.idDoFormulario).toBe(id1);
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+  });
+
+  it("após sucesso confirmado, limpa rascunho e UUID e um novo cadastro gera UUID diferente", async () => {
+    addProduct.mockImplementation((_dados, opcoes) =>
+      Promise.resolve({
+        ...produtoDoBanco,
+        id: opcoes?.idDoFormulario,
+      }),
+    );
+
+    await montar();
+    await preencherProdutoNovo("Primeiro Produto");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const id1 = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+
+    await passar(2000);
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+
+    await remontar();
+    await preencherProdutoNovo("Segundo Produto");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(2);
+    const id2 = addProduct.mock.calls[1][1]?.idDoFormulario as string;
+    expect(id2).toMatch(UUID_V4);
+    expect(id2).not.toBe(id1);
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+  });
+
+  it("clicar em Descartar no rascunho recuperado limpa o UUID e novo cadastro usa outro", async () => {
+    const idAntigo = "11111111-2222-4333-8444-555555555555";
+    armazem.set(
+      CHAVE_NOVO,
+      serializarRascunhoDoProduto({
+        name: "Produto Antigo",
+        description: "Descrição antiga",
+        price: "10.00",
+        stock: "5",
+        category: "Geral",
+        images: [],
+        variants: [],
+        idDoFormulario: idAntigo,
+      }),
+    );
+    addProduct.mockImplementation((_dados, opcoes) =>
+      Promise.resolve({
+        ...produtoDoBanco,
+        id: opcoes?.idDoFormulario,
+      }),
+    );
+
+    await montar();
+    const chamadaDoAviso = toastSuccess.mock.calls.find(
+      ([titulo]) => titulo === "Rascunho recuperado automaticamente!",
+    );
+    expect(chamadaDoAviso).toBeDefined();
+    const opcoesDoAviso = chamadaDoAviso![1] as {
+      action: { onClick: () => void };
+    };
+    await act(async () => {
+      opcoesDoAviso.action.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+
+    await preencherProdutoNovo("Produto Novo Do Zero");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(1);
+    const idNovo = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(idNovo).toMatch(UUID_V4);
+    expect(idNovo).not.toBe(idAntigo);
+  });
+
+  it("descartar ao sair limpa o UUID e não regrava o rascunho no desmonte", async () => {
+    addProduct
+      .mockRejectedValueOnce(
+        erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
+      )
+      .mockImplementationOnce((_dados, opcoes) =>
+        Promise.resolve({
+          ...produtoDoBanco,
+          id: opcoes?.idDoFormulario,
+        }),
+      );
+
+    await montar();
+    await preencherProdutoNovo("Produto Descartado");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const id1 = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(id1).toMatch(UUID_V4);
+    expect(JSON.parse(armazem.get(CHAVE_NOVO)!).idDoFormulario).toBe(id1);
+
+    await act(async () => {
+      descartarRascunhoDoProduto("lojista-1");
+    });
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+
+    await remontar();
+    expect(armazem.has(CHAVE_NOVO)).toBe(false);
+
+    await preencherProdutoNovo("Cadastro Fresco");
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(2);
+    const id2 = addProduct.mock.calls[1][1]?.idDoFormulario as string;
+    expect(id2).toMatch(UUID_V4);
+    expect(id2).not.toBe(id1);
+  });
+
+  it("rascunho antigo sem idDoFormulario ou com valor inválido recupera normalmente e gera UUID v4", async () => {
+    armazem.set(
+      CHAVE_NOVO,
+      serializarRascunhoDoProduto({
+        name: "Rascunho Legado",
+        description: "Descrição",
+        price: "10.00",
+        stock: "5",
+        category: "Geral",
+        images: [],
+        variants: [],
+        idDoFormulario: "nao-e-um-uuid",
+      }),
+    );
+    addProduct.mockImplementation((_dados, opcoes) =>
+      Promise.resolve({
+        ...produtoDoBanco,
+        id: opcoes?.idDoFormulario,
+      }),
+    );
+
+    await montar();
+    expect(
+      (document.getElementById("product-name") as HTMLInputElement).value,
+    ).toBe("Rascunho Legado");
+
+    await act(async () => {
+      botaoDaBarra("Publicar")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(addProduct).toHaveBeenCalledTimes(1);
+    const idEnviado = addProduct.mock.calls[0][1]?.idDoFormulario as string;
+    expect(idEnviado).toMatch(UUID_V4);
+    expect(idEnviado).not.toBe("nao-e-um-uuid");
   });
 });

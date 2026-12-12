@@ -349,7 +349,14 @@ describe("AdminProductFormView — #98 duplo clique cria produto duplicado", () 
     expect(onNavigate).not.toHaveBeenCalled();
     expect(onSetDirty).not.toHaveBeenCalled();
     expect(armazem.has(chaveDeCadastro)).toBe(false);
-    expect(rascunhoDuranteCadastro).toBeUndefined();
+    // Durante o Publicar o rascunho carrega o código de idempotência (para um F5
+    // sem resposta reenviar o MESMO UUID); o que não pode é ele sobreviver à
+    // saída da tela depois da gravação confirmada (asserção acima).
+    expect(
+      JSON.parse(rascunhoDuranteCadastro as string).idDoFormulario,
+    ).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
   });
 
   it("desmontar durante a janela de 'Salvo' cancela a navegação pendente", async () => {

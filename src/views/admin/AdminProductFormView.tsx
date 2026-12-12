@@ -133,7 +133,7 @@ import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
 import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
-import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { gerarUuidV4, lerUuidValido } from "@/lib/uuid-v4";
 import type { Product, ProductVariant, View } from "@/types";
 import {
   type ComEstoqueHerdado,
@@ -1407,8 +1407,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   // Fotos que estouraram o prazo ou falharam: ficam na tela com "Tentar de
   // novo"/"Remover" e NUNCA entram em `isValid` -- não impedem salvar.
   const [fotosComFalha, setFotosComFalha] = useState<FotoComFalha[]>([]);
-  // A mesma montagem reutiliza o ID após um prazo sem resposta. A próxima
-  // tela de "Novo produto" começa sem ID, assim como antes do primeiro envio.
+  // Reutiliza o ID após prazo sem resposta — inclusive após F5, recuperado do
+  // rascunho de "Novo produto". A próxima tela sem rascunho começa sem ID.
   const idDoProdutoNovoRef = useRef<string | null>(null);
   // Depois de confirmado, não publica nem escreve na chave de rascunho de novo.
   const produtoNovoJaCriadoRef = useRef(false);
@@ -2089,6 +2089,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // só o produto NOVO sem rascunho o usa (rascunho começado vale mais).
     const codigoDoBalcao = tomarCodigoParaCadastro();
     if (!productId) {
+      idDoProdutoNovoRef.current = null;
+      produtoNovoJaCriadoRef.current = false;
+      rascunhoRecuperadoRef.current = null;
       const chaveDoRascunho = chaveDoRascunhoDoProduto(userId);
       // Rascunho com mais de 7 dias já sai daqui descartado (vira `null`).
       const savedDraft = chaveDoRascunho
@@ -2122,6 +2125,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             heightCm: parsed.heightCm || "",
             lengthCm: parsed.lengthCm || "",
           };
+          idDoProdutoNovoRef.current = lerUuidValido(parsed.idDoFormulario);
           setFormData(draftFields);
           setInitialData(draftFields);
           rascunhoRecuperadoRef.current = chaveDoRascunho;
@@ -2139,7 +2143,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               label: "Descartar",
               onClick: () => {
                 rascunhoRecuperadoRef.current = null;
-                localStorage.removeItem(chaveDoRascunho);
+                idDoProdutoNovoRef.current = null;
+                gravouRascunhoRef.current = null;
+                apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
                 const emptyFields = {
                   name: "",
                   description: "",
@@ -2178,6 +2184,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         setFormData((prev) => ({ ...prev, codigoBarras: codigoDoBalcao }));
       }
       setDraftChecked(true);
+    } else {
+      idDoProdutoNovoRef.current = null;
+      produtoNovoJaCriadoRef.current = false;
     }
   }, [productId, userId]);
 
@@ -3017,6 +3026,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       if (chave === chaveDoRascunhoDoProduto(userId, productId)) {
         descartadoAoSairRef.current = true;
         gravarRascunhoPendenteRef.current = null;
+        if (!productId) {
+          idDoProdutoNovoRef.current = null;
+          rascunhoRecuperadoRef.current = null;
+        }
       }
     });
   }, [userId, productId]);
@@ -3083,6 +3096,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       // `gravouRascunhoRef` não afirma que gravou. A próxima edição tenta de
       // novo. Mesmo cuidado de src/hooks/useVendaPresencial.ts.
       try {
+        const idDoFormularioNovo =
+          !productId && idDoProdutoNovoRef.current
+            ? { idDoFormulario: idDoProdutoNovoRef.current }
+            : {};
         if (isDirty && draftKey) {
           // Com o carimbo de quando foi guardado: o rascunho vence em 7 dias. Na
           // edição, com o produto-base: restaurar depois só usa o que ela editou.
@@ -3093,6 +3110,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             draftKey,
             serializarRascunhoDoProduto({
               ...formData,
+              ...idDoFormularioNovo,
               ...(productId ? { baseDoRascunho: initialData } : {}),
               ...(gradePendente ? { variacoesPendentes: true } : {}),
             }),
@@ -3111,9 +3129,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             // (salvar e Descartar já apagaram a chave: aí não há o que guardar).
             localStorage.setItem(
               draftKey,
-              serializarRascunhoDoProduto({ ...formData }),
+              serializarRascunhoDoProduto({
+                ...formData,
+                ...idDoFormularioNovo,
+              }),
             );
           } else {
+            if (!productId) idDoProdutoNovoRef.current = null;
             localStorage.removeItem(draftKey);
           }
         }
@@ -4858,6 +4880,24 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               : undefined,
           }));
           idDoProdutoNovoRef.current ??= gerarUuidV4();
+          const chaveDoRascunhoNovo = chaveDoRascunhoDoProduto(userId);
+          if (chaveDoRascunhoNovo && !descartadoAoSairRef.current) {
+            try {
+              localStorage.setItem(
+                chaveDoRascunhoNovo,
+                serializarRascunhoDoProduto({
+                  ...formData,
+                  idDoFormulario: idDoProdutoNovoRef.current,
+                }),
+              );
+              gravouRascunhoRef.current = chaveDoRascunhoNovo;
+            } catch (erro) {
+              console.warn(
+                "[AdminProductFormView] Não consegui guardar o rascunho antes de publicar:",
+                erro,
+              );
+            }
+          }
           const criado = await addProduct(
             {
               ...productData,
@@ -4870,6 +4910,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           if (criado) {
             // Trava o auto-save antes de tirar o rascunho de "Novo produto".
             produtoNovoJaCriadoRef.current = true;
+            idDoProdutoNovoRef.current = null;
+            rascunhoRecuperadoRef.current = null;
             // A lista abre na página 1, sem filtro, para mostrar a nova ficha.
             avisarProdutoNovoCadastrado();
           }
@@ -4957,8 +4999,23 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           }
         }
 
-        if (!montadoRef.current) return;
+        if (!montadoRef.current) {
+          if (!productId) {
+            idDoProdutoNovoRef.current = null;
+            rascunhoRecuperadoRef.current = null;
+            gravouRascunhoRef.current = null;
+            const chaveParaApagar = chaveDoRascunhoDoProduto(userId);
+            if (chaveParaApagar)
+              apagarRascunhoDoProdutoPelaChave(chaveParaApagar);
+          }
+          return;
+        }
         salvouComSucesso = true;
+        if (!productId) {
+          idDoProdutoNovoRef.current = null;
+          rascunhoRecuperadoRef.current = null;
+        }
+        gravouRascunhoRef.current = null;
         setIsSubmitting(false);
         setShowSuccess(true);
         // Achado da re-revisão da #98: iguala formData/initialData depois de

@@ -101,6 +101,8 @@ function camposDiferentes(
 export interface RascunhoDoBanner {
   formData: Partial<Banner>;
   editingBannerId?: string;
+  /** UUID de idempotência do banner novo (ausente na edição e em rascunhos antigos). */
+  idDoFormulario?: string;
   /** O banner como estava ao abrir o editor (ausente: rascunho anterior a esta regra). */
   base?: Partial<Banner>;
   imagemEnviadaNaoSalva?: string | null;
