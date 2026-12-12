@@ -111,7 +111,13 @@ import {
   ocultarImpressaoDaCompra,
 } from "@/lib/chave-do-pedido";
 import { ehRecusaDeCupomInexistente } from "@/lib/codigo-do-cupom";
-import { rotuloDaOpcaoDeCartao } from "@/lib/config-do-cartao";
+import {
+  type ConfigDoCartao,
+  cartaoLigado,
+  esquecerConfigDoCartao,
+  lerConfigDoCartao,
+  rotuloDaOpcaoDeCartao,
+} from "@/lib/config-do-cartao";
 import { cortarTexto } from "@/lib/cortar-texto";
 import {
   cpfValido,
@@ -2288,8 +2294,17 @@ export function CheckoutViewDaConta({
   // "No app" lê daqui, nunca direto da ficha.
   const onlineLigado = usePagamentoPeloAppNaSessao(config.pagamentoOnline);
   const estadoDoCartao = useConfigDoCartao(onlineLigado);
+  const [configDoCartaoRelida, setConfigDoCartaoRelida] = useState<{
+    readonly base: typeof estadoDoCartao;
+    readonly config: ConfigDoCartao | null;
+  } | null>(null);
   const configDoCartao =
-    estadoDoCartao.estado === "pronto" ? estadoDoCartao.config : null;
+    configDoCartaoRelida !== null &&
+    configDoCartaoRelida.base === estadoDoCartao
+      ? configDoCartaoRelida.config
+      : estadoDoCartao.estado === "pronto"
+        ? estadoDoCartao.config
+        : null;
   const cartaoDisponivel = onlineLigado && configDoCartao !== null;
   const metodoOnlineEfetivo: MetodoOnline =
     paymentMethod === "online" && metodoOnline === "cartao" && cartaoDisponivel
@@ -6482,6 +6497,48 @@ export function CheckoutViewDaConta({
         setIsSubmitting(false);
         travaDeEnvioRef.current.liberar();
         return;
+      }
+    }
+
+    // Lote 376: quando a cliente escolheu cartão, relê a configuração do cartão
+    // ANTES de criar o pedido. Se a loja desligou o cartão com o checkout
+    // aberto, avisa antes de o pedido nascer; se a releitura falhar (rede),
+    // segue como hoje para não bloquear a compra por falha de leitura.
+    if (paymentMethod === "online" && metodoOnlineEfetivo === "cartao") {
+      esquecerConfigDoCartao();
+      const leituraDoCartao = await lerConfigDoCartao();
+      if (!montadoRef.current || contaRef.current !== contaEsperada) {
+        setIsSubmitting(false);
+        travaDeEnvioRef.current.liberar();
+        return;
+      }
+      if (leituraDoCartao.ok) {
+        if (!cartaoLigado(leituraDoCartao.config)) {
+          setConfigDoCartaoRelida({ base: estadoDoCartao, config: null });
+          setMetodoOnline("pix");
+          const mensagem =
+            "O pagamento com cartão não está disponível nesta loja agora. Escolha outra forma de pagamento para finalizar.";
+          toast.error(mensagem);
+          setRecusaDoUltimoClique({
+            acao: "trocar_pagamento",
+            mensagem,
+          });
+          levarFocoAoProblema("recusa");
+          setIsSubmitting(false);
+          travaDeEnvioRef.current.liberar();
+          return;
+        }
+        if (
+          configDoCartao === null ||
+          leituraDoCartao.config.credito !== configDoCartao.credito ||
+          leituraDoCartao.config.debito !== configDoCartao.debito ||
+          leituraDoCartao.config.parcelasMax !== configDoCartao.parcelasMax
+        ) {
+          setConfigDoCartaoRelida({
+            base: estadoDoCartao,
+            config: leituraDoCartao.config,
+          });
+        }
       }
     }
 

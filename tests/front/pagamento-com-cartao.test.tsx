@@ -934,7 +934,9 @@ describe("PagamentoOnline em modo cartão (render de verdade)", () => {
       await enviarCartao(create);
 
       expect(hospedeiro.textContent).toContain(
-        "A loja mudou o número de parcelas. Escolha de novo.",
+        novoTeto === 1
+          ? "A loja agora aceita só à vista (1 parcela). Escolha de novo."
+          : "A loja agora aceita até 6 parcelas. Escolha de novo.",
       );
       expect(
         [...hospedeiro.querySelectorAll("button")].map((b) => b.textContent),

@@ -461,6 +461,17 @@ function formatarPrazo(ms: number, agora: number): string {
 export type { MetodoOnline } from "@/lib/forma-de-pagamento";
 
 /**
+ * Frase curta exibida no formulário do cartão quando a loja desliga só um dos
+ * tipos (crédito ou débito) com a tela aberta e o formulário recomeça só com o
+ * outro tipo.
+ */
+export function avisoDeTipoDeCartaoDesligado(tipo: TipoDeCartao): string {
+  return tipo === "credit_card"
+    ? "A loja desligou o crédito. Use débito ou PIX."
+    : "A loja desligou o débito. Use crédito ou PIX.";
+}
+
+/**
  * A tela de pagamento pelo app, depois de o pedido nascer.
  *
  * `metodo="pix"` (padrão): gera a cobrança PIX sozinho, ao montar.
@@ -560,6 +571,59 @@ export function PagamentoOnline({
   // cliente tocar daqui sai com `cartaoAindaVivo: false`.
   const [pedidoNoLimite, setPedidoNoLimite] = useState<string | null>(null);
   const noLimite = pedidoNoLimite === orderId;
+  // Lote 376: quando a prop `configDoCartao` muda no MESMO pedido e perde só
+  // um dos tipos (crédito ou débito), guarda qual sumiu para avisar no
+  // formulário que recomeça só com o outro tipo.
+  const [rastroDaConfig, setRastroDaConfig] = useState<{
+    readonly orderId: string;
+    readonly anterior: ConfigDoCartao | null;
+    readonly tipoSumido: TipoDeCartao | null;
+  }>({
+    orderId,
+    anterior: configDoCartao,
+    tipoSumido: null,
+  });
+  let tipoSumidoDaConfig: TipoDeCartao | null = rastroDaConfig.tipoSumido;
+  if (rastroDaConfig.orderId !== orderId) {
+    tipoSumidoDaConfig = null;
+    setRastroDaConfig({
+      orderId,
+      anterior: configDoCartao,
+      tipoSumido: null,
+    });
+  } else if (rastroDaConfig.anterior !== configDoCartao) {
+    const anterior = rastroDaConfig.anterior;
+    let proximoTipoSumido: TipoDeCartao | null = rastroDaConfig.tipoSumido;
+    if (anterior && configDoCartao) {
+      if (
+        anterior.credito &&
+        !configDoCartao.credito &&
+        configDoCartao.debito
+      ) {
+        proximoTipoSumido = "credit_card";
+      } else if (
+        anterior.debito &&
+        !configDoCartao.debito &&
+        configDoCartao.credito
+      ) {
+        proximoTipoSumido = "debit_card";
+      } else if (
+        (proximoTipoSumido === "credit_card" && configDoCartao.credito) ||
+        (proximoTipoSumido === "debit_card" && configDoCartao.debito)
+      ) {
+        proximoTipoSumido = null;
+      }
+    } else if (!configDoCartao) {
+      proximoTipoSumido = null;
+    }
+    tipoSumidoDaConfig = proximoTipoSumido;
+    setRastroDaConfig({
+      orderId,
+      anterior: configDoCartao,
+      tipoSumido: proximoTipoSumido,
+    });
+  }
+
   const configEfetiva: ConfigDoCartao | null = configDoCartao && {
     ...configDoCartao,
     credito:
@@ -571,6 +635,16 @@ export function PagamentoOnline({
       !noLimite &&
       !tiposRecusados.includes("debit_card"),
   };
+  const ultimoTipoDesligado: TipoDeCartao | null =
+    tiposRecusados.length > 0
+      ? tiposRecusados[tiposRecusados.length - 1]
+      : tipoSumidoDaConfig;
+  const avisoDeTipoDesligado =
+    ultimoTipoDesligado !== null &&
+    configEfetiva !== null &&
+    cartaoLigado(configEfetiva)
+      ? avisoDeTipoDeCartaoDesligado(ultimoTipoDesligado)
+      : null;
   const pagarComPix = (cartaoAindaVivo: boolean) => {
     setTrocouParaPix(true);
     onTrocarParaPix?.(cartaoAindaVivo);
@@ -627,6 +701,7 @@ export function PagamentoOnline({
           // subia ao CheckoutView, que escondia "Pagar com PIX" com a cobrança
           // do pedido incerta): a mesma guarda viaja junto.
           cobrancaIncerta={cobrancaIncerta}
+          avisoDeTipoDesligado={avisoDeTipoDesligado}
         />
       );
     }
