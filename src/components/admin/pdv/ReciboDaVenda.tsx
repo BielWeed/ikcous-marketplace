@@ -205,11 +205,20 @@ export function ReciboDaVenda({
     else if (respostaDasPecas === "sairam")
       acaoDepoisDaRespostaRef.current?.focus();
   }, [respostaDasPecas]);
+  const [anularAbertoDe, setAnularAbertoDe] = useState<string | null>(null);
+  const anularAberto = anularAbertoDe === recibo.orderId;
+  // Guarda a última folha aberta para devolver as entradas do histórico na ordem certa.
+  const ultimaFolhaAbertaRef = useRef<"anular" | "nova_venda" | null>(null);
+  function definirAnularAberto(aberto: boolean): void {
+    if (aberto) ultimaFolhaAbertaRef.current = "anular";
+    setAnularAbertoDe(aberto ? recibo.orderId : null);
+  }
   function responder(resposta: RespostaDasPecas | null): void {
     moverFocoDaResposta.current = true;
     setRespostaLocal(
       resposta === null ? null : { orderId: recibo.orderId, resposta },
     );
+    if (resposta === "nao_sairam") definirAnularAberto(true);
   }
   // "Nova venda" apaga o cupom que estava na tela; depois de uma divergência
   // isso só acontece com a lojista sabendo (a pergunta abaixo).
@@ -225,9 +234,33 @@ export function ReciboDaVenda({
       novaVendaRef.current?.focus();
     }
   }, [confirmandoNovaVenda]);
+  function abrirConfirmacaoNovaVenda(): void {
+    ultimaFolhaAbertaRef.current = "nova_venda";
+    setConfirmandoNovaVenda(true);
+  }
   function fecharConfirmacaoNovaVenda(): void {
     devolverFocoNovaVenda.current = true;
     setConfirmandoNovaVenda(false);
+  }
+  // Fecha as folhas abertas com `flushSync` antes de sair para devolver o histórico.
+  function fecharFolhasAntesDeSair(): void {
+    const fecharNovaVenda = () => {
+      if (confirmandoNovaVenda) {
+        flushSync(() => setConfirmandoNovaVenda(false));
+      }
+    };
+    const fecharAnular = () => {
+      if (anularAberto) {
+        flushSync(() => setAnularAbertoDe(null));
+      }
+    };
+    if (ultimaFolhaAbertaRef.current === "anular") {
+      fecharAnular();
+      fecharNovaVenda();
+    } else {
+      fecharNovaVenda();
+      fecharAnular();
+    }
   }
   useVoltarFechaAFolha(confirmandoNovaVenda, fecharConfirmacaoNovaVenda, true);
   // Leitor de tela: o "Registrar venda" some junto com a cobrança e o foco
@@ -537,12 +570,13 @@ export function ReciboDaVenda({
           ref={acaoDepoisDaRespostaRef}
           type="button"
           className="pdv-primary"
-          onClick={() =>
+          onClick={() => {
+            fecharFolhasAntesDeSair();
             despachar({
               tipo: "diferenca_vendida_em_cupom_novo",
               novaChave: gerarUuidV4(),
-            })
-          }
+            });
+          }}
         >
           {`Manter a venda #${recibo.numero} e vender só o que falta (${pecas(
             totalDePecas(pecasAMaisNaTela),
@@ -556,7 +590,10 @@ export function ReciboDaVenda({
             ref={acaoDepoisDaRespostaRef}
             type="button"
             className="pdv-primary"
-            onClick={limparCupom}
+            onClick={() => {
+              fecharFolhasAntesDeSair();
+              limparCupom();
+            }}
           >
             Começar outra venda
           </Button>
@@ -575,7 +612,11 @@ export function ReciboDaVenda({
             type="button"
             variant="outline"
             className="pdv-secondary border-solid"
-            onClick={() => responder(null)}
+            onClick={() => {
+              // Fecha o Anular antes de desmontá-lo para devolver a entrada do Voltar.
+              if (anularAberto) flushSync(() => setAnularAbertoDe(null));
+              responder(null);
+            }}
           >
             Voltar à pergunta
           </Button>
@@ -584,9 +625,8 @@ export function ReciboDaVenda({
         <AnularVendaDoBalcao
           voltarFechaAPergunta
           key={recibo.orderId}
-          abrirAoMontar={
-            bloqueadoPorDivergencia && respostaDasPecas === "nao_sairam"
-          }
+          aberto={anularAberto}
+          aoMudarAberto={definirAnularAberto}
           total={anulacaoDesteRecibo?.total ?? recibo.total}
           forma={anulacaoDesteRecibo?.pagamento ?? recibo.pagamento}
           clienteComConta={recibo.cliente.tipo === "cadastrado"}
@@ -618,12 +658,13 @@ export function ReciboDaVenda({
             type="button"
             variant="outline"
             className="pdv-secondary border-solid"
-            onClick={() =>
+            onClick={() => {
+              fecharFolhasAntesDeSair();
               despachar({
                 tipo: "cupom_refeito_com_a_tela",
                 novaChave: gerarUuidV4(),
-              })
-            }
+              });
+            }}
           >
             <RefreshCcw aria-hidden="true" className="pdv-blue size-5" />
             Registrar de novo com os itens da tela
@@ -674,10 +715,8 @@ export function ReciboDaVenda({
               type="button"
               className="pdv-danger border-solid"
               onClick={() => {
-                // `flushSync`: a pergunta fecha (e devolve a entrada do
-                // Voltar) ANTES de o recibo sair da tela. No mesmo desenho,
-                // sobrava uma entrada e o primeiro Voltar não fazia nada.
-                flushSync(() => setConfirmandoNovaVenda(false));
+                // Fecha as folhas abertas antes de desmontar o recibo para devolver o Voltar.
+                fecharFolhasAntesDeSair();
                 limparCupom();
               }}
             >
@@ -690,9 +729,14 @@ export function ReciboDaVenda({
           ref={novaVendaRef}
           type="button"
           className="pdv-primary"
-          onClick={() =>
-            divergencia ? setConfirmandoNovaVenda(true) : limparCupom()
-          }
+          onClick={() => {
+            if (divergencia) {
+              abrirConfirmacaoNovaVenda();
+              return;
+            }
+            fecharFolhasAntesDeSair();
+            limparCupom();
+          }}
         >
           <Plus aria-hidden="true" className="size-5" />
           Nova venda

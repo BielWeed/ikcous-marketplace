@@ -23,6 +23,9 @@ const prova = vi.hoisted(() => {
     // Segura a resposta da venda para testar a tela com o envio no ar.
     segurarVenda: false,
     soltarVenda: null as (() => void) | null,
+    // O banco devolve uma venda JÁ GRAVADA com uma peça que a tela não tem
+    // (recibo divergente): abre a pergunta "As peças saíram da loja?".
+    vendaGravadaDiferente: false,
   };
   (
     document as unknown as {
@@ -301,14 +304,15 @@ vi.mock("@/lib/supabase", () => {
           return Promise.resolve({ data: PRODUTO_SIMPLES, error: null });
         }
         if (nome === "registrar_venda_presencial") {
+          const vendaGravadaDiferente = prova.vendaGravadaDiferente;
           const resposta = {
             data: {
-              ja_existia: false,
+              ja_existia: vendaGravadaDiferente,
               order: {
                 id: `pedido-${String(params.p_chave_idempotencia ?? "x")}`,
                 created_at: new Date().toISOString(),
-                total: 39.9,
-                subtotal: 39.9,
+                total: vendaGravadaDiferente ? 79.8 : 39.9,
+                subtotal: vendaGravadaDiferente ? 79.8 : 39.9,
                 discount: 0,
                 payment_method: params.p_pagamento ?? "cash",
                 user_id: null,
@@ -323,6 +327,17 @@ vi.mock("@/lib/supabase", () => {
                   price: 39.9,
                   product_name: "Camiseta Lisa",
                 },
+                ...(vendaGravadaDiferente
+                  ? [
+                      {
+                        product_id: "produto-2",
+                        variant_id: null,
+                        quantity: 1,
+                        price: 39.9,
+                        product_name: "Caneca Azul",
+                      },
+                    ]
+                  : []),
               ],
             },
             error: null,
@@ -404,6 +419,7 @@ describe("Balcão no App de verdade: o Voltar do celular depois de uma venda reg
     prova.dialogoAberto = 0;
     prova.segurarVenda = false;
     prova.soltarVenda = null;
+    prova.vendaGravadaDiferente = false;
     prova.viewTransitions = 0;
     vi.stubGlobal("localStorage", dubleDeArmazem());
     vi.stubGlobal("sessionStorage", dubleDeArmazem());
@@ -580,6 +596,71 @@ describe("Balcão no App de verdade: o Voltar do celular depois de uma venda reg
 
     await voltarDoAparelho();
     expect(rota()).toBe("/admin-orders");
+    expect(prova.dialogoAberto).toBe(0);
+  });
+
+  it.each([
+    ["sem Anular venda aberto", false],
+    ["com Anular venda aberto", true],
+  ])(
+    "Nova venda %s não deixa folhaDePolitica no histórico e o Voltar seguinte sai do Balcão",
+    async (_cenario, abrirAnular) => {
+      await abrirBalcao();
+      await venderUmaPeca();
+
+      if (abrirAnular) {
+        await clicar(botao("Anular venda"));
+        expect(globalThis.history.state?.folhaDePolitica).toBe(true);
+      }
+
+      await clicar(botao("Nova venda"));
+      await esperarAte(() => botao("bipar") !== undefined);
+      // A devolução da entrada da folha de Anular assenta antes do próximo Voltar.
+      await assentar(20);
+
+      expect(globalThis.history.state?.folhaDePolitica).toBeUndefined();
+      expect(globalThis.history.state?.modal).toBeUndefined();
+      expect(rota()).toBe("/admin-pdv");
+      expect(prova.dialogoAberto).toBe(0);
+
+      await voltarDoAparelho();
+      expect(rota()).toBe("/admin-orders");
+      expect(
+        container?.querySelector('[data-testid="tela-pedidos"]'),
+      ).not.toBeNull();
+      expect(prova.dialogoAberto).toBe(0);
+    },
+  );
+
+  it("Voltar à pergunta com Anular venda aberto não deixa folhaDePolitica no histórico e o Voltar seguinte sai do Balcão", async () => {
+    prova.vendaGravadaDiferente = true;
+    await abrirBalcao();
+    await venderUmaPeca();
+
+    // Recibo divergente: a pergunta vem antes do Anular.
+    expect(container?.textContent).toContain("saíram da loja?");
+    expect(globalThis.history.state?.folhaDePolitica).toBeUndefined();
+
+    // "Não saíram" abre o Anular venda, que ocupa uma entrada do histórico.
+    await clicar(botao("Não saíram, estão aqui"));
+    await assentar(20);
+    expect(globalThis.history.state?.folhaDePolitica).toBe(true);
+
+    // "Voltar à pergunta" fecha o Anular e devolve a entrada dele.
+    await clicar(botao("Voltar à pergunta"));
+    await assentar(20);
+    expect(container?.textContent).toContain("saíram da loja?");
+    expect(globalThis.history.state?.folhaDePolitica).toBeUndefined();
+    expect(globalThis.history.state?.modal).toBeUndefined();
+    expect(rota()).toBe("/admin-pdv");
+    expect(prova.dialogoAberto).toBe(0);
+
+    // Um único Voltar do celular sai do Balcão: não sobrou entrada.
+    await voltarDoAparelho();
+    expect(rota()).toBe("/admin-orders");
+    expect(
+      container?.querySelector('[data-testid="tela-pedidos"]'),
+    ).not.toBeNull();
     expect(prova.dialogoAberto).toBe(0);
   });
 });
