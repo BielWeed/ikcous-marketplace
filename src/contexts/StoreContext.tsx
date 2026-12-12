@@ -2405,15 +2405,6 @@ export function StoreProvider({
           paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
-        if (freshProducts.length > 0) {
-          // O motor gravou no cofre o catálogo vindo da rede: encerra o estado
-          // de erro e confirma o catálogo da rede (espelha `buscarProdutos`).
-          // Só isso: as tentativas e o timer de uma recarga em andamento não
-          // são desta releitura (o timer já não faz nada com a lista na tela).
-          setCatalogoErro(false);
-          catalogoDaRedeAplicadoRef.current = true;
-          setCatalogoDaRedeAplicado(true);
-        }
         setProdutoReleituraErro(null);
         setProducts(freshProducts);
       } catch (err) {
