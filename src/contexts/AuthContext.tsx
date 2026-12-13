@@ -808,6 +808,15 @@ function apagarDadosLocaisDaConta() {
   // abaixo, que lançam com o armazenamento bloqueado e abortariam a limpeza.
   localStorageSeguro().removeItem("ikcous_last_shipping_cep");
   localStorageSeguro().removeItem(CHAVE_CONTA_DO_APARELHO);
+  // A chave da compra e o recibo têm a mesma cópia em memória. Mesmo critério
+  // da varredura no fim desta função: só a chave vigente e opaca de uma conta
+  // fica; a do visitante, a vencida, a de CEP em claro e o recibo saem.
+  esquecerDaMemoriaDoLocal(
+    (chave) =>
+      (chave.startsWith(PREFIXO_DA_CHAVE_DO_PEDIDO) &&
+        !chaveDoPedidoPodeFicarAoSair(chave, localStorageSeguro())) ||
+      chave.startsWith(PREFIXO_DO_RECIBO_DA_COMPRA),
+  );
   // L10 — as FILAS offline (`orders_`/`products_offline_updates_queue:<uid>`)
   // e os RASCUNHOS do admin (`admin_banner_form_draft:<uid>`,
   // `admin_pdv_venda_draft:<uid>`, `ikcous_product_form_draft…:<uid>`) são

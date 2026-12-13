@@ -3,6 +3,7 @@ import {
   type PedidoCongelado,
   guardarPedidoSemResposta,
   lerPedidoSemResposta,
+  limparPedidoSemResposta,
 } from "@/lib/pedido-sem-resposta";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -65,13 +66,17 @@ it("não guarda compra de conta ou pagamento online", () => {
   expect(sessionStorage.getItem(CHAVE)).toBeNull();
 });
 
-it("storage indisponível não lança nem impede abrir a tela", () => {
+it("storage indisponível não lança, e a cópia em memória segura o pedido enquanto a página está aberta", () => {
   const acesso = vi
     .spyOn(globalThis, "sessionStorage", "get")
     .mockImplementation(() => {
       throw new Error("Bloqueado");
     });
   expect(() => guardarPedidoSemResposta(pedido)).not.toThrow();
+  expect(lerPedidoSemResposta(null)?.orderData.idempotencyKey).toBe(
+    "chave-original",
+  );
+  limparPedidoSemResposta();
   expect(lerPedidoSemResposta(null)).toBeNull();
   acesso.mockRestore();
 });

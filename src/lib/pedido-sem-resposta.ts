@@ -1,3 +1,4 @@
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import type { MetodoOnline } from "@/lib/forma-de-pagamento";
 import type { CartItem } from "@/types";
 
@@ -24,11 +25,9 @@ const CHAVE = "ikcous-pedido-sem-resposta-v1";
 export const PRAZO_DA_RETENTATIVA_MS = 30 * 60_000;
 
 export function limparPedidoSemResposta(): void {
-  try {
-    globalThis.sessionStorage.removeItem(CHAVE);
-  } catch {
-    // Armazenamento indisponível: o reenvio em memória continua funcionando.
-  }
+  // Com o armazenamento recusado, o registro mora na cópia em memória (dura
+  // enquanto a página estiver aberta); o acesso seguro nunca lança.
+  sessionStorageSeguro().removeItem(CHAVE);
 }
 
 /**
@@ -43,7 +42,7 @@ export function lerPedidoSemResposta(
   contaAtual: string | null,
 ): PedidoCongelado | null {
   try {
-    const cru = globalThis.sessionStorage.getItem(CHAVE);
+    const cru = sessionStorageSeguro().getItem(CHAVE);
     if (!cru) return null;
     const { versao, expiraEm, pedido } = JSON.parse(cru);
     if (
@@ -79,7 +78,7 @@ export function guardarPedidoSemResposta(pedido: PedidoCongelado): void {
       pedido.orderData.idempotencyKey
     )
       return;
-    globalThis.sessionStorage.setItem(
+    sessionStorageSeguro().setItem(
       CHAVE,
       JSON.stringify(
         { versao: 1, expiraEm: Date.now() + PRAZO_DA_RETENTATIVA_MS, pedido },
