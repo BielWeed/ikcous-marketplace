@@ -122,6 +122,24 @@ describe("ficha da devolução não fica atrás do topo do painel", () => {
   });
 });
 
+describe("a barra de baixo não cobre o formulário", () => {
+  it("a prateleira tem teto, rola e começa pelo fim (botão principal à vista)", () => {
+    const corpo = regra("/src/index.css", ".admin-prateleira");
+    // Piso em px: com letra normal nenhuma barra comum chega a rolar.
+    expect(corpo).toContain("max-height: max(30dvh, 160px);");
+    expect(corpo).toContain("overflow-y: auto;");
+    expect(corpo).toContain("display: flex;");
+    expect(corpo).toContain("flex-direction: column-reverse;");
+    expect(regra("/src/index.css", ".admin-prateleira > *")).toContain(
+      "flex-shrink: 0;",
+    );
+    // Vazia continua sumindo.
+    expect(regra("/src/index.css", ".admin-prateleira:empty")).toContain(
+      "display: none;",
+    );
+  });
+});
+
 describe("atalhos Relatórios e Financeiro não quebram letra a letra", () => {
   const GRUPO = '.admin-prateleira > [aria-label="Atalhos do painel"]';
 
