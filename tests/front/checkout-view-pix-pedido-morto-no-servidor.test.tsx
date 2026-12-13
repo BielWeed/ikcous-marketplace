@@ -279,7 +279,9 @@ describe("CheckoutView — pedido morto no servidor chega ao PagamentoOnline", (
 
     await lerOServidor({ payment_status: "expirado", status: "cancelled" });
     expect(propsCapturadasDoPagamento?.pedidoMortoNoServidor).toBe(true);
-    expect(hospedeiro.textContent).not.toContain("tinha sido cancelado ou expirado");
+    expect(hospedeiro.textContent).not.toContain(
+      "tinha sido cancelado ou expirado",
+    );
 
     lerPoll.mockClear();
     await lerOServidor({
@@ -287,7 +289,9 @@ describe("CheckoutView — pedido morto no servidor chega ao PagamentoOnline", (
       status: "cancelled",
     });
     expect(lerPoll).toHaveBeenCalled(); // não parou de consultar
-    expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
   });
 
   it("'aguardando' + status 'cancelled' (cancelado pelo cliente/loja): liga pedidoMortoNoServidor", async () => {

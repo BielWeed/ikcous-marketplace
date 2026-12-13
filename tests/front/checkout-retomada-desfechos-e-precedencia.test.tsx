@@ -263,7 +263,9 @@ describe("CheckoutView — desfechos da retomada, recarga de pedido encerrado e 
       );
 
       expect(hospedeiro.textContent).toContain("Pagamento Recebido");
-      expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+      expect(hospedeiro.textContent).toContain(
+        "tinha sido cancelado ou expirado",
+      );
       expect(hospedeiro.textContent).toContain("149,90");
       expect(hospedeiro.textContent).not.toContain("Pagamento Confirmado!");
       expect(montagensDoPagamento).toBe(0);
@@ -316,7 +318,9 @@ describe("CheckoutView — desfechos da retomada, recarga de pedido encerrado e 
           "Este pedido não está aguardando pagamento",
         );
         expect(hospedeiro.textContent).not.toContain("Pagamento Confirmado!");
-        expect(hospedeiro.textContent).not.toContain("tinha sido cancelado ou expirado");
+        expect(hospedeiro.textContent).not.toContain(
+          "tinha sido cancelado ou expirado",
+        );
         expect(hospedeiro.textContent).not.toContain("Recebemos seu pagamento");
         expect(hospedeiro.textContent).not.toContain("149,90");
         expect(montagensDoPagamento).toBe(0);
@@ -361,7 +365,9 @@ describe("CheckoutView — desfechos da retomada, recarga de pedido encerrado e 
 
       expect(lerPoll).toHaveBeenCalled();
       expect(hospedeiro.textContent).toContain("Pagamento Recebido");
-      expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+      expect(hospedeiro.textContent).toContain(
+        "tinha sido cancelado ou expirado",
+      );
       expect(hospedeiro.textContent).toContain("149,90");
     });
 
@@ -398,7 +404,9 @@ describe("CheckoutView — desfechos da retomada, recarga de pedido encerrado e 
       });
 
       expect(hospedeiro.textContent).toContain("Pagamento Recebido");
-      expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+      expect(hospedeiro.textContent).toContain(
+        "tinha sido cancelado ou expirado",
+      );
       expect(hospedeiro.textContent).toContain("220,00");
     });
 

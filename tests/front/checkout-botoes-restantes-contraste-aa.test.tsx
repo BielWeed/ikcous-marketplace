@@ -267,7 +267,9 @@ describe("CheckoutView — botões que sobravam com text-primary (contraste AA)"
 
   it("pagamento fora do prazo: 'Retornar à Vitrine' continua legível sobre o branco com QUALQUER cor da loja", async () => {
     await chegarNaTelaFinal("pago_apos_expirar", "cancelled");
-    expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
 
     const botao = botaoPorTexto("Retornar à Vitrine");
     expect(botao).toBeDefined();

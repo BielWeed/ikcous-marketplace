@@ -11790,10 +11790,10 @@ function PagamentoForaDoPrazoView({
         />
         <div className="mx-auto max-w-[300px]">
           <p className="text-sm font-medium leading-relaxed text-zinc-500">
-            Recebemos seu pagamento, mas o pedido tinha sido cancelado ou expirado, por isso o
-            pedido não vai seguir. A loja vai entrar em contato para devolver o
-            valor. Se ainda quiser a peça, pode fazer um pedido novo sem
-            esperar: este valor volta para você do mesmo jeito.
+            Recebemos seu pagamento, mas o pedido tinha sido cancelado ou
+            expirado, por isso o pedido não vai seguir. A loja vai entrar em
+            contato para devolver o valor. Se ainda quiser a peça, pode fazer um
+            pedido novo sem esperar: este valor volta para você do mesmo jeito.
           </p>
         </div>
       </div>

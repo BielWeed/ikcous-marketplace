@@ -172,7 +172,9 @@ describe("CheckoutView — número do pedido nas telas de confirmação", () => 
 
   it("pago fora do prazo: a tela mostra #3884BE", async () => {
     await chegarNaConfirmacao("pago_apos_expirar", "cancelled");
-    expect(hospedeiro.textContent).toContain("tinha sido cancelado ou expirado");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
     expect(hospedeiro.textContent).toContain("#3884BE");
   });
 });
