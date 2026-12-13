@@ -1183,9 +1183,9 @@ export function AcoesDaDevolucao({
                 </div>
 
                 <p className="text-xs leading-relaxed text-zinc-400">
-                  O estoque das peças devolvidas volta sozinho ao concluir — não
-                  some na mão. Na troca, a peça entregue também sai sozinha: não
-                  lance como venda no balcão.
+                  As peças marcadas em &quot;Voltar ao estoque&quot; voltam sozinhas ao
+                  concluir: não some essas na mão. Na troca, a peça entregue
+                  também sai sozinha: não lance como venda no balcão.
                 </p>
 
                 <button

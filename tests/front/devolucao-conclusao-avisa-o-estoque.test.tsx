@@ -48,7 +48,7 @@ vi.mock("sonner", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const AVISO =
-  "O estoque das peças devolvidas volta sozinho ao concluir — não some na mão. Na troca, a peça entregue também sai sozinha: não lance como venda no balcão.";
+  'As peças marcadas em "Voltar ao estoque" voltam sozinhas ao concluir: não some essas na mão. Na troca, a peça entregue também sai sozinha: não lance como venda no balcão.';
 
 const DETALHE: DevolucaoDetalhe = {
   id: "00000000-0000-4000-8000-000000000001",
