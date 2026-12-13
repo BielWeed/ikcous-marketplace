@@ -236,7 +236,7 @@ it("avisa de juros eventuais sem inventar o número de parcelas", async () => {
 function textoDoPagamentoForaDoPrazo() {
   const texto = hospedeiro.textContent?.replace(/\s+/g, " ");
   expect(texto).toContain(
-    "Recebemos seu pagamento, mas o prazo de reserva venceu. A loja vai te contatar em breve para confirmar ou devolver o valor.",
+    "Recebemos seu pagamento, mas o prazo de reserva venceu, por isso o pedido não vai seguir. A loja vai entrar em contato para devolver o valor. Se ainda quiser a peça, faça um pedido novo depois que o dinheiro voltar.",
   );
   return texto;
 }

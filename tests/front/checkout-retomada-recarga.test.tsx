@@ -830,20 +830,21 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
 
   // ── Pagou DEPOIS do prazo e recarregou (r55-d, achado 2) ──────────────────
   // `pago_apos_expirar` é dinheiro que já saiu da conta da cliente: a recarga
-  // mostra o aviso de pagamento recebido (a loja vai contatar), nunca o texto
-  // genérico de "não está aguardando pagamento" — que a levaria a achar que não
-  // pagou e pagar de novo num pedido novo.
+  // mostra o aviso de pagamento recebido (a loja vai devolver o valor), nunca o
+  // texto genérico de "não está aguardando pagamento" — que a levaria a achar que
+  // não pagou e pagar de novo num pedido novo.
 
-  const AVISO_DA_LOJA_VAI_CONTATAR = "A loja vai te contatar em breve";
+  const AVISO_DA_LOJA_VAI_DEVOLVER =
+    "A loja vai entrar em contato para devolver o valor";
 
-  it("pagou depois do prazo e recarregou: mostra 'pagamento recebido, a loja vai te contatar', não o texto genérico", async () => {
+  it("pagou depois do prazo e recarregou: mostra 'pagamento recebido, a loja vai devolver o valor', não o texto genérico", async () => {
     linhaDoPedido({ payment_status: "pago_apos_expirar", status: "cancelled" });
     guardarPedidoPendenteDoCheckout(USUARIO.id, PEDIDO);
 
     await recarregar();
 
     expect(hospedeiro.textContent).toContain("Pagamento Recebido");
-    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
     expect(hospedeiro.textContent?.replace(/\s/g, " ")).toContain(
       "R$ 120,00 recebido",
     );
@@ -862,7 +863,7 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
   });
 
   // ── Pagou DEPOIS do prazo com a tela aberta e recarregou (r415) ───────────
-  // O aviso ao vivo ("pagamento recebido, a loja vai te contatar") apagava o
+  // O aviso ao vivo ("pagamento recebido, a loja vai devolver") apagava o
   // registro da recarga e, diferente do pago normal, não deixava nada no lugar:
   // o F5 caía em "Seu carrinho está vazio" com o dinheiro da cliente já na loja.
   // O pedido NÃO some do banco; o que faltava era a tela saber voltar a ele.
@@ -877,7 +878,7 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
 
   function avisoDoPagamentoRecebidoNaTela() {
     expect(hospedeiro.textContent).toContain("Pagamento Recebido");
-    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
     expect(hospedeiro.textContent?.replace(/\s/g, " ")).toContain(
       "R$ 120,00 recebido",
     );
@@ -971,7 +972,7 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
     await recarregar();
 
     expect(hospedeiro.textContent).not.toContain("Pagamento Recebido");
-    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
     semPagamentoNaTela();
     expect(criarPagamento).not.toHaveBeenCalled();
     expect(lerPedidoPendenteDoCheckout(USUARIO.id)).toBeNull();
@@ -985,25 +986,25 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
 
     expect(hospedeiro.textContent).toContain("Este código não vale mais.");
     expect(hospedeiro.textContent).not.toContain("Pagamento Recebido");
-    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
   });
 
   it("pagou depois do prazo e a conta troca na mesma instância: o aviso de A não vaza para B nem para o visitante", async () => {
     linhaDoPedido({ payment_status: "pago_apos_expirar", status: "cancelled" });
     await renderizarNaMesmaInstancia(PEDIDO);
-    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
 
     // A releitura para a conta nova fica segura: o que decide a tela é a
     // identidade do aviso (pedido + usuário), não o descarte.
     adiarLeitura(PEDIDO);
     usuarioAtual = { id: "user-2", email: "outra@exemplo.com" };
     await renderizarNaMesmaInstancia(PEDIDO);
-    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
     expect(hospedeiro.textContent).not.toContain("Pagamento Recebido");
 
     usuarioAtual = null;
     await renderizarNaMesmaInstancia(PEDIDO);
-    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_CONTATAR);
+    expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_DEVOLVER);
     expect(criarPagamento).not.toHaveBeenCalled();
   });
 
