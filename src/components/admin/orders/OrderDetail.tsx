@@ -1,4 +1,5 @@
 import { LazyImage } from "@/components/LazyImage";
+import { DesistenciaNaFicha } from "@/components/admin/orders/AvisoDeDesistencia";
 import {
   AvisoDeCaixaNoRecebimento,
   ConfirmarRecebimento,
@@ -49,6 +50,7 @@ import {
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
+import type { DesistenciaNoPedido } from "@/lib/desistencias-do-painel";
 import { formaDeEntregaDaNota } from "@/lib/forma-de-entrega-da-nota";
 import {
   ROTULO_SEM_VALOR_A_PAGAR,
@@ -384,6 +386,13 @@ interface OrderDetailProps {
    * de atendimento da loja). Opcional para testes que montam `<OrderDetail>` direto.
    */
   onWhatsApp?: (order: Order) => void;
+  /** Desistência localizada neste pedido (a conferir ou já conferida). */
+  desistencia?: DesistenciaNoPedido;
+  /** A leitura das desistências caiu: não dá para dizer que não há. */
+  falhaNaDesistencia?: boolean;
+  onConferirDesistenciaDeNovo?: () => void;
+  /** Atalho para Devoluções; sem argumento, a lista de sempre. */
+  onAbrirDesistencia?: (desistencia?: DesistenciaNoPedido) => void;
 }
 
 const globalSkuCache: Record<string, string> = {};
@@ -2001,6 +2010,10 @@ export const OrderDetail = memo(function OrderDetail({
   onEstornado,
   onTrackingSaved,
   onWhatsApp,
+  desistencia,
+  falhaNaDesistencia = false,
+  onConferirDesistenciaDeNovo,
+  onAbrirDesistencia,
 }: Readonly<OrderDetailProps>) {
   const [localTrackingCode, setLocalTrackingCode] = useState(
     order.trackingCode || "",
@@ -3421,6 +3434,13 @@ export const OrderDetail = memo(function OrderDetail({
           diasDeEspera={diasDeEspera}
           motivoDeNaoImprimir={motivoDeNaoImprimir}
           tituloRef={tituloDaFichaRef}
+        />
+        <DesistenciaNaFicha
+          desistencia={desistencia}
+          falha={falhaNaDesistencia}
+          status={order.status}
+          onTentarDeNovo={onConferirDesistenciaDeNovo}
+          onAbrir={onAbrirDesistencia}
         />
         {faltaEtiqueta && (
           <button

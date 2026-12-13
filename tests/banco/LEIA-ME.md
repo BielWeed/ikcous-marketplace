@@ -1282,3 +1282,11 @@ aplicação.
   - **Ticket médio e Pedidos** (`o-ticket-medio-e-a-contagem-de-pedidos-do-painel-viva.cjs`, nova, no job do dinheiro): corpo vivo de `get_admin_analytics_v2` (20261399995000). Loja vazia = 0 pedido e ticket 0; 5 pedidos que contam = 65; o 6º de R$ 10 = 55,83 em centavos; cancelado, aguardando, estornado e sem pagamento ficam fora. 7 mutantes (divisor + 1, sem a guarda de zero, `round(...,0)` nas duas chaves, filtro de pagamento, filtro de cancelado, `totalOrders` + 1). A `lucro-so-com-custo-viva.cjs` NÃO serve para isto: ela desfaz as sucessoras e mede o corpo da 20261234, não o vivo.
   - **A receber / A pagar e Próximos 7 dias** (`o-estorno-em-andamento-nao-e-conta-vencida-viva.cjs`): lançamentos em hoje, hoje+7 (entra) e hoje+8 (fica fora), entrada e saída; o oráculo em JS ganha `receber_proximos`. 12 mutantes novos (`<=` vira `<`, `+ 7` vira `+ 6` ou `+ 8` no `painel_inicio`; `+ 6`, `+ 8` e `BETWEEN v_hoje + 1` no `fin_resumo`); sem as 5 linhas de borda o primeiro sobrevive (controle medido).
   - **Pendências do Início** (`crm-inicio-viva.cjs`, prova (f); a (d) passou de `>= 2` para exatamente 2): 4 devoluções abertas (uma em cada status aberto) contra 4 encerradas dão 4; 4 pedidos que valem para preparar contra 7 que ficam fora dão 6; caixa só com sessão fechada é falso e com sessão aberta é verdadeiro. 20 mutantes, aplicados DEPOIS do ponto de partida (morrem na semente nova, não na da (d)).
+
+- **`desistencia-visivel-no-painel-viva.cjs`** (20261714000000; dado de cliente): execute pelo
+  `node tests/banco/rodar-isolado.cjs tests/banco/desistencia-visivel-no-painel-viva.cjs`. Só o admin atual lê (visitante,
+  cliente e cargo rebaixado levam 42501); conferidas paginadas de 30 em 30, da mais recente para a mais antiga; por pedido,
+  uma linha só (a que falta conferir vence), sem contato nem motivo; mais de 200 pedidos é recusado; pré-voo, reaplicação
+  e rollback não mudam nenhuma linha. Portão: `266a-conferir-a-desistencia-continua-visivel-aplicado` e
+  `266b-antes-a-desistencia-continua-visivel-ausente` (3 linhas cada, só catálogo).
+- **o mesmo para a `20261714000000`**: `DESISTENCIA_VISIVEL` entra em `POSTERIORES_A_97` para ser desfeita antes da 97.

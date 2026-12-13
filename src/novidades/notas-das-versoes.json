@@ -1,4 +1,14 @@
 {
+  "1.5.317": {
+    "titulo": "Desistências à vista e aviso de estoque",
+    "novidades": [],
+    "correcoes": [
+      "A desistência de quem comprou sem conta, depois de conferida, continua à vista em Devoluções, em \"Ver conferidas\". O pedido também avisa, na lista e na ficha, que a cliente pediu para desistir.",
+      "Quem está preenchendo o pedido de desistência não perde o que escreveu quando o app se atualiza: a atualização espera a pessoa fechar a janela.",
+      "Ao concluir uma devolução, a tela avisa que as peças marcadas em \"Voltar ao estoque\" voltam sozinhas, para não somar na mão, e que a peça entregue na troca também sai sozinha."
+    ],
+    "melhorias": []
+  },
   "1.5.316": {
     "titulo": "Balcão, fotos e pedidos mais certos",
     "novidades": [],

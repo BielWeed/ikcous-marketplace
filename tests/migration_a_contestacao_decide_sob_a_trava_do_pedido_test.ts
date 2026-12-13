@@ -1063,6 +1063,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/desfazer-recebimento-portao-viva.cjs",
     // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa (registrar_pagamento_recebido; corrida com fin_caixa_fechar_sessao, mutantes, rollback e portao 265a/265b).
     "tests/banco/desfazer-recebimento-de-caixa-fechado-viva.cjs",
+    // 20261714000000: desistencia sem conta continua visivel no painel (duas leituras; papeis, paginas, dedupe e rollback).
+    "tests/banco/desistencia-visivel-no-painel-viva.cjs",
     // 20261244000000: a loja escolhe como entrega na cidade e em quantos dias (v23, v24 e upsert_store_config; matriz das duas compras, trigger, rollbacks nos dois degraus e mutantes; e o portao 47a/47b).
     "tests/banco/a-loja-escolhe-como-entrega-viva.cjs",
     "tests/banco/a-loja-escolhe-como-entrega-portao-viva.cjs",

@@ -3461,6 +3461,14 @@ export type Database = {
         Args: { p_id: string };
         Returns: boolean;
       };
+      admin_desistencias_conferidas: {
+        Args: { p_ler_itens?: boolean; p_pagina?: number };
+        Returns: Json;
+      };
+      admin_desistencias_dos_pedidos: {
+        Args: { p_pedidos: string[] };
+        Returns: Json;
+      };
       admin_desistencias_listar: {
         Args: { p_ler_itens?: boolean; p_pagina?: number };
         Returns: Json;

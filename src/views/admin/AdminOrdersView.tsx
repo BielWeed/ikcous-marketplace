@@ -10,6 +10,7 @@ import {
   AdminOrderCard,
   AdminOrderCardSkeleton,
 } from "@/components/admin/orders/AdminOrderCard";
+import { FalhaAoConferirDesistencia } from "@/components/admin/orders/AvisoDeDesistencia";
 import { GuiaDoPagamentoQueNaoFechou } from "@/components/admin/orders/GuiaDoPagamentoQueNaoFechou";
 import { OrderDetail } from "@/components/admin/orders/OrderDetail";
 import {
@@ -47,6 +48,7 @@ import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
+import { useDesistenciasDosPedidos } from "@/hooks/useDesistenciasDosPedidos";
 import { useDevolucoesAbertas } from "@/hooks/useDevolucoesAdmin";
 import {
   type EstornoEmCurso,
@@ -89,6 +91,10 @@ import { avisarOClienteDoStatus } from "@/lib/aviso-de-status-ao-cliente";
 import { derivarCancelledAfterShipping } from "@/lib/cancelamento-apos-envio";
 import { formatarInteiro } from "@/lib/crm";
 import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
+import {
+  type DesistenciaNoPedido,
+  pedirDesistenciasConferidas,
+} from "@/lib/desistencias-do-painel";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
   instanteDentroDoPeriodo,
@@ -1854,6 +1860,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     (id?: string) => onNavigate("admin-devolucoes", id),
     [onNavigate],
   );
+  // Pedido já conferido abre Devoluções direto na lista das conferidas.
+  const abrirDesistencia = useCallback(
+    (desistencia?: DesistenciaNoPedido) => {
+      if (desistencia?.status === "conferida") pedirDesistenciasConferidas();
+      abrirDevolucoes();
+    },
+    [abrirDevolucoes],
+  );
 
   // Quando o estorno manual (ou a saída total dos 7 dias) é confirmado pela
   // ficha (`EstornoCard`), reflete `estornado` imediatamente na ficha, na
@@ -2142,6 +2156,19 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const paginatedOrders = useMemo(
     () => filterOrdersByPaymentStatus(orders, paymentFilter),
     [orders, paymentFilter],
+  );
+  // Desistência dos pedidos na tela (lista e ficha): a lojista não pode
+  // enviar o que a cliente já desistiu de receber.
+  const {
+    porPedido: desistenciasDosPedidos,
+    falha: falhaNasDesistencias,
+    tentarDeNovo: conferirDesistenciasDeNovo,
+  } = useDesistenciasDosPedidos(
+    selectedOrder
+      ? [selectedOrder.id]
+      : paginatedOrders.map((pedido) => pedido.id),
+    active !== false,
+    selectedOrder?.id ?? null,
   );
   // Cor/tamanho do que separar: uma leitura só para a página inteira.
   const itensDaPagina = useMemo(
@@ -3000,6 +3027,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             onEstornado={aoEstornarNaFicha}
             onTrackingSaved={aoSalvarRastreioNaFicha}
             onWhatsApp={handleWhatsApp}
+            desistencia={desistenciasDosPedidos.get(selectedOrder.id)}
+            falhaNaDesistencia={falhaNasDesistencias}
+            onConferirDesistenciaDeNovo={conferirDesistenciasDeNovo}
+            onAbrirDesistencia={abrirDesistencia}
           />
         </div>
         {regiaoDoAvisoDoStatus}
@@ -3675,6 +3706,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               Carregando pedidos...
             </p>
           )}
+          {falhaNasDesistencias && paginatedOrders.length > 0 && (
+            <FalhaAoConferirDesistencia
+              onde="nos pedidos desta lista"
+              onTentarDeNovo={conferirDesistenciasDeNovo}
+              onAbrir={() => abrirDesistencia()}
+              className="mb-4"
+            />
+          )}
           <LocalErrorBoundary>
             <div
               onFocus={aoFocarNaLista}
@@ -3896,6 +3935,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                         order.id,
                       )}
                       onJanelaDeAcaoAberta={marcarJanelaDoCartao}
+                      desistencia={desistenciasDosPedidos.get(order.id)}
+                      onAbrirDesistencia={abrirDesistencia}
                     />
                   ))}
                 </div>
@@ -3932,6 +3973,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                         order.id,
                       )}
                       onJanelaDeAcaoAberta={marcarJanelaDoCartao}
+                      desistencia={desistenciasDosPedidos.get(order.id)}
+                      onAbrirDesistencia={abrirDesistencia}
                     />
                   ))}
                 </div>

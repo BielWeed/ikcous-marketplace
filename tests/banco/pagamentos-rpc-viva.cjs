@@ -136,6 +136,9 @@ const {
   DESISTENCIA_POR_CONTATO,
 } = require("./desistencia-por-contato-posterior.cjs");
 const {
+  DESISTENCIA_VISIVEL,
+} = require("./desistencia-visivel-no-painel-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1946,6 +1949,8 @@ const POSTERIORES_A_97 = [
   // 20261675000000: as três portas novas exigem o admin atual.
   ORIGEM_DA_DEVOLUCAO,
   DESISTENCIA_POR_CONTATO,
+  // 20261714000000: as duas leituras da desistência exigem o admin atual.
+  DESISTENCIA_VISIVEL,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {

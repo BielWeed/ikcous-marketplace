@@ -1182,6 +1182,12 @@ export function AcoesDaDevolucao({
                   />
                 </div>
 
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  As peças marcadas em &quot;Voltar ao estoque&quot; voltam
+                  sozinhas ao concluir: não some essas na mão. Na troca, a peça
+                  entregue também sai sozinha: não lance como venda no balcão.
+                </p>
+
                 <button
                   type="button"
                   disabled={

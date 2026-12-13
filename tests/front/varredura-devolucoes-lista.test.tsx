@@ -16,7 +16,8 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     // A fila de desistências não consome as respostas paginadas de devoluções.
     rpc: (nome: string, ...args: unknown[]) =>
-      nome === "admin_desistencias_listar"
+      nome === "admin_desistencias_listar" ||
+      nome === "admin_desistencias_conferidas"
         ? Promise.resolve({ data: { total: 0, itens: [] }, error: null })
         : rpc(nome, ...args),
     functions: { invoke: vi.fn() },
