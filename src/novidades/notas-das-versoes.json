@@ -1,4 +1,17 @@
 {
+  "1.5.316": {
+    "titulo": "Balcão, fotos e pedidos mais certos",
+    "novidades": [],
+    "correcoes": [
+      "No balcão, a câmera não soma de novo a peça que ficou parada na frente dela, e um toque duplo em \"Fechar venda\" não registra a venda sozinho.",
+      "No cadastro de produto, a foto tirada sem internet fica guardada para enviar depois, e sair da tela com foto pendente pergunta antes.",
+      "O pedido mostra a cor e o tamanho de cada peça na lista, para separar certo.",
+      "Com internet fraca, o Perfil avisa quando não deu para confirmar o seu acesso e deixa tentar de novo.",
+      "No iPhone, o passo a passo de instalação lembra de entrar de novo com o seu e-mail e senha.",
+      "O app volta a abrir em iPhone com iOS 14 antigo."
+    ],
+    "melhorias": []
+  },
   "1.5.315": {
     "titulo": "Começo da loja mais fácil, avisos e cores certas",
     "novidades": [],
