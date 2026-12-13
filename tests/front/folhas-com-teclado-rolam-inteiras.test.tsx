@@ -3,9 +3,10 @@
 // Celular deitado com o teclado aberto sobra ~160 px de área visível:
 // cabeçalho e rodapé fixos comiam tudo e o campo digitado ficava com 16 px
 // (responder pergunta, folhas das Vitrines/devolução e escolher categoria).
-// Deitado (altura <= 500 px) e com o teclado aberto, a folha INTEIRA rola, como
-// a `FolhaFinanceira`. Em pé ou sem teclado, só o corpo rola, como sempre: em
-// pé o rodapé segue fixo e a lista não pula quando o teclado fecha.
+// Deitado (altura <= 500 px) e com o teclado aberto, a folha INTEIRA rola, e
+// segue assim até fechar: tocar num botão fecha o teclado, e devolver a rolagem
+// ao corpo no meio do toque fazia o botão saltar (o segundo toque caía no X).
+// Em pé ou sem o teclado ter aberto na folha, só o corpo rola, como sempre.
 // O jsdom não calcula layout nem `@media`: aqui se prova o contrato (quais
 // classes a folha ganha); a medida em px foi feita num Chrome sem janela.
 import { FolhaDeResposta } from "@/components/admin/atendimento/FolhaDeResposta";
@@ -47,11 +48,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const montarResposta = () =>
+const montarResposta = (aberta = true) =>
   act(async () => {
     raiz.render(
       <FolhaDeResposta
-        aberta
+        aberta={aberta}
         aoFechar={vi.fn()}
         cliente="Cliente Teste"
         produto="Produto de Teste"
@@ -65,10 +66,11 @@ const montarResposta = () =>
     );
   });
 
-const montarInferior = () =>
+const montarInferior = (aberta = true) =>
   act(async () => {
     raiz.render(
       <FolhaInferior
+        aberta={aberta}
         titulo="Nova vitrine"
         descricao="Escolha o nome"
         aoFechar={vi.fn()}
@@ -80,10 +82,11 @@ const montarInferior = () =>
     );
   });
 
-const montarCategoria = async () => {
+const montarCategoria = async (aberta = true) => {
   await act(async () => {
     raiz.render(
       <CampoDeCategoria
+        aberta={aberta}
         valor=""
         nomes={Array.from({ length: 8 }, (_, i) => ({
           id: `c${i}`,
@@ -95,9 +98,6 @@ const montarCategoria = async () => {
         categoriaDoRascunhoQueSumiu={null}
       />,
     );
-  });
-  await act(async () => {
-    document.getElementById("product-category")?.click();
   });
 };
 
@@ -128,11 +128,13 @@ describe.each([
     nome: "Responder pergunta",
     montar: montarResposta,
     corpo: () => um(".clientes-resposta-corpo"),
+    campo: () => um("#merchant-answer"),
   },
   {
     nome: "Folha das Vitrines e da devolução",
     montar: montarInferior,
     corpo: () => um("[data-ajuste-vitrine-corpo]"),
+    campo: () => um('input[aria-label="Nome da vitrine"]'),
   },
   {
     nome: "Escolher categoria",
@@ -140,8 +142,22 @@ describe.each([
     corpo: () =>
       um('input[aria-label="Buscar categoria"]').parentElement
         ?.parentElement as HTMLElement,
+    campo: () => um('input[aria-label="Buscar categoria"]'),
   },
-])("$nome — teclado aberto", ({ montar, corpo }) => {
+])("$nome — teclado aberto", ({ montar, corpo, campo }) => {
+  /** Como no aparelho: o campo ganha o foco e só então o teclado sobe. */
+  const abrirTeclado = async () => {
+    await act(async () => campo().focus());
+    teclado = { altura: 230, alturaVisivel: 160 };
+    await montar();
+  };
+  /** Tocar fora do campo tira o foco e o teclado desce. */
+  const fecharTeclado = async () => {
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    teclado = { altura: 0, alturaVisivel: 0 };
+    await montar();
+  };
+
   it("sem teclado: só o corpo rola; cabeçalho e rodapé ficam fixos", async () => {
     await montar();
     expect(quemRolaTudo(corpo())).toBeNull();
@@ -162,5 +178,37 @@ describe.each([
         ...ROLAGEM_DE_SEMPRE,
       ]),
     );
+  });
+
+  it("o teclado fecha e a folha continua rolando inteira: nada salta no toque", async () => {
+    await montar();
+    await abrirTeclado();
+    await fecharTeclado();
+    expect(quemRolaTudo(corpo())).not.toBeNull();
+    expect([...corpo().classList]).toEqual(
+      expect.arrayContaining([
+        `${DEITADO}flex-none`,
+        `${DEITADO}overflow-visible`,
+      ]),
+    );
+  });
+
+  it("fechar e reabrir a folha começa limpo", async () => {
+    await montar();
+    await abrirTeclado();
+    await fecharTeclado();
+    await montar(false);
+    await montar();
+    expect(quemRolaTudo(corpo())).toBeNull();
+    expect(corpo().className).not.toContain(DEITADO);
+  });
+
+  it("teclado de um campo de fora, ainda descendo na abertura, não prende", async () => {
+    teclado = { altura: 230, alturaVisivel: 160 };
+    await montar();
+    teclado = { altura: 0, alturaVisivel: 0 };
+    await montar();
+    expect(quemRolaTudo(corpo())).toBeNull();
+    expect(corpo().className).not.toContain(DEITADO);
   });
 });

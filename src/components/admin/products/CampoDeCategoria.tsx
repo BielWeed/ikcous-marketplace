@@ -12,6 +12,7 @@ import {
   DEITADO_A_FOLHA_ROLA,
   DEITADO_O_CORPO_NAO_ROLA,
   useFolhaSobeComOTeclado,
+  useTecladoJaAbriu,
 } from "@/hooks/useFolhaSobeComOTeclado";
 import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
 import { IconeDaCategoria, iconeDaCategoria } from "@/lib/icones-de-categoria";
@@ -83,6 +84,11 @@ export function CampoDeCategoria({
   const [busca, setBusca] = useState("");
   // O teclado da busca não pode cobrir as categorias de baixo.
   const estiloDoTeclado = useFolhaSobeComOTeclado("data-folha-de-categoria");
+  const rolaInteira = useTecladoJaAbriu(
+    aberta,
+    estiloDoTeclado !== undefined,
+    "data-folha-de-categoria",
+  );
   const botaoRef = useRef<HTMLButtonElement | null>(null);
   // "Nova categoria" e "Organizar" abrem OUTRA folha no mesmo instante: devolver
   // o foco ao botão do campo, depois, roubaria o foco dela.
@@ -218,8 +224,7 @@ export function CampoDeCategoria({
           style={estiloDoTeclado}
           className={cn(
             "bottom-[var(--teclado-da-folha,0px)] mx-auto max-h-[min(85dvh,var(--altura-da-folha,85dvh))] w-full gap-0 rounded-t-[28px] border-admin-border bg-admin-bg p-0 text-foreground sm:max-w-xl",
-            // O estilo só existe com o teclado aberto.
-            estiloDoTeclado && DEITADO_A_FOLHA_ROLA,
+            rolaInteira && DEITADO_A_FOLHA_ROLA,
           )}
         >
           <SheetHeader className="gap-0 px-5 pb-3 pt-0 text-left">
@@ -249,7 +254,7 @@ export function CampoDeCategoria({
           <div
             className={cn(
               "min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-4",
-              estiloDoTeclado && DEITADO_O_CORPO_NAO_ROLA,
+              rolaInteira && DEITADO_O_CORPO_NAO_ROLA,
             )}
           >
             {comBusca ? (

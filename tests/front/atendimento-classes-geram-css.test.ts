@@ -143,6 +143,8 @@ const NAO_E_CLASSE = new Set([
   "qa-search",
   "reviews-search",
   "enable-reviews-switch",
+  // Atributo que marca a folha de resposta (quem a procura no foco).
+  "data-folha-de-resposta",
 ]);
 
 /** Classe que define LARGURA ou COR de borda (`border`, `border-2`, `border-t`, `border-zinc-900`...) — as que dependem do estilo `solid`. */
