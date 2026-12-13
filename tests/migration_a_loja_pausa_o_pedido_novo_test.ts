@@ -661,6 +661,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
     // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa.
     "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
+    // 20261714000000: a desistencia sem conta continua visivel no painel.
+    "266a-conferir-a-desistencia-continua-visivel-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

@@ -362,6 +362,8 @@ function conferirDistribuicao(
 async function conferirEstados(texto: string) {
   expect(filhosDaGrade(texto).map((no) => no.tagName.getText())).toEqual([
     "OrderHeader",
+    // Quando a cliente desistiu (ou não deu para conferir), vem logo abaixo do topo.
+    "DesistenciaNaFicha",
     // Atalho "Etiqueta" (lote 571): ocupa a linha inteira em xl, como o topo.
     "button",
     "OrderStepperPipeline",

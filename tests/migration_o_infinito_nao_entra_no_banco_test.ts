@@ -337,6 +337,11 @@ const SUCESSORAS = [
     versao: "20261713000000",
     consulta: "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
   },
+  // 20261714000000: a desistencia sem conta continua visivel no painel.
+  {
+    versao: "20261714000000",
+    consulta: "266a-conferir-a-desistencia-continua-visivel-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

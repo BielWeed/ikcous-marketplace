@@ -77,12 +77,13 @@ Deno.test("a reversão da 97 reconhece a migration 670 pelas duas listas", () =>
     );
     assert.ok(inicio >= 0, `${arquivo} sem POSTERIORES_A_97`);
     const fim = itens.indexOf("];", inicio);
-    assert.deepEqual(itens.slice(fim - 5, fim + 1), [
+    assert.deepEqual(itens.slice(fim - 6, fim + 1), [
       "A_ORDEM_DOS_BANNERS,",
       "A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,",
       "DEVOLUCAO_COM_ESTADO_VISTO,",
       "ORIGEM_DA_DEVOLUCAO,",
       "DESISTENCIA_POR_CONTATO,",
+      "DESISTENCIA_VISIVEL,",
       "];",
     ]);
     assert.match(

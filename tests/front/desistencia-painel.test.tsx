@@ -72,6 +72,12 @@ it("mostra solicitações no painel e só tira da fila após a loja conferir", a
     );
     expect(botao).toBeDefined();
     await act(async () => botao?.click());
+    // Um toque só não marca: a janela pergunta antes.
+    const sim = [...document.body.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Sim, já conferi",
+    );
+    expect(sim).toBeDefined();
+    await act(async () => sim?.click());
     expect(rpc).toHaveBeenCalledWith("admin_desistencia_marcar", { p_id: id });
     expect(host.textContent).not.toContain("DES-ABC234");
   } finally {

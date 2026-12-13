@@ -552,6 +552,8 @@ on:
           - 264b-antes-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-base-vigente
           - 265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado
           - 265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente
+          - 266a-conferir-a-desistencia-continua-visivel-aplicado
+          - 266b-antes-a-desistencia-continua-visivel-ausente
           - backups
       projeto:
         description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"

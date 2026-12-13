@@ -4371,6 +4371,14 @@ const ROL_DA_264 = [
   "crm_visao: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
 ];
 
+// Lote 266 (20261714000000, a desistencia continua visivel no painel: duas portas de leitura).
+// Somente catalogo; rol fechado de 3 linhas, o mesmo nas duas consultas (266a depois, 266b antes).
+const ROL_DA_266 = [
+  "controle: funcoes de public visiveis a este papel",
+  "admin_desistencias_conferidas: corpo, assinatura e privilegios",
+  "admin_desistencias_dos_pedidos: corpo, assinatura e privilegios",
+];
+
 // Lote 265 (20261713000000, desfazer recebimento em dinheiro de caixa fechado recusa: registrar_pagamento_recebido).
 // Somente catalogo; rol fechado de 6 linhas em cada consulta (265a depois, 265b antes).
 const ROL_DA_265A = [
@@ -4485,6 +4493,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_264,
   "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado": ROL_DA_265A,
   "265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente": ROL_DA_265B,
+  "266a-conferir-a-desistencia-continua-visivel-aplicado": ROL_DA_266,
+  "266b-antes-a-desistencia-continua-visivel-ausente": ROL_DA_266,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
@@ -5700,6 +5710,7 @@ module.exports = {
   ROL_DA_188B,
   ROL_DA_265A,
   ROL_DA_265B,
+  ROL_DA_266,
   ROL_FECHADO_POR_CONSULTA,
   estruturaDoRolFechado,
   FAIXAS_DO_LEDGER_POR_LOJA_EXPLICITA,

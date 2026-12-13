@@ -18696,6 +18696,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
     // 20261713000000: desfazer o recebimento recusa dinheiro de caixa fechado (a 265).
     "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
+    // 20261714000000: a desistencia sem conta continua visivel no painel (a 266).
+    "266a-conferir-a-desistencia-continua-visivel-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

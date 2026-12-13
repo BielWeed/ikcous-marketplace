@@ -1,4 +1,5 @@
 import { LazyImage } from "@/components/LazyImage";
+import { AvisoDeDesistencia } from "@/components/admin/orders/AvisoDeDesistencia";
 import {
   AvisoDeCaixaNoRecebimento,
   PerguntaDoRecebimento,
@@ -46,6 +47,7 @@ import {
   podeAnularVendaDoBalcao,
 } from "@/lib/anulacao-do-balcao";
 import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
+import type { DesistenciaNoPedido } from "@/lib/desistencias-do-painel";
 import {
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
@@ -123,6 +125,9 @@ interface AdminOrderCardProps {
    * enquanto a janela está aberta (ela é estado do cartão e sumiria com ele).
    */
   readonly onJanelaDeAcaoAberta?: (orderId: string, aberta: boolean) => void;
+  /** Desistência localizada neste pedido (a conferir ou já conferida). */
+  readonly desistencia?: DesistenciaNoPedido;
+  readonly onAbrirDesistencia?: (desistencia: DesistenciaNoPedido) => void;
 }
 
 const FOCO =
@@ -164,6 +169,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   destaquePrimario = false,
   rotulosDasVariacoes,
   onJanelaDeAcaoAberta,
+  desistencia,
+  onAbrirDesistencia,
 }: AdminOrderCardProps) {
   const [painel, setPainel] = useState<
     | "acoes"
@@ -746,6 +753,14 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           />
         </div>
       </div>
+      {desistencia && (
+        <AvisoDeDesistencia
+          desistencia={desistencia}
+          status={order.status}
+          onAbrir={onAbrirDesistencia}
+          className="mb-2"
+        />
+      )}
       {prazoDaVisitante && (
         <p className="mb-2 text-xs text-zinc-300">
           Aceite até {prazoDaVisitante}, ou o pedido é cancelado e as peças

@@ -99,6 +99,38 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261714000000: duas portas SO DE LEITURA da desistencia sem conta (conferidas, paginadas; e a localizada em cada pedido
+  // da tela). Corpo exato (md5), atributos e ACL sao da consulta 266a; o comportamento, da prova viva.
+  "20261714000000_a_desistencia_continua_visivel_no_painel.sql": [
+    {
+      funcao: "admin_desistencias_conferidas",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        { texto: "IF p_ler_itens THEN", vezes: 1 },
+        {
+          texto:
+            "LIMIT 30 OFFSET greatest(coalesce(p_pagina, 0), 0)::bigint * 30",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "admin_desistencias_dos_pedidos",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        {
+          texto: "cardinality(coalesce(p_pedidos, '{}'::uuid[])) > 200",
+          vezes: 1,
+        },
+        { texto: "WHERE pedido_id = ANY (p_pedidos)", vezes: 1 },
+        {
+          texto:
+            "ORDER BY pedido_id, (status = 'a_conferir') DESC, recebida_em DESC, id DESC",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa (22023). UMA funcao (registrar_pagamento_recebido,
   // corpo da 20261243000000 + trava FOR SHARE na sessao aberta + recusa 22023 se pagamento_recebido_em cai em sessao fechada da
   // conta da gaveta). O corpo exato (md5), os atributos e a ACL sao da consulta 265a; o comportamento, da prova viva.

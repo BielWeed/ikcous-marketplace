@@ -450,6 +450,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "220a-conferir-desistencia-por-contato",
       "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
       "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
+      "266a-conferir-a-desistencia-continua-visivel-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

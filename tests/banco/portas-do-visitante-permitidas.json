@@ -1155,6 +1155,22 @@
       "porque": "Somente admin atual pode marcar uma desistência como conferida sem mexer no pedido."
     },
     {
+      "funcao": "public.admin_desistencias_conferidas(p_ler_itens boolean, p_pagina integer)",
+      "executa": ["authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual relê, paginadas, as desistências já conferidas."
+    },
+    {
+      "funcao": "public.admin_desistencias_dos_pedidos(p_pedidos uuid[])",
+      "executa": ["authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual vê quais pedidos da tela têm desistência, sem contato nem motivo."
+    },
+    {
       "funcao": "public.nivel_do_banco()",
       "executa": ["anon", "authenticated"],
       "tipo": "leitura",
