@@ -30,6 +30,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import type {
   DadosDaSolicitacao,
   Desfecho,
@@ -560,6 +561,8 @@ function FluxoDaDevolucao({
     ),
   );
   const [passo, setPasso] = useState<Passo>(inicio.passo);
+  // "Confirmar devolução" nasce no lugar do "Continuar", sob o dedo.
+  const toqueCedo = useCarenciaDeToque(passo);
   // Texto da região de status só para leitor de tela: troca de passo e foto
   // adicionada não mudam o foco, então ninguém as ouviria.
   const [anuncio, setAnuncio] = useState("");
@@ -1459,7 +1462,9 @@ function FluxoDaDevolucao({
         ) : (
           <button
             type="button"
-            onClick={() => void confirmar()}
+            onClick={(evento) => {
+              if (!toqueCedo(evento)) void confirmar();
+            }}
             disabled={
               enviando ||
               preparando > 0 ||

@@ -5,6 +5,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { momentoDoPagamentoNaMao } from "@/lib/forma-de-pagamento";
 import type { SituacaoDoCaixa } from "@/types/financeiro";
@@ -36,6 +37,8 @@ export function PerguntaDoRecebimento({
   aoCancelar,
   aoConfirmar,
 }: Readonly<PerguntaProps>) {
+  // "Recebi" nasce sob o dedo de quem abriu a pergunta.
+  const toqueCedo = useCarenciaDeToque();
   return (
     <>
       <h3 className="text-lg font-bold">
@@ -55,7 +58,9 @@ export function PerguntaDoRecebimento({
         <button
           type="button"
           disabled={disabled}
-          onClick={aoConfirmar}
+          onClick={(evento) => {
+            if (!toqueCedo(evento)) aoConfirmar();
+          }}
           className={PRINCIPAL}
         >
           <Check aria-hidden="true" className="size-5" />

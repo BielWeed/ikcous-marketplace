@@ -2,6 +2,7 @@ import "./gerenciar-categorias-desktop.css";
 
 import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useCategories } from "@/hooks/useCategories";
 import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
 import { useUsoDasCategorias } from "@/hooks/useUsoDasCategorias";
@@ -595,6 +596,9 @@ const LinhaDeCategoria = memo(function LinhaDeCategoria({
   useEffect(() => {
     if (esteApaga) manterRef.current?.focus();
   }, [esteApaga]);
+  // A pergunta abre no lugar do "Apagar": o "Apagar de vez" pode nascer sob o
+  // dedo.
+  const toqueCedo = useCarenciaDeToque(esteApaga);
 
   const gravado = useMemo(
     () => ({ icone: iconeSalvo, forma: iconeFormaSalva }),
@@ -734,7 +738,9 @@ const LinhaDeCategoria = memo(function LinhaDeCategoria({
               type="button"
               disabled={nestaLinha}
               className={BOTAO_PERIGO}
-              onClick={() => onApagar(c)}
+              onClick={(evento) => {
+                if (!toqueCedo(evento)) onApagar(c);
+              }}
             >
               {nestaLinha ? "Apagando…" : "Apagar de vez"}
             </button>

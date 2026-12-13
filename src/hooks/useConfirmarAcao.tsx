@@ -60,6 +60,9 @@ export function useConfirmarAcao(
   const { alvoDoFoco, antesDaGuarda = false } = opcoes;
   const [pedido, setPedido] = useState<PedidoDeConfirmacao | null>(null);
   const [aberta, setAberta] = useState(false);
+  // Chave do botão da ação: pergunta emendada na anterior (a janela ainda nem
+  // sumiu) precisa de botão novo, com a carência de toque duplo dela.
+  const [vez, setVez] = useState(0);
   const resolverRef = useRef<((ok: boolean) => void) | null>(null);
   // Quem tinha o foco quando a pergunta abriu (o botão de origem).
   const origemRef = useRef<HTMLElement | null>(null);
@@ -81,6 +84,7 @@ export function useConfirmarAcao(
             ? document.activeElement
             : null;
         setPedido(novo);
+        setVez((n) => n + 1);
         setAberta(true);
       }),
     [],
@@ -140,6 +144,7 @@ export function useConfirmarAcao(
             {pedido?.voltar ?? "Voltar"}
           </AlertDialogCancel>
           <AlertDialogAction
+            key={vez}
             onClick={() => responder(true)}
             className="h-auto min-h-11 whitespace-normal rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-center text-sm font-semibold text-red-300 [overflow-wrap:anywhere] hover:bg-red-950/40"
           >
