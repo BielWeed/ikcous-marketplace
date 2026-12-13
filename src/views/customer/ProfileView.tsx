@@ -327,9 +327,19 @@ export function ProfileView({
     fetchProfile,
     logout,
     isAdmin,
+    adminStatus,
+    lojistaSemConfirmacao,
+    tentarVerificarAdminDeNovo,
     loading: authLoading,
     updateProfile,
   } = useAuth();
+  // Conta que tocou em "Tentar de novo": o cartão fica na tela enquanto a
+  // resposta não vem, em vez de sumir por 3 s.
+  const [conferindoAcessoDe, setConferindoAcessoDe] = useState<string | null>(
+    null,
+  );
+  const conferindoAcesso =
+    !!user && conferindoAcessoDe === user.id && adminStatus === "unknown";
   const {
     addresses,
     fetchAddresses,
@@ -1031,7 +1041,7 @@ export function ProfileView({
             {user.email}
           </p>
 
-          {isAdmin && (
+          {(isAdmin || lojistaSemConfirmacao || conferindoAcesso) && (
             <div
               data-perfil-peca="painel"
               className="mt-5 flex items-center justify-between gap-3 rounded-[20px] bg-foreground p-3 text-background"
@@ -1047,16 +1057,30 @@ export function ProfileView({
                   <p className="text-base font-bold leading-tight">
                     Modo admin
                   </p>
-                  <p className="text-sm text-background/70">
-                    Painel de controle ativo
+                  <p role="status" className="text-sm text-background/70">
+                    {isAdmin
+                      ? "Painel de controle ativo"
+                      : "Não deu para confirmar seu acesso. Confira a internet."}
                   </p>
                 </div>
               </div>
               <Button
-                onClick={() => onNavigate("admin-dashboard")}
+                disabled={!isAdmin && !lojistaSemConfirmacao}
+                onClick={() => {
+                  if (isAdmin) {
+                    onNavigate("admin-dashboard");
+                    return;
+                  }
+                  setConferindoAcessoDe(user.id);
+                  tentarVerificarAdminDeNovo();
+                }}
                 className="h-11 shrink-0 rounded-xl bg-background px-4 text-sm font-semibold text-foreground hover:bg-background/90"
               >
-                Acessar painel
+                {isAdmin
+                  ? "Acessar painel"
+                  : lojistaSemConfirmacao
+                    ? "Tentar de novo"
+                    : "Verificando..."}
               </Button>
             </div>
           )}

@@ -788,6 +788,9 @@ const MOEDA_COMPACTA = new Intl.NumberFormat("pt-BR", {
   style: "currency",
   currency: "BRL",
   notation: "compact",
+  // Sem o mínimo 0, o iOS 14.0 a 14.4 recusa o máximo 1 em moeda (mínimo
+  // padrão 2) e o app inteiro não abre.
+  minimumFractionDigits: 0,
   maximumFractionDigits: 1,
 });
 const INTEIRO = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });

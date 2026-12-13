@@ -31,7 +31,8 @@
  *  - a senha (>= 20 caracteres: 5 grupos de 5 com hífen, alfabeto sem 0/O/1/
  *    l/I/o, sorteada com crypto sem viés) só existe na memória e na TELA do
  *    dono (`tela.escrever`, que no terminal é o stderr de um terminal
- *    interativo), UMA vez, dentro do texto pronto do WhatsApp. Nunca no
+ *    interativo), UMA vez, sozinha na segunda mensagem pronta do WhatsApp (a
+ *    primeira leva o endereço da loja e o e-mail). Nunca no
  *    resultado, na saída, no estado, em erro, em log nem em URL;
  *  - sem terminal interativo o comando para ANTES de perguntar e de criar: a
  *    senha não teria onde aparecer;
@@ -442,19 +443,47 @@ function textoSeguro(e) {
   return `falha do tipo ${nomeSeguro(e)} (detalhe não impresso)`;
 }
 
-/** O que sai na tela do dono: o texto pronto do WhatsApp com a senha, UMA vez. */
-function blocoDaTela(email, senha) {
+/** O que sai na tela do dono: as DUAS mensagens do WhatsApp (criar-dona e
+ * redefinir-dona). A senha vai sozinha na segunda, UMA vez: a lojista copia a
+ * mensagem inteira, sem catar a senha no meio de um parágrafo. */
+export function blocoDasDuasMensagens({
+  titulo,
+  abertura,
+  instrucao,
+  email,
+  senha,
+  endereco,
+}) {
   return [
     "",
-    "==== SENHA PROVISORIA DA DONA: aparece so esta vez, so nesta tela ====",
-    "Copie o texto abaixo e mande pelo WhatsApp para a dona da loja:",
+    `==== ${titulo}: aparece so esta vez, so nesta tela ====`,
+    "Mande pelo WhatsApp para a dona da loja, em DUAS mensagens separadas:",
     "",
-    `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`,
+    "--- Mensagem 1 ---",
+    abertura,
+    `Endereço da loja: ${endereco}`,
+    `E-mail: ${email}`,
+    `A senha provisória vai na próxima mensagem. ${instrucao}`,
+    "",
+    "--- Mensagem 2 (só a senha) ---",
+    senha,
     "",
     "A senha NAO foi gravada em lugar nenhum e nao sera mostrada de novo. Depois de copiar, limpe a tela (cls).",
     "=====================================================================",
     "",
   ].join("\n");
+}
+
+function blocoDaTela(email, senha, endereco) {
+  return blocoDasDuasMensagens({
+    titulo: "SENHA PROVISORIA DA DONA",
+    abertura: "Sua loja foi criada.",
+    instrucao:
+      "Entre com ela e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.",
+    email,
+    senha,
+    endereco,
+  });
 }
 
 const COMO_LIMPAR_A_CONTA =
@@ -469,6 +498,7 @@ const COMO_LIMPAR_A_CONTA =
  *   gestao: { pedir: Function, consultarBanco: Function },
  *   ref: string,
  *   slug: string,
+ *   endereco: string,  o endereço da loja que vai na mensagem (https://...)
  *   lerEntrada: (pergunta: string) => Promise<string>,
  *   fetch?: typeof fetch,
  *   aleatorio?: (n: number) => Uint8Array,
@@ -484,6 +514,7 @@ export async function criarDona(dep) {
     gestao,
     ref,
     slug,
+    endereco,
     lerEntrada,
     fetch: fetchFn,
     aleatorio,
@@ -657,7 +688,7 @@ export async function criarDona(dep) {
 
   // 7. a senha aparece UMA vez, só na tela
   try {
-    tela.escrever(blocoDaTela(email, senha));
+    tela.escrever(blocoDaTela(email, senha, endereco));
   } catch {
     return await desfazer("a tela não conseguiu mostrar a senha");
   }

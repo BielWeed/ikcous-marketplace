@@ -23,6 +23,15 @@ export function rotuloDaVariacao(
     .join(" · ");
 }
 
+/** A chave de cada linha da compra no mapa de `useRotulosDasVariacoes`. Mora
+ * aqui para quem só LÊ o mapa não carregar o cliente do banco junto. */
+export function chaveDoRotuloDaVariacao(item: {
+  id?: string;
+  variantId?: string;
+}): string {
+  return item.id ?? item.variantId ?? "";
+}
+
 export function rotuloDaVariacaoGuardada(item: {
   variacaoNomeNaCompra?: string | null;
   variacaoValorNaCompra?: string | null;

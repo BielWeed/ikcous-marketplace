@@ -44,7 +44,7 @@ ele nunca vê nem digita.
 | 7 | `cadastro` | **Responde NÃO de propósito** | — |
 | 8, 9 | `functions`, `login` | Tudo | Nada |
 | 10, 11 | `marca`, `chave-do-plano` | **Respondem NÃO de propósito** | — |
-| 12 | `criar-dona` | Cria a conta da dona, já confirmada, com senha provisória | Digita o e-mail da dona duas vezes e manda a mensagem com a senha pelo WhatsApp; a lojista entra e troca a senha |
+| 12 | `criar-dona` | Cria a conta da dona, já confirmada, com senha provisória | Digita o e-mail da dona duas vezes e manda as duas mensagens (a segunda é só a senha) pelo WhatsApp; a lojista entra e troca a senha |
 | 13 | `primeira-admin` | Promove a conta | Digita o e-mail da lojista no terminal |
 | 14 | `definir-dono` | Grava a dona | Nada |
 | 15 | Gmail e Mercado Pago no painel | — | (a lojista) |
@@ -1214,12 +1214,13 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
 - **Rode direto no terminal**, sem `|`, `>` nem `2>`: a senha aparece **uma vez só, na tela**, e se a
   saída está redirecionada o comando recusa antes de criar.
 - **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
-  juntas). Depois, o texto pronto: `Sua loja foi criada. Entre com o e-mail <e-mail> e a senha
-  provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
-  Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.` O
-  texto não diz "pronta" de propósito, e também não promete painel ao entrar: até o passo
+  juntas). Depois, **duas mensagens prontas**. A primeira: `Sua loja foi criada.` /
+  `Endereço da loja: https://<slug>.vercel.app` / `E-mail: <e-mail>` / `A senha provisória vai na
+  próxima mensagem. Entre com ela e troque em Perfil > Segurança e conta > aba Segurança > Nova
+  senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para
+  você.` A segunda é **só a senha**, para a lojista copiar sem erro. O texto não diz "pronta" de propósito, e também não promete painel ao entrar: até o passo
   `primeira-admin` ela é cliente comum e não vê painel nenhum (a faixa "Sua loja ainda não aceita
-  pedidos" só existe na tela de administradora). Copie e mande pelo WhatsApp
+  pedidos" só existe na tela de administradora). Copie e mande pelo WhatsApp, uma de cada vez,
   **por conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
 - **Ordem: só mande a mensagem "Sua loja foi criada" DEPOIS de a marca da loja estar resolvida**
   (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não

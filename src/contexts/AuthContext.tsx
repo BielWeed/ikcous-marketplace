@@ -488,6 +488,12 @@ interface AuthContextType {
    * `tentarVerificarAdminDeNovo` em vez de expulsar.
    */
   adminVerificacaoFalhou: boolean;
+  /**
+   * A checagem falhou e o servidor já tinha confirmado esta conta como dona
+   * neste aparelho. Só para o Perfil explicar e oferecer "Tentar de novo": não
+   * libera nada (`isAdmin` segue falso). Cliente comum nunca liga isto.
+   */
+  lojistaSemConfirmacao: boolean;
   /** Refaz a pergunta "é dona?" ao servidor (botão "Tentar de novo"). */
   tentarVerificarAdminDeNovo: () => void;
 }
@@ -930,6 +936,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // veredito (`applyResult`), a troca de pessoa ou a saída a derrubam.
   const [adminVerificacaoFalhou, setAdminVerificacaoFalhou] = useState(false);
   const isAdmin = adminStatus === "admin";
+  // O texto do aparelho não promove ninguém: aqui ele só escolhe quem recebe o
+  // aviso com "Tentar de novo" quando o servidor não respondeu.
+  const lojistaSemConfirmacao =
+    adminVerificacaoFalhou &&
+    adminStatus === "unknown" &&
+    !!user &&
+    lerAtalhoDeLojista(`ikcous_is_admin_${user.id}`) === "true";
   // Link de "esqueci a senha" VENCIDO ou já usado: o servidor devolve a pessoa
   // com o erro no endereço (`error_code=otp_expired`, no hash ou na query) e o
   // `?type=recovery` continua lá. Com `error_code` o app NÃO entra em modo
@@ -3373,6 +3386,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       linkDeConfirmacaoVencido,
       limparLinkDeConfirmacaoVencido,
       adminVerificacaoFalhou,
+      lojistaSemConfirmacao,
       tentarVerificarAdminDeNovo,
     }),
     [
@@ -3406,6 +3420,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       linkDeConfirmacaoVencido,
       limparLinkDeConfirmacaoVencido,
       adminVerificacaoFalhou,
+      lojistaSemConfirmacao,
       tentarVerificarAdminDeNovo,
     ],
   );
