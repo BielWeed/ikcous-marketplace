@@ -149,6 +149,9 @@ for (const largura of [320, 360]) {
     }) => {
       await page.setViewportSize({ width: largura, height: 640 });
       await abrir(page, fonte, "?etapa=fechamento");
+      // A tela ignora toques em "Registrar venda" logo depois de abrir (toque
+      // duplo vindo do "Fechar venda").
+      await page.waitForTimeout(700);
       await page.getByRole("button", { name: "Registrar venda" }).click();
       await page
         .getByRole("button", { name: "Começar uma venda nova" })

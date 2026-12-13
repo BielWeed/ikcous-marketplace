@@ -56,15 +56,20 @@ import {
   WifiOff,
 } from "lucide-react";
 import {
+  type MouseEvent,
   type ReactElement,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
 import { AvisoDeCaixaFechado } from "./AvisoDeCaixaFechado";
 import "./pdv.css";
+
+/** Toques em "Registrar venda" ignorados logo depois de a tela abrir. */
+const TOQUE_DE_REGISTRAR_IGNORADO_MS = 600;
 
 const AVISO_DE_RECUPERACAO_DO_RECIBO =
   "Se a venda já foi registrada e não foi anulada, reenviar o mesmo cupom sem limpar a tela pode recuperar o recibo.";
@@ -298,8 +303,22 @@ export function FechamentoDaVenda({
   // a ref presa.
   const registrandoRef = useRef(false);
 
-  async function aoClicarRegistrar(): Promise<void> {
+  // "Registrar venda" nasce no lugar do "Fechar venda": o segundo toque de um
+  // toque duplo caía nele e, com Dinheiro já escolhido, gravava a venda sem
+  // conferência. Só vale para toque/clique de ponteiro (`detail` de 1 para
+  // cima); Enter e Espaço chegam com 0.
+  const abertaEmRef = useRef(0);
+  useLayoutEffect(() => {
+    abertaEmRef.current = performance.now();
+  }, []);
+
+  async function aoClicarRegistrar(
+    evento?: MouseEvent<HTMLButtonElement>,
+  ): Promise<void> {
     if (
+      ((evento?.detail ?? 0) > 0 &&
+        performance.now() - abertaEmRef.current <
+          TOQUE_DE_REGISTRAR_IGNORADO_MS) ||
       desabilitado ||
       camposPendentesRef.current.size > 0 ||
       registrandoRef.current
