@@ -88,11 +88,15 @@ export const LOCALSTORAGE_PURGE_WHITELIST: readonly string[] = [
 //    (src/lib/rascunho-da-devolucao.ts): passo, itens, motivo, texto e QUANTAS
 //    fotos havia — nunca a foto em si (o módulo não a grava), então cabe na
 //    cota. Chave por conta e pedido: "ikcous:rascunho-da-devolucao:<conta>:<pedido>".
+//  - o recibo do checkout (src/lib/recibo-do-checkout.ts): é o que faz a tela
+//    de "Pedido recebido" voltar depois de recarregar, em vez de "carrinho
+//    vazio" (e a pessoa comprar de novo). Só o id do pedido, o dono e a hora;
+//    a leitura confere o dono, e o logout e a troca de conta o apagam.
 //
-// SÓ estas cinco. Nada de sessão/token do Supabase (mora no localStorage, sob
+// SÓ estas seis. Nada de sessão/token do Supabase (mora no localStorage, sob
 // `sb-`, e a purga do localStorage já cuida dele). Os literais espelham os dos
 // módulos (nem todos exportam as constantes); o teste amarra cada um gravando
-// pelo módulo de verdade. As duas últimas também não travam a recuperação: a
+// pelo módulo de verdade. As três últimas também não travam a recuperação: a
 // leitura delas descarta o registro malformado.
 export const SESSIONSTORAGE_PURGE_WHITELIST: readonly string[] = [
   "ikcous:checkout-pedido-pendente:",
@@ -100,6 +104,7 @@ export const SESSIONSTORAGE_PURGE_WHITELIST: readonly string[] = [
   "ikcous-pedido-sem-resposta-v1",
   "fin-lancamento-tentativas-em-aberto",
   "ikcous:rascunho-da-devolucao:",
+  "ikcous:checkout-recibo",
 ];
 
 // Compartilha também o CRITÉRIO, não só a lista: os dois chamadores testam

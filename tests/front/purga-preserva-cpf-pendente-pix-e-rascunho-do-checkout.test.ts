@@ -44,6 +44,7 @@ import {
   rascunhoVazio,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
+import { guardarReciboDoCheckout } from "@/lib/recibo-do-checkout";
 
 describe("CPF pendente do cadastro sobrevive à purga do localStorage", () => {
   it("a chave real do módulo do CPF está na lista branca", () => {
@@ -145,8 +146,8 @@ describe("lista branca do sessionStorage (purga do botão 'Recarregar o app')", 
     ).toBe(false);
   });
 
-  it("a lista tem só as cinco entradas nomeadas (nada de segredo entra por aqui)", () => {
-    expect(SESSIONSTORAGE_PURGE_WHITELIST).toHaveLength(5);
+  it("a lista tem só as seis entradas nomeadas (nada de segredo entra por aqui)", () => {
+    expect(SESSIONSTORAGE_PURGE_WHITELIST).toHaveLength(6);
   });
 });
 
@@ -244,6 +245,16 @@ describe("chaves contra gravação em dobro sobrevivem à purga", () => {
       false,
     );
     expect(chaveDeSessaoSobreviveAPurga("ikcous:outro-rascunho:c1")).toBe(
+      false,
+    );
+  });
+
+  it("o recibo do checkout fica no sessionStorage: 'Recarregar o app' não perde a confirmação", () => {
+    guardarReciboDoCheckout("conta-1", "5f0d6c1e-8a3b-4c52-9e7a-2b1d3f4a5c6d");
+    const gravadas = chavesGravadas(sessao);
+    expect(gravadas).toHaveLength(1);
+    expect(chaveDeSessaoSobreviveAPurga(gravadas[0] ?? "")).toBe(true);
+    expect(chaveDeSessaoSobreviveAPurga("ikcous:checkout-outra-coisa")).toBe(
       false,
     );
   });
