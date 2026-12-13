@@ -10,6 +10,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
 import { identidadeLegalDaLoja } from "@/lib/identidade-legal-da-loja";
@@ -21,7 +22,7 @@ import {
   telefoneDaLojaParaExibicao,
 } from "@/lib/telefone-br";
 import { AlertTriangle, Check, Copy } from "lucide-react";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 const CAMPO =
   "min-h-12 w-full rounded-2xl border border-input bg-muted/30 px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -90,6 +91,22 @@ export function DesistirDaCompraSheet({
 
   const protocolo = resultado && "protocolo" in resultado ? resultado : null;
   const teto = resultado && "limite" in resultado ? resultado : null;
+
+  // Os campos e o protocolo só existem no estado desta folha: uma atualização
+  // pendente recarregaria a página e apagaria tudo. Enquanto ela estiver aberta
+  // com texto, envio em curso ou protocolo, a atualização espera; ao fechar, a
+  // marca sai mesmo com o rascunho guardado, para não segurar para sempre.
+  const desistenciaEmAndamento =
+    aberto &&
+    (enviando ||
+      protocolo !== null ||
+      numero.trim() !== "" ||
+      contato.trim() !== "" ||
+      motivo.trim() !== "");
+  useEffect(() => {
+    if (!desistenciaEmAndamento) return;
+    return marcarOperacaoSensivel("desistencia-de-compra-sem-conta");
+  }, [desistenciaEmAndamento]);
 
   function fechar() {
     if (emEnvio.current) return false;
