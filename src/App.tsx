@@ -1752,6 +1752,12 @@ const AppContent = () => {
         targetView,
         id,
       );
+      // O mesmo vale para o "Finalizar compra": reaberto pelo botão, caía no
+      // rodapé e os avisos do que falta preencher ficavam escondidos acima. A
+      // volta do login não é uma abertura nova: segue de onde a cliente saiu.
+      if (targetView === "checkout" && !opts?.trocarEntradaDeLogin) {
+        Reflect.deleteProperty(scrollPositionsRef.current, "checkout");
+      }
 
       const fromView = currView;
       const dir = getNavigationDirection(currView, targetView);
