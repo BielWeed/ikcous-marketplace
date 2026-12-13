@@ -11710,8 +11710,10 @@ function PagamentoConfirmadoView({
 // 13/12/2026: hoje só existe devolver (o painel não reabre pedido cancelado
 // e a decisão de 28/11/2026 deixou um caminho só), então "confirmar" prometia
 // o que não acontece. A tela diz que o pedido não vai seguir, que o valor
-// volta e que quem ainda quer a peça faz um pedido novo DEPOIS do dinheiro
-// voltar — assim ninguém paga de novo achando que falhou.
+// volta e que quem ainda quer a peça pode fazer um pedido novo sem esperar o
+// dinheiro: este valor volta do mesmo jeito (decisão de 13/12/2026), dito
+// para ninguém achar que o segundo pedido consome o primeiro pagamento. O sino
+// (20261717000000) e o e-mail (htmlDoAvisoDePagamentoAtrasado) dizem o mesmo.
 //
 // Por trás: `payment_status = 'pago_apos_expirar'` vem sempre com
 // `status='cancelled'` e o estoque já devolvido (`confirmar_pagamento`:
@@ -11790,8 +11792,8 @@ function PagamentoForaDoPrazoView({
           <p className="text-sm font-medium leading-relaxed text-zinc-500">
             Recebemos seu pagamento, mas o prazo de reserva venceu, por isso o
             pedido não vai seguir. A loja vai entrar em contato para devolver o
-            valor. Se ainda quiser a peça, faça um pedido novo depois que o
-            dinheiro voltar.
+            valor. Se ainda quiser a peça, pode fazer um pedido novo sem
+            esperar: este valor volta para você do mesmo jeito.
           </p>
         </div>
       </div>

@@ -57,7 +57,9 @@ WITH pagamento AS (
     CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace)
          THEN 'sim' ELSE 'nao' END
   UNION ALL SELECT 'notifica_cliente_de_mudanca_de_pagamento: corpo (md5)', '1f25c460b13ff80a9065dbd5916fe2ee',
-    COALESCE((SELECT CASE WHEN assinaturas = 1 THEN hash ELSE 'sobrecarga' END FROM pagamento), 'ausente')
+    -- A 20261717000000 só troca a frase do pagamento fora do prazo (269a).
+    COALESCE((SELECT CASE WHEN assinaturas <> 1 THEN 'sobrecarga'
+                          WHEN hash = '5f2b4874eb94e7400cc62113dbcd2215' THEN '1f25c460b13ff80a9065dbd5916fe2ee' ELSE hash END FROM pagamento), 'ausente')
   UNION ALL SELECT 'notifica_cliente_de_mudanca_de_pagamento: atributos e gatilho do pedido ligado', 'sim',
     COALESCE((SELECT CASE WHEN ligado THEN 'sim' ELSE 'divergente' END FROM pagamento), 'ausente')
   UNION ALL SELECT 'devolucao__avisar_reembolso: auxiliar do sino da devolucao (md5)', '769267b826e4629b91da056c28b393da',

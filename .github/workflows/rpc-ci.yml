@@ -492,6 +492,8 @@ on:
       - "scripts/publicacao/consultas/267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente.sql"
       - "scripts/publicacao/consultas/268a-conferir-a-loja-registra-a-devolucao-aplicado.sql"
       - "scripts/publicacao/consultas/268b-antes-a-loja-registra-a-devolucao-base-vigente.sql"
+      - "scripts/publicacao/consultas/269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado.sql"
+      - "scripts/publicacao/consultas/269b-antes-o-aviso-do-pago-fora-do-prazo-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -962,6 +964,8 @@ on:
       - "scripts/publicacao/consultas/267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente.sql"
       - "scripts/publicacao/consultas/268a-conferir-a-loja-registra-a-devolucao-aplicado.sql"
       - "scripts/publicacao/consultas/268b-antes-a-loja-registra-a-devolucao-base-vigente.sql"
+      - "scripts/publicacao/consultas/269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado.sql"
+      - "scripts/publicacao/consultas/269b-antes-o-aviso-do-pago-fora-do-prazo-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -3059,6 +3063,11 @@ jobs:
       - name: Prova viva da devolucao registrada pela loja (migration 20261716)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-registra-a-devolucao-viva.cjs
+      # O aviso do pagamento fora do prazo diz que a loja devolve (migration 20261717, so o texto do sino). BLOQUEANTE.
+      # CLONE proprio.
+      - name: Prova viva do aviso do pagamento fora do prazo (migration 20261717)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-do-pago-fora-do-prazo-viva.cjs
       # A loja escolhe como entrega na cidade dela e em quantos dias (migration 20261244, 15/10/2026; DINHEIRO e DADO DE CLIENTE:
       # as duas portas de compra v23/v24 e a upsert_store_config trocam de corpo). A matriz das duas compras x convidado/logado x
       # CEP local/fora x tres modos, a equivalencia com o padrao, a trigger do So retiro, as duas chaves da upsert, o pre-voo, o

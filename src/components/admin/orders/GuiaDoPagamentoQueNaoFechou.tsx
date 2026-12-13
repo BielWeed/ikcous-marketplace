@@ -62,9 +62,8 @@ import { getPaymentStatusConfig } from "./OrderStatusBadge";
  *     adotava antes. Então a cobrança que o app "não reconheceu" PODE ser
  *     reconhecida depois e virar `pago_apos_expirar` — e aí o pedido entra em
  *     "Estorno devido" com "Devolver R$ …". O passo 2 diz "ainda" e "pode",
- *     verdade antes e depois do D2, e leva o MESMO aviso do caso 2: registrar
- *     em "Anotações internas", não devolver depois de enviar, e "Já estornei"
- *     para o que já foi devolvido no painel do MP.
+ *     verdade antes e depois do D2, e manda registrar em "Anotações internas"
+ *     e marcar "Já estornei" para o que já foi devolvido no painel do MP.
  *   - B1 (lacunas): cancelar pedido PAGO e não enviado faz o app pedir a
  *     devolução ao MP sozinho. O caso 1 é pedido AGUARDANDO (não pago) e o
  *     caso 2 é pagamento que chegou DEPOIS do cancelamento — nos dois, nenhuma
@@ -79,7 +78,7 @@ import { getPaymentStatusConfig } from "./OrderStatusBadge";
  *         cancelamento pegar o pedido JÁ pago, e `update_order_status_atomic`
  *         grava a devolução automática (20261180000000). O pedido aparece em
  *         "Estorno devido" com o aviso `TERMO_EM_ANDAMENTO` (AlertasCancelados)
- *         — e quem leu "combine o envio" não pode enviar. O termo é a MESMA
+ *         — e aí nada se envia nem se devolve por outro meio. O termo é a MESMA
  *         constante que a lista desenha.
  *       - "pode virar" no passo do cancelamento antecipado: cobrança de valor
  *         divergente nunca é adotada (ver o item "Aprovado no MP" acima).
@@ -95,8 +94,8 @@ import { getPaymentStatusConfig } from "./OrderStatusBadge";
  *         exige o pedido FORA de "Estorno devido" E o selo de pagamento sem
  *         "Pago…" (Pago, Pago e cancelado, Pago fora do fluxo) nem
  *         "Estornado" — o selo de quem o app não reconheceu continua
- *         "Aguardando pagamento" ou "Expirado". "Combine o envio" só vale
- *         nesse ramo.
+ *         "Aguardando pagamento" ou "Expirado". Devolver direto no painel do
+ *         MP só vale nesse ramo.
  *       - Rodada 3 (revisão financeira): "Estornado" NÃO prova que o dinheiro
  *         voltou ao cliente. O mapeamento do MP põe TODO chargeback em
  *         `estornado` (_shared/mercadopago.ts: `charged_back` clássico e
@@ -110,7 +109,12 @@ import { getPaymentStatusConfig } from "./OrderStatusBadge";
  *     produto por fora" saiu: o pedido seguia cancelado em "Estorno devido"
  *     com o botão de devolver à mostra, o estoque era tirado à mão e a peça
  *     que voltou sem tamanho (20261642000000) pedia um desvio próprio. Quem
- *     ainda quer a peça faz um pedido novo depois da devolução.
+ *     ainda quer a peça faz um pedido novo.
+ *   - Um caminho só nos DOIS casos (decisão do sócio de 13/12/2026): o
+ *     "combine o envio" do caso 1 também saiu. A cliente recebe da tela, do
+ *     sino (20261717000000) e do e-mail que o pedido não vai seguir e que a
+ *     loja devolve — e pelo D2 isso pode chegar DEPOIS de um envio combinado.
+ *     O pedido novo não precisa esperar o dinheiro voltar.
  *   - Painel simples (onda 3, glossário): a lista que os itens acima chamam
  *     de "Estorno devido" hoje se chama "Devolver ao cliente" na tela
  *     (AlertasCancelados), e o texto diz "contestação no cartão" no lugar de
@@ -195,19 +199,17 @@ export function GuiaDoPagamentoQueNaoFechou() {
                 quando o app reconhecer.
               </li>
               <li>
-                Só nesse caso, devolva direto no painel do Mercado Pago, ou
-                combine o envio com o cliente.
+                Só nesse caso, devolva o dinheiro direto no painel do Mercado
+                Pago. Não envie o produto por fora: o pedido continua cancelado
+                no app e o estoque não acompanha.
               </li>
               <li>
-                Tanto se você devolveu quanto se enviou, escreva em “Anotações
-                internas” da ficha o que foi feito (por exemplo: produto enviado
-                em [data], combinado com o cliente, não devolver).
+                Escreva em “Anotações internas” da ficha o que foi feito (por
+                exemplo: devolvido no Mercado Pago em [data]).
               </li>
               <li>
-                Se você enviou o produto e a ficha do pedido passar a mostrar
-                “Devolver R$ …”, no quadro “Devolução de dinheiro”, não toque
-                nele: depois de enviar, devolver é perder o produto e o
-                dinheiro.
+                Se o cliente ainda quiser a peça, ele faz um pedido novo pela
+                loja.
               </li>
               <li>
                 Se você já devolveu pelo painel do Mercado Pago e o pedido
@@ -260,7 +262,8 @@ export function GuiaDoPagamentoQueNaoFechou() {
         <ol className="list-inside list-decimal space-y-1.5 text-xs text-zinc-400">
           <li>
             Fale com o cliente (o WhatsApp dele aparece na ficha do pedido) e
-            combinem a devolução do dinheiro.
+            combinem a devolução do dinheiro. Se ele ainda quiser a peça, diga
+            que pode fazer um pedido novo já, sem esperar o dinheiro voltar.
           </li>
           <li>
             Para devolver: abra o pedido, desça até “Devolução de dinheiro” e
@@ -269,10 +272,6 @@ export function GuiaDoPagamentoQueNaoFechou() {
             painel do Mercado Pago, depois toque em “Já estornei no Mercado
             Pago”, na lista “Devolver agora” (no aviso de pedidos cancelados,
             ícone ao lado do título Pedidos).
-          </li>
-          <li>
-            Depois que a devolução terminar, avise o cliente que, se ainda
-            quiser a peça, ele pode fazer um pedido novo.
           </li>
         </ol>
       </div>

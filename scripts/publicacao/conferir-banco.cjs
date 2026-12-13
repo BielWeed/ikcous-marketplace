@@ -4411,6 +4411,14 @@ const ROL_DA_268B = [
   "solicitar_devolucao: corpo vigente da 20261698000000 (md5)",
 ];
 
+// Lote 269 (20261717000000, o aviso do pagamento fora do prazo diz que a loja devolve). So catalogo; rol fechado de 3
+// linhas, o mesmo nas duas consultas (269a depois, 269b antes).
+const ROL_DA_269 = [
+  "controle: funcoes de public visiveis a este papel",
+  "notifica_cliente_de_mudanca_de_pagamento: corpo (md5)",
+  "notifica_cliente_de_mudanca_de_pagamento: atributos e gatilho do pedido ligado",
+];
+
 // Lote 266 (20261714000000, a desistencia continua visivel no painel: duas portas de leitura).
 // Somente catalogo; rol fechado de 3 linhas, o mesmo nas duas consultas (266a depois, 266b antes).
 const ROL_DA_266 = [
@@ -4539,6 +4547,8 @@ const ROL_FECHADO_POR_CONSULTA = {
   "267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente": ROL_DA_267B,
   "268a-conferir-a-loja-registra-a-devolucao-aplicado": ROL_DA_268A,
   "268b-antes-a-loja-registra-a-devolucao-base-vigente": ROL_DA_268B,
+  "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado": ROL_DA_269,
+  "269b-antes-o-aviso-do-pago-fora-do-prazo-base-vigente": ROL_DA_269,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
@@ -5759,6 +5769,7 @@ module.exports = {
   ROL_DA_267B,
   ROL_DA_268A,
   ROL_DA_268B,
+  ROL_DA_269,
   ROL_FECHADO_POR_CONSULTA,
   estruturaDoRolFechado,
   FAIXAS_DO_LEDGER_POR_LOJA_EXPLICITA,

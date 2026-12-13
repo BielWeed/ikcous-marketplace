@@ -666,6 +666,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     // 20261715000000 e 20261716000000: a devolucao aguenta nao ter dono (a 267) e a loja registra a devolucao (a 268).
     "267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado",
     "268a-conferir-a-loja-registra-a-devolucao-aplicado",
+    // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve (a 269).
+    "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

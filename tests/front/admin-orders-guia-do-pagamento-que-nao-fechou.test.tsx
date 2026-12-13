@@ -200,7 +200,9 @@ describe("Guia do pagamento que não fechou — o que ele diz", () => {
     expect(texto).toContain(
       "ou o pedido pode virar “Pago fora do fluxo” mais tarde, quando o app reconhecer",
     );
-    expect(texto).toContain("devolva direto no painel do Mercado Pago");
+    expect(texto).toContain(
+      "devolva o dinheiro direto no painel do Mercado Pago",
+    );
     // Achado 4 (rodada 6): desde 04/10 (S1) cancelar pedido online ANULA a
     // cobrança no Mercado Pago antes de cancelar no banco — a frase antiga
     // ("não cancela nada no Mercado Pago") passou a ser falsa. O comportamento
@@ -234,13 +236,12 @@ describe("Guia do pagamento que não fechou — o que ele diz", () => {
     );
   });
 
-  // B2 (PLANO-LACUNAS item 5, mesmo lançamento do D2): o passo 2 do caso 1
-  // ganha o MESMO aviso do caso 2. Depois do D2 (janela de 14 dias para o
-  // cartão), a cobrança aprovada depois de cancelar/expirar chega como "Pago
-  // fora do fluxo" — e o pedido aparece em "Estorno devido" com "Devolver R$
-  // …". Quem já ENVIOU o produto por causa do passo 2 tem de saber que não é
-  // para tocar ali; e o registro tem de estar na ficha.
-  it("B2: caso 1, passo 2 — mesmo aviso do caso 2 (Anotações internas; não devolver depois de enviar; já devolvido = “Já estornei”)", async () => {
+  // Um caminho só (decisão do sócio, 13/12/2026): a cobrança que o app não
+  // reconheceu também se resolve devolvendo o dinheiro. O "combine o envio" saiu
+  // porque o aviso da cliente (tela, sino e e-mail) diz que o pedido não segue —
+  // e com o D2 (janela de 14 dias) a cobrança pode ser reconhecida DEPOIS e
+  // disparar esse aviso.
+  it("caso 1, passo 2 — um caminho só: devolver, anotar, e quem ainda quiser a peça faz um pedido novo", async () => {
     await textoDoGuia();
     const listas = hospedeiro.querySelectorAll("ol");
     expect(listas.length).toBe(2);
@@ -255,22 +256,18 @@ describe("Guia do pagamento que não fechou — o que ele diz", () => {
       (li.textContent ?? "").replace(/\s+/g, " ").trim(),
     );
     const passo2 = itens.join(" ");
-    expect(passo2).toContain("escreva em “Anotações internas” da ficha");
-    // B2b rodada 3 (revisão do front): "Nos dois casos" logo depois de "Só
-    // nesse caso" confundia — os dois casos são devolver ou enviar.
-    expect(passo2).not.toContain("Nos dois casos");
-    expect(passo2).toContain(
-      "Tanto se você devolveu quanto se enviou, escreva em “Anotações internas” da ficha",
+    expect(itens).toContain(
+      "Escreva em “Anotações internas” da ficha o que foi feito (por exemplo: devolvido no Mercado Pago em [data]).",
     );
-    expect(passo2).toContain(
-      "produto enviado em [data], combinado com o cliente, não devolver",
+    expect(itens).toContain(
+      "Se o cliente ainda quiser a peça, ele faz um pedido novo pela loja.",
     );
-    // B2b (revisão do front): o “Devolver R$ …” mora na FICHA do pedido
-    // (quadro “Devolução de dinheiro”), não na lista “Estorno devido” — que
-    // só tem “Já estornei no Mercado Pago”.
-    expect(passo2).toContain(
-      "a ficha do pedido passar a mostrar “Devolver R$ …”, no quadro “Devolução de dinheiro”, não toque nele: depois de enviar, devolver é perder o produto e o dinheiro",
-    );
+    // Nada de envio por fora, nem o aviso que só existia por causa dele.
+    expect(passo2).not.toContain("combine o envio");
+    expect(passo2).not.toContain("Se você enviou");
+    expect(passo2).not.toContain("quanto se enviou");
+    expect(passo2).not.toContain("produto enviado em [data]");
+    expect(passo2).not.toContain("não toque nele");
     // Painel simples (onda 3): a lista “Estorno devido” passou a se chamar
     // “Devolver ao cliente” (glossário); as regras do texto não mudaram.
     expect(passo2).not.toMatch(/“Devolver ao cliente” com o botão “Devolver/);
@@ -311,11 +308,9 @@ describe("Guia do pagamento que não fechou — o que ele diz", () => {
     expect(itens.at(naoReconheceu)).toContain(
       "Se o pedido não aparecer em “Devolver ao cliente” e o selo de pagamento dele não começar com “Pago” nem com “Estornado”, o app ainda não reconheceu essa cobrança",
     );
-    // "combine o envio" só existe na linha logo abaixo, presa a ESSE caso.
-    const combine = itens.filter((i) => i.includes("combine o envio"));
-    expect(combine).toHaveLength(1);
-    expect(itens.at(naoReconheceu + 1)).toMatch(
-      /^Só nesse caso, devolva direto no painel do Mercado Pago, ou combine o envio com o cliente\./,
+    // A linha logo abaixo é a ÚNICA saída desse caso: devolver o dinheiro.
+    expect(itens.at(naoReconheceu + 1)).toBe(
+      "Só nesse caso, devolva o dinheiro direto no painel do Mercado Pago. Não envie o produto por fora: o pedido continua cancelado no app e o estoque não acompanha.",
     );
     expect(promessasDeDevolucaoSozinha(passo2)).toEqual([]);
     // Uma coisa por linha: nenhum item da sub-lista passa de 2 frases.
@@ -361,17 +356,15 @@ describe("Guia do pagamento que não fechou — o que ele diz", () => {
     const passos = Array.from(
       caso2.querySelector("ol")?.querySelectorAll(":scope > li") ?? [],
     ).map((li) => (li.textContent ?? "").replace(/\s+/g, " ").trim());
-    expect(passos).toHaveLength(3);
+    expect(passos).toHaveLength(2);
     expect(passos.at(0)).toBe(
-      "Fale com o cliente (o WhatsApp dele aparece na ficha do pedido) e combinem a devolução do dinheiro.",
+      "Fale com o cliente (o WhatsApp dele aparece na ficha do pedido) e combinem a devolução do dinheiro. Se ele ainda quiser a peça, diga que pode fazer um pedido novo já, sem esperar o dinheiro voltar.",
     );
     expect(passos.at(1)).toContain(
       "Para devolver: abra o pedido, desça até “Devolução de dinheiro” e toque em “Devolver R$ …”.",
     );
-    expect(passos.at(2)).toBe(
-      "Depois que a devolução terminar, avise o cliente que, se ainda quiser a peça, ele pode fazer um pedido novo.",
-    );
     const texto = (caso2.textContent ?? "").replace(/\s+/g, " ");
+    expect(texto).not.toContain("Depois que a devolução terminar");
     expect(texto).not.toContain("enviar o produto");
     expect(texto).not.toContain("Para enviar");
     expect(texto).not.toContain("fora do app");

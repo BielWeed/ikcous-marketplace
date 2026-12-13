@@ -802,6 +802,10 @@ prova(
   await P.conectar();
   await P.conexao().query("GRANT USAGE ON SCHEMA auth TO authenticated, anon");
   try {
+    // A 20261717000000 sucede o sino do pagamento que esta prova mede: no clone, ela sai pelo rollback-manual.
+    await require("./o-aviso-do-pago-fora-do-prazo-posterior.cjs").desfazerOAvisoDoPagoForaDoPrazo(
+      P.conexao(),
+    );
     // A 20261715000000 sucede o devolucao__avisar_reembolso que esta prova mede: no clone, ela (e a 1716, antes) sai pelo rollback-manual.
     await require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs").desfazerADevolucaoSemDonoNaTransacao(
       P.conexao(),

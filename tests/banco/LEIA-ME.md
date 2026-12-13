@@ -1302,3 +1302,11 @@ aplicação.
   Pago, quem pode, prazos, atomicidade, corrida (23505), mutantes e rollback. Portão: `268a` (9 linhas) / `268b` (6 linhas).
 - **o mesmo para a `20261715000000` e a `20261716000000`**: quem desfaz a 1698 ou a 1645/1241/1225 desfaz estas antes, na
   própria transação (`a-loja-registra-a-devolucao-posterior.cjs`, `a-devolucao-aguenta-nao-ter-dono-posterior.cjs`).
+
+- **`o-aviso-do-pago-fora-do-prazo-viva.cjs`** (20261717000000; aviso da cliente): execute pelo
+  `node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-do-pago-fora-do-prazo-viva.cjs`. Quem paga um pedido expirado ou
+  cancelado recebe UM sino que diz que o pedido não segue e que a loja devolve o valor, sem prometer reenvio nem prazo; o
+  'pago' segue igual, o convidado não tem sino e o aviso antigo já gravado não muda; pré-voo, reaplicação (LF e CRLF),
+  rollback byte a byte e conferência final sabotada. Portão: `269a` / `269b` (3 linhas cada, só catálogo).
+- **o mesmo para a `20261717000000`**: quem mede o corpo da 1692 desfaz esta antes
+  (`o-aviso-do-pago-fora-do-prazo-posterior.cjs`).

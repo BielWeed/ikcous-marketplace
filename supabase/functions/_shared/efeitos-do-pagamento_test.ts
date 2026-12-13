@@ -1033,8 +1033,15 @@ Deno.test("r200-a - o e-mail de pagamento atrasado NÃO afirma que a loja 'já f
     const html = htmlDoAvisoDePagamentoAtrasado({ orderId: PEDIDO, nomeDaLoja });
     assertEquals(/j[áa] foi avisada/i.test(html), false, "afirma um aviso que pode não ter acontecido");
     assertEquals(/avisad/i.test(html), false);
-    assertEquals(html.includes("A loja vai entrar em contato para resolver"), true);
-    assertEquals(html.includes("reenvio, se ainda houver estoque, ou devolução do valor pago"), true);
+    assertEquals(
+      html.includes(
+        "A loja vai entrar em contato para devolver o valor pago. Se ainda quiser a peça, pode fazer um pedido novo sem esperar: este valor volta para você do mesmo jeito.",
+      ),
+      true,
+    );
+    // Um caminho só (13/12/2026): o pedido não segue, então nada de reenvio.
+    assertEquals(/reenvi/i.test(html), false);
+    assertEquals(/para resolver/i.test(html), false);
   }
 });
 

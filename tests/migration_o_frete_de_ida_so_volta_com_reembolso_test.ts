@@ -400,6 +400,7 @@ Deno.test("1658: a cadeia de posteriores e o kit de publicacao conhecem a migrat
       "20261714000000",
       "20261715000000",
       "20261716000000",
+      "20261717000000",
     ],
     "lotes publicados depois da 1658, em ordem numérica",
   );

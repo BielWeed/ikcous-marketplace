@@ -149,6 +149,25 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve. So a frase muda; o corpo exato (md5) e o
+  // gatilho sao da consulta 269a, o comportamento da prova viva.
+  "20261717000000_o_aviso_do_pago_fora_do_prazo_diz_que_a_loja_devolve.sql": [
+    {
+      funcao: "notifica_cliente_de_mudanca_de_pagamento",
+      esperado: [
+        { texto: "por isso ele não vai seguir", vezes: 1 },
+        {
+          texto: "A loja vai entrar em contato para devolver o valor pago",
+          vezes: 1,
+        },
+        { texto: "NEW.user_id IS NULL", vezes: 1 },
+        {
+          texto: "OLD.payment_status IS NOT DISTINCT FROM NEW.payment_status",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261714000000: duas portas SO DE LEITURA da desistencia sem conta (conferidas, paginadas; e a localizada em cada pedido
   // da tela). Corpo exato (md5), atributos e ACL sao da consulta 266a; o comportamento, da prova viva.
   "20261714000000_a_desistencia_continua_visivel_no_painel.sql": [
@@ -517,7 +536,9 @@ const VERIFICACOES = {
     {
       funcao: "notifica_cliente_de_mudanca_de_pagamento",
       esperado: [
-        { texto: "A loja vai entrar em contato para resolver", vezes: 1 },
+        // Trecho comum com a 20261717000000, que troca o fim da frase: a
+        // conferência roda DEPOIS de todos os arquivos do mesmo lote.
+        { texto: "A loja vai entrar em contato para ", vezes: 1 },
         { texto: "tinha sido cancelado ou expirado", vezes: 1 },
         { texto: "NEW.user_id IS NULL", vezes: 1 },
         {
