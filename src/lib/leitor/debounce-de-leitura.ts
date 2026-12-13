@@ -28,6 +28,12 @@ export const JANELA_DE_SAIDA_DO_QUADRO_MS = 1000;
  * percebendo que a peça saiu, sem degrau na fronteira. */
 const INTERVALO_MAXIMO_ENTRE_QUADROS_MS = 500;
 
+/** Acima disto não foi quadro lento: a câmera parou (desligada ou app
+ * escondido), e os primeiros quadros da volta costumam sair sem foco. Por isso
+ * esse intervalo conta só um quadro normal, não o teto. */
+const PARADA_LONGA_MS = 2000;
+const CREDITO_APOS_PARADA_LONGA_MS = 150;
+
 const MAXIMO_DE_CODIGOS_LEMBRADOS_PADRAO = 50;
 
 export interface OpcoesDoDebounce {
@@ -79,7 +85,11 @@ export function criarDebounceDeLeitura(
     const agoraEm = agora();
     const intervalo = ultimoQuadroEm === null ? 0 : agoraEm - ultimoQuadroEm;
     ultimoQuadroEm = agoraEm;
-    const cego = intervalo - INTERVALO_MAXIMO_ENTRE_QUADROS_MS;
+    const credito =
+      intervalo > PARADA_LONGA_MS
+        ? CREDITO_APOS_PARADA_LONGA_MS
+        : INTERVALO_MAXIMO_ENTRE_QUADROS_MS;
+    const cego = intervalo - credito;
     if (cego <= 0) return;
     // Empurra a "última vista" pelo trecho cego: o que já tinha passado sem
     // ver o código ANTES da parada continua valendo.

@@ -28,6 +28,8 @@ describe("câmera sem poder ler não conta como peça fora do quadro", () => {
   let naFrente = true;
   /** Quanto cada quadro demora para ser decodificado. */
   let demoraDoQuadroMs = 0;
+  /** Quantos dos próximos quadros saem sem código (foco, exposição). */
+  let quadrosSemLeitura = 0;
   const aoLer = vi.fn();
 
   const dec: Decodificador = {
@@ -37,6 +39,10 @@ describe("câmera sem poder ler não conta como peça fora do quadro", () => {
     detectar: vi.fn(async () => {
       if (demoraDoQuadroMs > 0) {
         await new Promise((resolver) => setTimeout(resolver, demoraDoQuadroMs));
+      }
+      if (quadrosSemLeitura > 0) {
+        quadrosSemLeitura -= 1;
+        return [];
       }
       return naFrente ? [PECA] : [];
     }),
@@ -77,6 +83,7 @@ describe("câmera sem poder ler não conta como peça fora do quadro", () => {
     oculto = false;
     naFrente = true;
     demoraDoQuadroMs = 0;
+    quadrosSemLeitura = 0;
     Object.defineProperty(document, "hidden", {
       configurable: true,
       get: () => oculto,
@@ -187,6 +194,24 @@ describe("câmera sem poder ler não conta como peça fora do quadro", () => {
     await avancar(400);
     expect(aoLer).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { quadros: 2, demoraMs: 184 },
+    { quadros: 3, demoraMs: 84 },
+  ])(
+    "câmera religada com $quadros quadros sem leitura não soma a mesma etiqueta",
+    async ({ quadros, demoraMs }) => {
+      await lerAPrimeiraVez();
+      await camera(false);
+      await avancar(5000);
+      quadrosSemLeitura = quadros;
+      demoraDoQuadroMs = demoraMs;
+      await camera(true);
+      await avancar(3000);
+      expect(quadrosSemLeitura).toBe(0);
+      expect(aoLer).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("quadro a cada ~520 ms: segunda peça igual mostrada depois de 1,2 s soma", async () => {
     // 404 ms decodificando + ~116 ms de espera entre um quadro e outro.
