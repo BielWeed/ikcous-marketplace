@@ -161,6 +161,20 @@ describe("Balcão — a peça que ficou no quadro vale de novo na venda nova", (
     rpcMock.mock.calls.filter(([nome]) => nome === "buscar_por_codigo_barras")
       .length;
 
+  it("cancelar a venda com a peça no quadro não a devolve ao cupom", async () => {
+    await act(async () => {
+      raiz.render(<AdminPdvView onNavigate={() => {}} />);
+    });
+    await avancar(3000);
+    expect(hospedeiro.textContent).toContain("Camiseta Lisa");
+
+    await clicar("Limpar a tela da venda");
+    await clicar("Limpar esta venda da tela");
+    await avancar(3000);
+    expect(leituras()).toBe(1);
+    expect(hospedeiro.textContent).not.toContain("Camiseta Lisa");
+  });
+
   it("dentro da venda não soma de novo; depois de registrada, a venda nova lê a peça", async () => {
     await act(async () => {
       raiz.render(<AdminPdvView onNavigate={() => {}} />);
