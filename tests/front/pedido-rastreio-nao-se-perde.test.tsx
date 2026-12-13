@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,6 +89,8 @@ describe("pedido — rastreio não se perde", () => {
   const onStatusChange = vi.fn();
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     salvar.mockReset().mockResolvedValue({ error: null });
     hospedeiro = document.createElement("div");
@@ -148,7 +151,8 @@ describe("pedido — rastreio não se perde", () => {
     clicar("Salvar");
     await mostrar(pedido("B"));
     await mostrar(pedido("A"));
-    clicar("Editar Código");
+    // O código ainda não confirmado volta com o campo aberto e livre.
+    expect(campo().value).toBe("RASTREIO-ANTIGO");
     expect(campo().disabled).toBe(false);
     return envio;
   }

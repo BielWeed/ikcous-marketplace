@@ -14,6 +14,7 @@
 // Molde de montagem: ficha-do-pedido-mesa-do-lojista.test.tsx (`items: []`
 // evita o IntersectionObserver do LazyImage, que não existe no jsdom).
 import type { Order, OrderStatus, PaymentMethod } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -221,6 +222,8 @@ describe("ficha do pedido (redesenho 08/10/2026)", () => {
 
   beforeEach(() => {
     linhaDaEtiqueta.data = null;
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     notaInterna.texto = null;
     vi.clearAllMocks();
     hospedeiro = document.createElement("div");

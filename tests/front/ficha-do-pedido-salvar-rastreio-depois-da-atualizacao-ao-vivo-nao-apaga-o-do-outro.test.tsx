@@ -12,6 +12,7 @@
  * Salvar descobre o conflito e avisa.
  */
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -124,6 +125,8 @@ describe("ficha do pedido — salvar depois da atualização ao vivo", () => {
   let raiz: Root;
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     banco.codigo = "";
     banco.escritas = [];

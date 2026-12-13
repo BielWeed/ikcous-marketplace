@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -154,6 +155,8 @@ describe("pedido — anotações e rastreio não se perdem", () => {
   const onStatusChange = vi.fn();
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     salvar.mockReset().mockResolvedValue({ error: null });
     banco.clear();
@@ -660,7 +663,10 @@ describe("pedido — anotações e rastreio não se perdem", () => {
     await mostrar(pedido("A"));
     expect(gravarNota).toHaveBeenCalledTimes(1);
     await act(async () => cair(new Error("Caiu")));
-    await editarNotas();
+    // O que não foi gravado volta no editor (ela saiu da ficha antes da queda).
+    await mostrar(pedido("B"));
+    await mostrar(pedido("A"));
+    expect(campo("#notes-textarea").value).toBe("Primeira versão");
     digitar("#notes-textarea", "Versão nova");
     await act(async () => clicar("Salvar"));
 

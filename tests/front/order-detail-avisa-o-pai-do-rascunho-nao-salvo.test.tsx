@@ -7,6 +7,7 @@
 // rascunho de verdade — texto diferente do que está gravado, não só o campo
 // aberto. É o que `onRascunhoPendente` entrega.
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +117,8 @@ describe("ficha do pedido — avisa o pai quando há rascunho não salvo", () =>
   const ultimo = () => onRascunhoPendente.mock.calls.at(-1)?.[0];
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     salvar.mockReset().mockResolvedValue({ error: null });
     ler

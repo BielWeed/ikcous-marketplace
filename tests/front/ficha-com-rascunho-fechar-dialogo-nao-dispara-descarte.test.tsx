@@ -11,6 +11,7 @@
 import type { LinhaEstornoDoPedido } from "@/hooks/useEstornosDoPedido";
 import { consumirVoltarDaFolhaAntesDaGuarda } from "@/hooks/useVoltarFechaAFolha";
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -171,6 +172,8 @@ describe("Achado 6 — fechar diálogo interno com rascunho na ficha não abre '
   };
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     registrarPagamentoMock.mockClear();
     linhaBancoRef.current = criarLinha();

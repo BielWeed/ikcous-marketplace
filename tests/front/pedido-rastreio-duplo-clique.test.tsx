@@ -2,6 +2,7 @@
 // Regressão: duplo clique síncrono no mesmo frame ao salvar/limpar rastreio
 // não pode disparar dois UPDATEs (que causavam falso erro "mudou em outro aparelho").
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,6 +130,8 @@ describe("pedido — duplo clique síncrono no rastreio", () => {
   const onStatusChange = vi.fn();
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     h.trackingNoBanco = "CODIGO-ANTIGO";
     h.salvarPersonalizado = null;
@@ -252,7 +255,8 @@ describe("pedido — duplo clique síncrono no rastreio", () => {
 
     await mostrar(pedido("B", "CODIGO-B"));
     await mostrar(pedido("A", "CODIGO-A"));
-    act(() => botao("Editar Código").click());
+    // O código ainda não confirmado volta com o campo aberto.
+    expect(campo().value).toBe("RASTREIO-ANTIGO");
     digitar("RASTREIO-NOVO");
 
     const salvarBtn = botao("Salvar");
