@@ -504,8 +504,14 @@ export function AdminPdvView({
     setDevolverFocoDaBusca(true);
   }
 
+  // O leitor fica montado (escondido) entre uma venda e outra; sem este aviso
+  // ele ignorava, sem bipe, a peça que ficou no quadro. Só conta o cupom que
+  // começa vazio: o refeito e o da diferença já trazem as peças.
+  const [vendaNova, setVendaNova] = useState(0);
+
   function limparCupom(): void {
     limparCupomDaVenda();
+    setVendaNova((v) => v + 1);
     setModoDeProduto("bipar");
     setVersaoDaBusca((v) => v + 1);
   }
@@ -1524,6 +1530,7 @@ export function AdminPdvView({
           }
           lerTeclado={active === false ? false : estado.etapa === "cupom"}
           aoLer={aoLerCodigo}
+          vendaNova={vendaNova}
           entradaManual={
             active !== false &&
             estado.etapa === "cupom" &&

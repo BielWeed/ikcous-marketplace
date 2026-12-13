@@ -1078,6 +1078,37 @@ describe("Início do painel", () => {
     estilo.remove();
   });
 
+  it("loja sem venda paga com pedido esperando preparo deixa 'Sua loja' depois de 'Hoje' e 'Para fazer'", async () => {
+    h.respostas.set("painel_inicio", {
+      data: {
+        ...PAINEL,
+        hoje: { ...PAINEL.hoje, pedidos: 0, receita: 0 },
+        mes: {
+          ...PAINEL.mes,
+          pedidos: 0,
+          receita: 0,
+          receita_mes_anterior: 0,
+        },
+        pendencias: { ...PAINEL.pendencias, pedidos_para_preparar: 1 },
+        serie_14d: [],
+      },
+      error: null,
+    });
+    await montar();
+    await esperarAte(() => texto(hospedeiro).includes("pendências"));
+
+    const loja = hospedeiro.querySelector<HTMLElement>(".inicio-sua-loja")!;
+    for (const bloco of [".inicio-hoje", ".inicio-tarefas"]) {
+      expect(
+        hospedeiro.querySelector(bloco)!.compareDocumentPosition(loja) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    const estilo = aplicarCssDoInicio(1280);
+    expect(getComputedStyle(loja).order).toBe("4");
+    estilo.remove();
+  });
+
   it("'Sua loja' não é desmontada quando a loja passa de sem vendas para com vendas e de volta", async () => {
     const semVendas = {
       ...PAINEL,

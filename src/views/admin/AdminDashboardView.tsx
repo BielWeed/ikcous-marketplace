@@ -350,7 +350,12 @@ export const AdminDashboardView = memo(function AdminDashboardView({
   );
 
   const semNumeros = carregando && !painel;
-  const semVendas = Boolean(painel && lojaSemVendasAinda(painel));
+  // Pedido esperando preparo não é loja parada: aí o dia vem primeiro.
+  const semVendas = Boolean(
+    painel &&
+      lojaSemVendasAinda(painel) &&
+      painel.pendencias.pedidosParaPreparar === 0,
+  );
   // Irmã das colunas nas duas posições, com `key`: quando `semVendas` vira
   // (leitura do painel, primeira venda) o React só move a seção, sem remontar —
   // a lista aberta, os avisos em voo e o endereço copiado continuam.
@@ -535,9 +540,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         {/* Uma árvore só: as pilhas continuam no celular; a grade local organiza o desktop. */}
         <div className="inicio-colunas space-y-6">
           <div className="inicio-coluna min-w-0 space-y-6">
-            {painel &&
-            lojaSemVendasAinda(painel) &&
-            painel.pendencias.pedidosParaPreparar === 0 ? (
+            {painel && semVendas ? (
               <div className="inicio-boas-vindas">
                 <LocalErrorBoundary>
                   <SecaoLojaProntaEEstoqueBaixo
