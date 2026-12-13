@@ -97,7 +97,7 @@ export const PASSOS_PARA_INSTALAR_NO_IOS: readonly string[] = [
   "Toque em Compartilhar (o quadrado com a seta para cima).",
   "Escolha Adicionar à Tela de Início.",
   "Se aparecer «Abrir como App da Web», deixe a opção ligada e toque em «Adicionar».",
-  "Abra o app pelo novo ícone, toque em Perfil e depois em Acessar painel.",
+  "Abra o app pelo novo ícone, entre de novo com o mesmo e-mail e senha, toque em Perfil e depois em Acessar painel.",
 ];
 
 /**

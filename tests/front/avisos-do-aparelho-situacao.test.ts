@@ -98,6 +98,14 @@ describe("passos escritos para quem não é do ramo", () => {
     },
   );
 
+  // O app instalado no iPhone não herda a sessão do Safari: sem este aviso a
+  // lojista cai deslogada e procura um "Acessar painel" que não aparece.
+  it("o último passo do painel manda entrar de novo com e-mail e senha", () => {
+    expect(PASSOS_PARA_INSTALAR_NO_IOS.at(-1)).toBe(
+      "Abra o app pelo novo ícone, entre de novo com o mesmo e-mail e senha, toque em Perfil e depois em Acessar painel.",
+    );
+  });
+
   it("cada lugar tem o seu caminho, e o do app instalado leva o nome da loja", () => {
     const aba = passosParaLiberarOsAvisos(
       { instalado: false, ehApple: false },
