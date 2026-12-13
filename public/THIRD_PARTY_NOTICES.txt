@@ -212,7 +212,7 @@ Copyright (c) 2021 Sasha Koss and Lesha Koss https://kossnocorp.mit-license.org
 decimal.js-light@2.5.1 — MIT
 Copyright (c) 2020 Michael Mclaughlin
 
-dompurify@3.4.17 — (MPL-2.0 OR Apache-2.0)
+dompurify@3.5.1 — (MPL-2.0 OR Apache-2.0)
 Licença utilizada nesta distribuição: Apache-2.0.
 (c) Cure53 and other contributors
 
@@ -402,7 +402,7 @@ PERFORMANCE OF THIS SOFTWARE.
 ==============================================================================
 
 Apache-2.0
-Aplica-se a: @vercel/global-config@1.5.1, class-variance-authority@0.7.1, dompurify@3.4.17, ZXing-C++ (embutido no WASM leitor de zxing-wasm@3.1.5), ZXingWasm.cpp (ponte C++ de zxing-wasm@3.1.5)
+Aplica-se a: @vercel/global-config@1.5.1, class-variance-authority@0.7.1, dompurify@3.5.1, ZXing-C++ (embutido no WASM leitor de zxing-wasm@3.1.5), ZXingWasm.cpp (ponte C++ de zxing-wasm@3.1.5)
 
 Apache License
                            Version 2.0, January 2004
