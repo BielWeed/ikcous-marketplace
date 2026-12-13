@@ -1,4 +1,5 @@
 import { DebouncedSearchInput } from "@/components/admin/DebouncedSearchInput";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { primeiraLetra } from "@/lib/primeira-letra";
 import { type TomDeEstado, classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
@@ -408,6 +409,8 @@ export function ConfirmarExclusao({
   }, []);
   const [excluindo, setExcluindo] = useState(false);
   const travado = useRef(false);
+  // Nasce no lugar da lixeira: o 2º toque de um toque duplo apagava na hora.
+  const toqueCedo = useCarenciaDeToque();
   async function confirmar() {
     if (desabilitada || travado.current) return;
     travado.current = true;
@@ -439,7 +442,9 @@ export function ConfirmarExclusao({
         <button
           type="button"
           disabled={desabilitada || excluindo}
-          onClick={() => void confirmar()}
+          onClick={(e) => {
+            if (!toqueCedo(e)) void confirmar();
+          }}
           className={cn(BOTAO_DE_EXCLUIR, "flex-1")}
         >
           {excluindo ? "Excluindo…" : "Excluir"}
