@@ -5,7 +5,7 @@ import {
 } from "@/lib/rotulo-da-variacao";
 import { supabase } from "@/lib/supabase";
 import type { OrderItem } from "@/types";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Item = Pick<
   OrderItem,
@@ -27,6 +27,10 @@ export function useRotulosDasVariacoes(
     rotulos: Map<string, string>;
   } | null>(null);
   const [catalogo, setCatalogo] = useState<Record<string, string>>({});
+  // Leitura do catálogo que falhou (sinal fraco) não muda os ids: quem pede a
+  // releitura é a rede voltar ou a lista ser recarregada.
+  const falhou = useRef(false);
+  const [tentativa, setTentativa] = useState(0);
 
   const chaveDoHistorico = useMemo(() => {
     if (!lerHistorico) return "";
@@ -87,6 +91,7 @@ export function useRotulosDasVariacoes(
   }, [itens, chaveDoHistorico, historicoLido]);
 
   useEffect(() => {
+    falhou.current = false;
     if (chaveDosIds === "") {
       setCatalogo({});
       return;
@@ -98,7 +103,11 @@ export function useRotulosDasVariacoes(
           .from("product_variants")
           .select("id, name, value")
           .in("id", chaveDosIds.split(","));
-        if (cancelado || error || !data) return;
+        if (cancelado) return;
+        if (error || !data) {
+          falhou.current = true;
+          return;
+        }
         const lidos: Record<string, string> = {};
         for (const v of data) {
           const rotulo = rotuloDaVariacao(v.name, v.value);
@@ -107,13 +116,29 @@ export function useRotulosDasVariacoes(
         setCatalogo(lidos);
       } catch {
         // Sem rótulo, a ficha mostra como sempre (nunca quebra por isto).
+        if (!cancelado) falhou.current = true;
       }
     };
     void ler();
     return () => {
       cancelado = true;
     };
-  }, [chaveDosIds]);
+  }, [chaveDosIds, tentativa]);
+
+  const tentarDeNovo = useCallback(() => {
+    if (!falhou.current) return;
+    falhou.current = false;
+    setTentativa((n) => n + 1);
+  }, []);
+  // Depois do efeito da leitura de propósito: se os ids mudaram junto com a
+  // lista, ele já zerou a falha e não sai leitura em dobro.
+  useEffect(() => {
+    if (itens) tentarDeNovo();
+  }, [itens, tentarDeNovo]);
+  useEffect(() => {
+    window.addEventListener("online", tentarDeNovo);
+    return () => window.removeEventListener("online", tentarDeNovo);
+  }, [tentarDeNovo]);
 
   return useMemo(() => {
     const rotulos: Record<string, string> = {};
