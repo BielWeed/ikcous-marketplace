@@ -813,4 +813,145 @@ describe("OrderDetailsView — devolução ou troca do produto entregue", () => 
       hospedeiro.querySelector('[data-testid="liberar-vinculo-reverso"]'),
     ).toBeNull();
   });
+
+  // "Registrei errado" (20261718000000): o registro desfeito é o mais novo da
+  // lista, mas não é a devolução do pedido — a verdadeira não pode virar uma
+  // linha sem toque em "Outras devoluções".
+  describe("registro desfeito pela loja não toma o lugar da devolução verdadeira", () => {
+    const evento = (para_status: string, ator: "cliente" | "loja") => ({
+      para_status,
+      ator,
+      nota: null,
+      created_at: "2026-09-27T10:00:00Z",
+    });
+    const desfeita = (id: string, protocolo: string) => ({
+      ...DETALHE,
+      id,
+      protocolo,
+      origem: "loja",
+      status: "cancelada",
+      mensagem_loja: null,
+      eventos: [evento("recebida", "loja"), evento("cancelada", "loja")],
+    });
+    const DESFEITA = desfeita("d-9", "DV260927-ERRO1");
+    const VERDADEIRA = {
+      ...DETALHE,
+      status: "concluida",
+      resolucao_final: "troca",
+      mensagem_loja: null,
+    };
+
+    /** A lista vem da mais nova; `falhaDaMarca`: a RPC das desfeitas não responde. */
+    function responder(
+      fichas: Array<{ id: string; status: string }>,
+      { falhaDaMarca = false, fichaQueFalha = "" } = {},
+    ) {
+      respostas.set("devolucoes_do_pedido", fichas);
+      rpc.mockImplementation(
+        (nome: string, args?: { p_id?: string; p_ids?: string[] }) => {
+          if (nome === "devolucao_detalhe") {
+            const ficha = fichas.find((f) => f.id === args?.p_id);
+            return Promise.resolve(
+              ficha && ficha.id !== fichaQueFalha
+                ? { data: ficha, error: null }
+                : { data: null, error: { code: "XX000" } },
+            );
+          }
+          if (nome === "devolucoes_desfeitas_pela_loja") {
+            return Promise.resolve(
+              falhaDaMarca
+                ? { data: null, error: { code: "PGRST202" } }
+                : {
+                    data: (args?.p_ids ?? []).filter(
+                      (id) => id === "d-8" || id === "d-9",
+                    ),
+                    error: null,
+                  },
+            );
+          }
+          return Promise.resolve({
+            data: respostas.get(nome) ?? null,
+            error: null,
+          });
+        },
+      );
+    }
+
+    const cartao = () =>
+      hospedeiro.querySelector('[data-testid="cartao-devolucao"]');
+    const outras = () =>
+      [...(cartao()?.querySelectorAll("ul li") ?? [])].map(
+        (li) => li.textContent,
+      );
+    const fichasLidas = () =>
+      rpc.mock.calls
+        .filter(([nome]) => nome === "devolucao_detalhe")
+        .map(([, args]) => (args as { p_id: string }).p_id);
+
+    it.each([
+      ["a marca respondeu", false],
+      ["a marca falhou (a ficha já diz quem cancelou)", true],
+    ])(
+      "o topo é a devolução verdadeira e a desfeita vai para as outras — %s",
+      async (_, falhaDaMarca) => {
+        responder([DESFEITA, VERDADEIRA], { falhaDaMarca });
+        await renderizar();
+
+        expect(cartao()?.textContent).toContain("A troca foi confirmada");
+        expect(cartao()?.textContent).toContain(
+          "A peça da troca veio com problema",
+        );
+        expect(cartao()?.textContent).not.toContain(
+          "Registro desfeito pela loja",
+        );
+        expect(outras()).toEqual(["DV260927-ERRO1Desfeita pela loja"]);
+        expect(fichasLidas()).toEqual(["d-9", "d-1"]);
+      },
+    );
+
+    it.each([
+      ["a marca respondeu", false, ["d-9", "d-1"]],
+      ["a marca falhou", true, ["d-9", "d-8", "d-1"]],
+    ])(
+      "pula dois registros desfeitos seguidos — %s",
+      async (_, falhaDaMarca, lidas) => {
+        responder([DESFEITA, desfeita("d-8", "DV260927-ERRO2"), VERDADEIRA], {
+          falhaDaMarca,
+        });
+        await renderizar();
+
+        expect(cartao()?.textContent).toContain("A troca foi confirmada");
+        expect(outras()).toEqual([
+          "DV260927-ERRO1Desfeita pela loja",
+          "DV260927-ERRO2Desfeita pela loja",
+        ]);
+        expect(fichasLidas()).toEqual(lidas);
+      },
+    );
+
+    it.each([
+      ["a marca respondeu", false],
+      ["a marca falhou", true],
+    ])(
+      "só há registros desfeitos: o mais novo fica no topo — %s",
+      async (_, falhaDaMarca) => {
+        responder([DESFEITA, desfeita("d-8", "DV260927-ERRO2")], {
+          falhaDaMarca,
+        });
+        await renderizar();
+
+        expect(cartao()?.textContent).toContain("Registro desfeito pela loja");
+        expect(cartao()?.textContent).toContain("DV260927-ERRO1");
+        expect(outras()).toEqual(["DV260927-ERRO2Desfeita pela loja"]);
+      },
+    );
+
+    it("a ficha da verdadeira não carrega: avisa e não mostra cartão errado", async () => {
+      responder([DESFEITA, VERDADEIRA], { fichaQueFalha: "d-1" });
+      await renderizar();
+
+      expect(cartao()).toBeNull();
+      expect(hospedeiro.textContent).toContain("Tentar de novo");
+    });
+  });
 });

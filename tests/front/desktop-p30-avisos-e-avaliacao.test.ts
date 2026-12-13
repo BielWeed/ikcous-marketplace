@@ -24,8 +24,11 @@ const css = readFileSync("src/index.css", "utf8");
 //   no preço unitário. Total 211 -> 212; nenhuma outra classe antiga mudou.
 // + linha do tempo do cartão de topo (02/12/2026): entra 1 className novo, "sr-only",
 //   com o estado de cada etapa para leitor de tela. Total 212 -> 213; nenhuma outra mudou.
+// + letra grande (13/12/2026): 7 literais do rastreio e do cabeçalho da
+//   avaliação passam a quebrar linha, com tetos que a 100% dão o mesmo tamanho.
+//   Total segue 213; nenhuma outra classe mudou.
 const assinaturaDoCelular =
-  "731d3a2e711a1996e608cb526c656f99a6dfc25225c88f43c0e7fc75e97387dc";
+  "7538ccaa8f0895637eb4383d344232196d3bcf60df1f59bd1b3d799685c44498";
 const classesOriginais = [
   "fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in",
   "relative z-10 max-h-[calc(100dvh-var(--folha-acima-da-barra)-72px)] w-full max-w-md overflow-y-auto rounded-t-[2.5rem] bg-zinc-50 p-6 shadow-2xl duration-300 animate-in slide-in-from-bottom",

@@ -1316,7 +1316,7 @@ function PagamentoComPix({
               Pagamento via Pix
             </h2>
             {valorConhecido && (
-              <p className="text-3xl font-black tabular-nums text-zinc-900">
+              <p className="text-[length:min(1.875rem,11vw)] font-black tabular-nums leading-[1.2] text-zinc-900">
                 {formatCurrency(valor)}
               </p>
             )}

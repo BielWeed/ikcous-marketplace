@@ -154,7 +154,9 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // ordem por preço; nenhuma classe existente mudou.
       // 12/12/2026 (1.5.315): entrou só a faixa da cópia sem resposta da loja;
       // nenhuma classe existente mudou.
-      "ddff3c4eee833581a1779efcc9db2adb8b2cc790d23e2e654d984ae5c8bc0e27",
+      // 13/12/2026 (letra grande): a faixa das categorias e o botão Filtros
+      // ganham altura mínima (max-lg:) no lugar da fixa; nada mais mudou.
+      "abdaa951485c42af5cdbb626f7e4a2256372754ffaa8d41a3734d71532e262bc",
     ],
     [
       "SearchView",

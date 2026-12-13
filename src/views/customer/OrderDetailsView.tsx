@@ -2181,11 +2181,13 @@ export function OrderDetailsView({
             <div
               data-pedido-detalhe-rastreio=""
               className={cn(
-                "mt-4 flex items-center gap-2 rounded-2xl p-3",
+                "mt-4 flex flex-wrap items-center gap-2 rounded-2xl p-[min(0.75rem,12px)]",
                 order.status === "cancelled" ? "bg-zinc-50" : "bg-white/10",
               )}
             >
-              <div className="min-w-0 flex-1">
+              {/* Letra grande: os botões descem de linha antes de o código
+                  virar uma coluna de uma letra. */}
+              <div className="min-w-[min(100%,3.5rem)] flex-1">
                 <span
                   className={cn(
                     "block text-[11px] font-semibold",
@@ -2236,13 +2238,13 @@ export function OrderDetailsView({
                 rel="noopener noreferrer"
                 title="Rastrear entrega"
                 className={cn(
-                  "relative flex h-9 flex-shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] active:scale-95",
+                  "relative flex h-9 flex-shrink-0 items-center gap-1.5 rounded-xl px-[min(0.875rem,14px)] text-[length:min(0.75rem,4vw)] font-bold leading-[1.334] transition-colors after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] active:scale-95",
                   order.status === "cancelled"
                     ? "bg-zinc-900 text-white hover:bg-zinc-800"
                     : "bg-white text-zinc-900 hover:bg-white/90",
                 )}
               >
-                <Truck className="size-3.5" />
+                <Truck className="size-[min(0.875rem,14px)]" />
                 Rastrear
               </a>
             </div>
@@ -2260,16 +2262,16 @@ export function OrderDetailsView({
             transition={{ delay: 0.05 }}
             className="rounded-3xl border border-amber-200/60 bg-gradient-to-b from-amber-50 to-white p-5 shadow-sm lg:col-span-2"
           >
-            <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h4
                 ref={tituloDoCartaoDeAvaliacaoRef}
                 tabIndex={-1}
-                className="text-[15px] font-extrabold tracking-tight text-zinc-900 focus:outline-none"
+                className="min-w-min flex-1 text-[15px] font-extrabold tracking-tight text-zinc-900 focus:outline-none"
               >
                 O que achou da compra?
               </h4>
               {!conferenciaFalhou && !conferindoAvaliacoes && (
-                <span className="flex-shrink-0 text-xs font-semibold text-zinc-500">
+                <span className="text-xs font-semibold text-zinc-500">
                   {`Você avaliou ${pluralizar(totalProdutosAvaliados, "produto", "produtos")} de ${produtosParaAvaliar.length}.`}
                 </span>
               )}
@@ -2394,7 +2396,9 @@ export function OrderDetailsView({
             >
               <DevolucaoDoPedidoCard
                 atual={devolucaoDoProduto.atual}
-                anteriores={devolucaoDoProduto.devolucoes.slice(1)}
+                anteriores={devolucaoDoProduto.devolucoes.filter(
+                  (d) => d.id !== devolucaoDoProduto.atual?.id,
+                )}
                 enderecoVivo={enderecoParaDevolver(
                   devolucaoDoProduto.elegibilidade.politica,
                   config.storeAddress,

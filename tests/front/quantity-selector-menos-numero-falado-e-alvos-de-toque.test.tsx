@@ -155,7 +155,8 @@ describe("QuantitySelector — cada tamanho guarda a sua medida de toque", () =>
   it("pill: botões redondos de 44px", () => {
     const { menos, mais } = montar(2, 10, "pill");
     for (const b of [menos, mais]) {
-      expect(classes(b)).toContain("size-11");
+      // 2.75rem = 44px; o teto em vw só morde com a letra aumentada.
+      expect(classes(b)).toContain("size-[min(2.75rem,17vw)]");
       expect(classes(b)).toContain("rounded-full");
       expect(classes(b)).not.toContain("before:-inset-2");
     }

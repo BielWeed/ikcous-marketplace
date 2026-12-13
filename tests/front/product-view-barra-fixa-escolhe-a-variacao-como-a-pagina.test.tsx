@@ -534,7 +534,7 @@ describe("ProductView — a barra fixa escolhe a variação como a página", () 
     expect(botoes).toHaveLength(2);
     for (const botao of botoes) {
       expect(
-        botao.classList.contains("size-11"),
+        botao.classList.contains("size-[min(2.75rem,17vw)]"),
         botao.getAttribute("aria-label") ?? undefined,
       ).toBe(true);
     }

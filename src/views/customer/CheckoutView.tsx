@@ -10833,7 +10833,7 @@ export function CheckoutViewDaConta({
                           // Só um círculo girando parecia travado. O rótulo
                           // do botão segue "Finalizar pedido" (o leitor de
                           // tela já ouve "Enviando pedido…" na região de
-                          // status) e a altura (h-12) não muda: duas linhas
+                          // status) e a altura mínima não muda: duas linhas
                           // pequenas cabem sem a barra pular.
                           <>
                             <div

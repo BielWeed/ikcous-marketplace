@@ -1042,7 +1042,7 @@ function FluxoDaDevolucao({
                   <div
                     key={item.order_item_id}
                     className={cn(
-                      "flex items-center gap-3 rounded-2xl border p-3 transition-colors",
+                      "flex flex-wrap items-center gap-3 rounded-2xl border p-3 transition-colors",
                       qtd > 0
                         ? "border-foreground bg-muted/50"
                         : "border-border/50 bg-background",
@@ -1057,7 +1057,9 @@ function FluxoDaDevolucao({
                         />
                       )}
                     </div>
-                    <div className="min-w-0 flex-1">
+                    {/* Letra grande: o contador desce de linha antes de o nome
+                        virar uma coluna de uma ou duas letras. */}
+                    <div className="min-w-[min(100%,3.25rem)] flex-1">
                       <p className="line-clamp-2 break-words text-sm font-bold text-foreground">
                         {nome}
                       </p>
@@ -1074,7 +1076,7 @@ function FluxoDaDevolucao({
                         {item.disponivel}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="ml-auto flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         aria-label={`Diminuir ${nomeNoBotao}`}
@@ -1082,7 +1084,7 @@ function FluxoDaDevolucao({
                         onClick={() =>
                           mudarQuantidade(item.order_item_id, qtd - 1)
                         }
-                        className="flex size-11 items-center justify-center rounded-xl border border-border text-foreground/80 transition-colors active:scale-95 disabled:opacity-40"
+                        className="flex size-[min(2.75rem,17vw)] items-center justify-center rounded-xl border border-border text-foreground/80 transition-colors active:scale-95 disabled:opacity-40"
                       >
                         <Minus className="size-4" />
                       </button>
@@ -1099,7 +1101,7 @@ function FluxoDaDevolucao({
                         onClick={() =>
                           mudarQuantidade(item.order_item_id, qtd + 1)
                         }
-                        className="flex size-11 items-center justify-center rounded-xl border border-border text-foreground/80 transition-colors active:scale-95 disabled:opacity-40"
+                        className="flex size-[min(2.75rem,17vw)] items-center justify-center rounded-xl border border-border text-foreground/80 transition-colors active:scale-95 disabled:opacity-40"
                       >
                         <Plus className="size-4" />
                       </button>
@@ -1431,13 +1433,13 @@ function FluxoDaDevolucao({
         )}
       </div>
 
-      <div className="flex shrink-0 gap-2 border-t border-border/50 bg-background px-5 pb-[calc(0.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] pt-3">
+      <div className="flex shrink-0 flex-wrap gap-2 border-t border-border/50 bg-background px-5 pb-[calc(0.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] pt-3">
         {passo > 1 && (
           <button
             type="button"
             onClick={voltar}
             disabled={enviando}
-            className="flex h-12 items-center justify-center gap-1 rounded-2xl border border-border px-4 text-sm font-bold text-foreground/80 transition-all active:scale-95 disabled:opacity-50"
+            className="flex h-[min(3rem,64px)] items-center justify-center gap-1 rounded-2xl border border-border px-[min(1rem,16px)] text-[length:min(0.875rem,5vw)] font-bold leading-[1.43] text-foreground/80 transition-all active:scale-95 disabled:opacity-50"
           >
             <ChevronLeft className="size-4" />
             Voltar
@@ -1450,7 +1452,7 @@ function FluxoDaDevolucao({
             disabled={Boolean(
               elegibilidadeDesatualizada || bloqueioDaDevolucao,
             )}
-            className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98]"
+            className="flex h-[min(3rem,64px)] flex-1 items-center justify-center rounded-2xl bg-primary text-[length:min(0.875rem,5vw)] font-bold leading-[1.43] text-primary-foreground transition-all active:scale-[0.98]"
           >
             Continuar
           </button>
@@ -1468,7 +1470,7 @@ function FluxoDaDevolucao({
                   bloqueioDaResolucao,
               )
             }
-            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-bold text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
+            className="flex h-[min(3rem,64px)] flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-[length:min(0.875rem,5vw)] font-bold leading-[1.43] text-primary-foreground transition-all active:scale-[0.98] disabled:opacity-60"
           >
             {(enviando || preparando > 0) && (
               <Loader2 className="size-4 animate-spin" />
@@ -1523,13 +1525,15 @@ function Prazos({
       {linhas.map((linha) => (
         <li
           key={linha.rotulo}
-          className="flex items-center justify-between gap-3 text-xs"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs"
         >
-          <span className="text-foreground/70">{linha.rotulo}</span>{" "}
+          <span className="min-w-min flex-1 text-foreground/70">
+            {linha.rotulo}
+          </span>{" "}
           <time
             dateTime={linha.ate}
             className={cn(
-              "shrink-0 font-bold tabular-nums",
+              "ml-auto font-bold tabular-nums",
               linha.aberta
                 ? "text-emerald-700 dark:text-emerald-400"
                 : "text-muted-foreground line-through",

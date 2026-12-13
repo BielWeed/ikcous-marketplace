@@ -1199,7 +1199,7 @@ export const ProductCard = memo(function ProductCard({
           card inteligente. */}
           <div
             data-vitrine-compra=""
-            className="flex flex-1 flex-col gap-0.5 p-2.5 pt-1"
+            className="flex flex-1 flex-col gap-0.5 p-2.5 px-[min(0.625rem,10px)] pt-1"
           >
             {/* Os preços atuais têm o mesmo peso. Sem o preço antigo e o
                 desconto, centraliza o valor no espaço livre sem deslocar o
@@ -1255,7 +1255,7 @@ export const ProductCard = memo(function ProductCard({
                 <span
                   data-vitrine-preco={promocional ? "promocional" : "normal"}
                   className={cn(
-                    "whitespace-nowrap font-black tracking-tight text-[length:clamp(0.875rem,14cqi,1.25rem)] leading-tight",
+                    "whitespace-nowrap font-black tracking-tight text-[length:min(14cqi,1.25rem)] leading-tight",
                     promocional
                       ? CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO
                       : "text-slate-900 dark:text-foreground dark:group-hover:text-slate-900",

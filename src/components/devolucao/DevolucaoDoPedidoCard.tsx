@@ -154,7 +154,7 @@ function useStatusDoReembolso(refundId: string | null): string | null {
 
 interface DevolucaoDoPedidoCardProps {
   readonly atual: DevolucaoDetalhe;
-  /** Devoluções anteriores do mesmo pedido (mais recente primeiro). */
+  /** As outras devoluções do mesmo pedido (mais recente primeiro). */
   readonly anteriores: readonly ResumoDevolucao[];
   /**
    * Endereço de devolução de HOJE (política atual, ou o da loja quando a

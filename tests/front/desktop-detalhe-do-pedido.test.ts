@@ -235,8 +235,11 @@ describe("detalhe do pedido no computador — P10", () => {
     // no preço unitário. Total 163 -> 164; nenhuma outra classe antiga mudou.
     // + linha do tempo do cartão de topo (02/12/2026): entra 1 className novo, "sr-only",
     // com o estado de cada etapa para leitor de tela. Total 164 -> 165; nenhuma outra mudou.
+    // + letra grande (13/12/2026): rastreio e cabeçalho da avaliação passam a
+    // quebrar linha (7 literais trocados, com tetos que a 100% dão o mesmo
+    // tamanho). Total segue 165; nenhuma outra classe mudou.
     expect(
       createHash("sha256").update(JSON.stringify(classes)).digest("hex"),
-    ).toBe("1b4b0605f058bad6f797660000ba94d3eef042755b17795a46aac6924e0b80fc");
+    ).toBe("8c774014f7c40cf1e678072bb33c3fea4c7a0c0a6114164f02d567a469640f83");
   });
 });

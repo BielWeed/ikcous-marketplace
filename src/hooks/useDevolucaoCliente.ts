@@ -8,6 +8,7 @@ import {
   TAMANHO_MAXIMO_DA_FOTO,
   TIPOS_DE_FOTO,
   caminhoDaFoto,
+  foiDesfeitaPelaLoja,
   lerDevolucaoDetalhe,
   lerDevolucoesDoPedido,
   lerElegibilidade,
@@ -53,7 +54,10 @@ export interface DevolucaoDoCliente {
   elegibilidadeDesatualizada: "conferindo" | "falha" | null;
   /** `devolucoes_do_pedido` — mais recente primeiro. */
   devolucoes: ResumoDevolucao[];
-  /** A ficha completa da devolução mais recente (instruções, trilha). */
+  /**
+   * A ficha completa da devolução principal (instruções, trilha): a mais
+   * recente que a loja não desfez; só há desfeitas, a mais recente delas.
+   */
   atual: DevolucaoDetalhe | null;
   carregando: boolean;
   /** A última leitura falhou (rede, RPC ou forma inesperada). */
@@ -202,22 +206,51 @@ export function useDevolucaoCliente(
               : lerDevolucoesDoPedido(resposta.data);
             if (!lista) throw new Error();
 
-            let detalhe: DevolucaoDetalhe | null = null;
-            if (lista.length > 0) {
+            if (lista.length === 0) return { lista, detalhe: null };
+
+            const lerFicha = async (id: string) => {
               const resposta = await supabase.rpc("devolucao_detalhe", {
-                p_id: lista[0].id,
+                p_id: id,
               });
-              detalhe = resposta.error
+              const ficha = resposta.error
                 ? null
                 : lerDevolucaoDetalhe(resposta.data);
-              if (!detalhe) throw new Error();
-            }
+              if (!ficha) throw new Error();
+              return ficha;
+            };
+            const maisRecente = await lerFicha(lista[0].id);
             const anteriores = await marcarDesfeitasPelaLoja(
               lista.slice(1),
               (ids) =>
                 supabase.rpc("devolucoes_desfeitas_pela_loja", { p_ids: ids }),
             );
-            return { lista: [...lista.slice(0, 1), ...anteriores], detalhe };
+            if (!foiDesfeitaPelaLoja(maisRecente)) {
+              return {
+                lista: [lista[0], ...anteriores],
+                detalhe: maisRecente,
+              };
+            }
+
+            // "Registrei errado" no topo da lista: a devolução do pedido é a
+            // mais recente que a loja NÃO desfez. A ficha confere de novo pelo
+            // ator do evento, que vale mesmo quando a marca não respondeu.
+            let detalhe = maisRecente;
+            const desfeitas = new Set([lista[0].id]);
+            for (const linha of anteriores) {
+              if (linha.desfeita_pela_loja) continue;
+              const ficha = await lerFicha(linha.id);
+              if (!foiDesfeitaPelaLoja(ficha)) {
+                detalhe = ficha;
+                break;
+              }
+              desfeitas.add(linha.id);
+            }
+            return {
+              lista: [lista[0], ...anteriores].map((l) =>
+                desfeitas.has(l.id) ? { ...l, desfeita_pela_loja: true } : l,
+              ),
+              detalhe,
+            };
           })(),
           PRAZO_DA_LEITURA_MS,
         );
