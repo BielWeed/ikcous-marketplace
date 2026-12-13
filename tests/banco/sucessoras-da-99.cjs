@@ -28,6 +28,12 @@
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  desfazerADevolucaoSemDonoNaTransacao,
+  reaplicarADevolucaoSemDonoNaTransacao,
+} = require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs");
+
+const DESFEITO_SEM_DONO = new WeakMap();
 
 const DIR_MIGRATIONS = path.join(
   __dirname,
@@ -448,6 +454,10 @@ async function devolverAoEstadoAnteriorAoCustoDoDia(c) {
  */
 async function desfazerSucessorasDa99(c) {
   conferirLista();
+  // A 20261715/1716 não redefinem nenhum dos 42, mas acrescentam devolucoes.origem (o pré-voo da 1404, na lista, recusa coluna que
+  // não conhece) e sucedem a solicitar_devolucao e os avisos: saem ANTES; reaplicarSucessorasDa99 as põe de volta por último.
+  const desfeito = await desfazerADevolucaoSemDonoNaTransacao(c);
+  if (desfeito.semDono || desfeito.loja) DESFEITO_SEM_DONO.set(c, desfeito);
   // Reenvio não redefine uma das 42, mas é sucessor do rastreio da 1410.
   // O helper desfaz também o vencimento de visitante (1681), sucessor do reenvio.
   await require("./rotulo-historico-posterior.cjs").desfazerReenvioNaTransacao(
@@ -534,6 +544,12 @@ async function reaplicarSucessorasDa99(c) {
   await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
     c,
   );
+  // E as duas da devolução sem dono / registrada pela loja, por último (estado da árvore).
+  const semDono = DESFEITO_SEM_DONO.get(c);
+  if (semDono) {
+    DESFEITO_SEM_DONO.delete(c);
+    await reaplicarADevolucaoSemDonoNaTransacao(c, semDono);
+  }
 }
 
 module.exports = {

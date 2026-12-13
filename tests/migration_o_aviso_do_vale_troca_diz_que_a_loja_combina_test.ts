@@ -73,9 +73,11 @@ Deno.test("3645: a ultima migration que definiu a funcao e' a 20261241000000; o 
       ),
     )
     .sort();
-  assert.deepEqual(definem.slice(-2), [
+  // A 20261715000000 (devolucao sem dono nao avisa ninguem) e' a UNICA sucessora desta.
+  assert.deepEqual(definem.slice(-3), [
     "20261241000000_o_reembolso_em_duvida_prende_o_saldo.sql",
     nome,
+    "20261715000000_a_devolucao_aguenta_nao_ter_dono.sql",
   ]);
   assert.equal(md5(corpo(sql1241)), H_ANTES);
   assert.equal(corpo(rb), corpo(sql1241));

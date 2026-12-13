@@ -373,6 +373,8 @@ async function conferirEstados(texto: string) {
     "DevolucaoDoPedidoAdminCard",
     "EstornoCard",
     "OrderDeliveryCard",
+    // Depois da entrega: não separa o par pagamento | entrega.
+    "RegistrarDevolucaoNaLoja",
     "OrderItemsCard",
     "section",
   ]);
@@ -409,6 +411,7 @@ async function conferirEstados(texto: string) {
     devolucao?: string;
     estorno?: string;
     metades: boolean;
+    botaoDeDevolucao?: boolean;
   }[] = [
     { nome: "sem pagamento e sem endereço", metades: true },
     { nome: "cancelado", pedido: { status: "cancelled" }, metades: true },
@@ -433,6 +436,13 @@ async function conferirEstados(texto: string) {
       nome: "entregue sem devolução",
       pedido: { status: "delivered" },
       metades: true,
+    },
+    {
+      // O botão de registrar não pode separar pagamento e entrega.
+      nome: "entregue e pago na mão",
+      pedido: { status: "delivered", paymentStatus: "recebido_na_entrega" },
+      metades: true,
+      botaoDeDevolucao: true,
     },
     {
       nome: "devolução carregando",
@@ -514,6 +524,12 @@ async function conferirEstados(texto: string) {
       expect(
         grade.querySelector(':scope > [data-testid="bloco-itens"]'),
       ).not.toBeNull();
+      expect(
+        [...grade.querySelectorAll(":scope > button")].some(
+          (b) => b.textContent === "Registrar devolução",
+        ),
+        cenario.nome,
+      ).toBe(cenario.botaoDeDevolucao ?? false);
       // Os nós e atributos são dos componentes REAIS, nunca fabricados no teste.
       conferirDistribuicao(grade, tokens, cenario.metades, cenario.nome);
     } finally {

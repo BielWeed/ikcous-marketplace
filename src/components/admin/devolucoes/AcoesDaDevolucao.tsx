@@ -1064,7 +1064,7 @@ export function AcoesDaDevolucao({
                     ))}
                   </div>
                   <p className="mt-1.5 text-[11px] text-zinc-500">
-                    O cliente pediu:{" "}
+                    Escolhido na abertura:{" "}
                     {rotuloResolucao(detalhe.resolucao_desejada)}
                   </p>
                   {resolucao === "vale" && (
@@ -1211,7 +1211,8 @@ export function AcoesDaDevolucao({
               <div className="space-y-3">
                 <div>
                   <label htmlFor="devolucao-reprovar" className={ROTULO}>
-                    Por que o produto não foi aceito (o cliente vê)
+                    Por que o produto não foi aceito (o cliente com conta vê no
+                    app)
                   </label>
                   <LocalBufferedTextarea
                     id="devolucao-reprovar"

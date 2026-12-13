@@ -1171,6 +1171,14 @@
       "porque": "Somente admin atual vê quais pedidos da tela têm desistência, sem contato nem motivo."
     },
     {
+      "funcao": "public.admin_devolucao_registrar_na_loja(p_order_id uuid, p_itens jsonb, p_motivo text, p_detalhe text, p_resolucao text)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual registra a devolução de um pedido pago direto à loja; pedido do Mercado Pago é recusado."
+    },
+    {
       "funcao": "public.nivel_do_banco()",
       "executa": ["anon", "authenticated"],
       "tipo": "leitura",

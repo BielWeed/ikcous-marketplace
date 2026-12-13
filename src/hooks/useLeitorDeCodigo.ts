@@ -62,6 +62,9 @@ export interface ErroDoLeitor {
 export interface OpcoesDoLeitorDeCodigo {
   /** A tela liga/desliga; `false` solta a câmera. */
   readonly ativo: boolean;
+  /** Muda a cada venda nova: o último código lido é esquecido, e a peça que
+   * ficou no quadro vale de novo. */
+  readonly vendaNova?: number;
   /** Padrão `"continuo"`. */
   readonly modo?: "continuo" | "unico";
   readonly aoLer: (leitura: Leitura) => void;
@@ -160,7 +163,7 @@ function origemDoErroDeCamera(erroBruto: unknown): OrigemDoErroDoLeitor {
 export function useLeitorDeCodigo(
   opcoes: OpcoesDoLeitorDeCodigo,
 ): LeitorDeCodigoEmUso {
-  const { ativo, lerTeclado = true } = opcoes;
+  const { ativo, lerTeclado = true, vendaNova } = opcoes;
 
   // Sempre a versão mais recente, sem entrar na lista de dependências do
   // efeito da câmera. Sincronizado num efeito SEM lista de dependências
@@ -199,6 +202,9 @@ export function useLeitorDeCodigo(
   const [debounce] = useState<DebounceDeLeitura>(() =>
     criarDebounceDeLeitura(),
   );
+  useEffect(() => {
+    debounce.esquecer();
+  }, [debounce, vendaNova]);
   const [feedback] = useState<FeedbackDoLeitor | null>(() =>
     opcoes.feedback === null
       ? null

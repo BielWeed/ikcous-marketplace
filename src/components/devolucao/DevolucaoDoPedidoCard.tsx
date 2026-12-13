@@ -607,7 +607,7 @@ export function DevolucaoDoPedidoCard({
         )}
         <div className="flex justify-between gap-3">
           <dt className="text-zinc-600">
-            {atual.resolucao_final ? "Resolvido com" : "Você pediu"}
+            {atual.resolucao_final ? "Resolvido com" : "Como resolver"}
           </dt>
           <dd className="text-right font-semibold text-zinc-900">
             {rotuloResolucao(resolucao)}

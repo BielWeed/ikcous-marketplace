@@ -789,6 +789,7 @@ export type Database = {
           motivo: string;
           observacao_inspecao: string | null;
           order_id: string;
+          origem: string;
           origem_saida: string | null;
           politica: Json;
           postada_em: string | null;
@@ -803,7 +804,7 @@ export type Database = {
           status: string;
           tipo: string;
           updated_at: string;
-          user_id: string;
+          user_id: string | null;
           valor_frete_ida: number;
           valor_itens: number;
           valor_reembolso: number | null;
@@ -827,6 +828,7 @@ export type Database = {
           modalidade: string;
           motivo: string;
           observacao_inspecao?: string | null;
+          origem?: string;
           origem_saida?: string | null;
           order_id: string;
           politica: Json;
@@ -842,7 +844,7 @@ export type Database = {
           status?: string;
           tipo: string;
           updated_at?: string;
-          user_id: string;
+          user_id?: string | null;
           valor_frete_ida?: number;
           valor_itens: number;
           valor_reembolso?: number | null;
@@ -866,6 +868,7 @@ export type Database = {
           modalidade?: string;
           motivo?: string;
           observacao_inspecao?: string | null;
+          origem?: string;
           origem_saida?: string | null;
           order_id?: string;
           politica?: Json;
@@ -881,7 +884,7 @@ export type Database = {
           status?: string;
           tipo?: string;
           updated_at?: string;
-          user_id?: string;
+          user_id?: string | null;
           valor_frete_ida?: number;
           valor_itens?: number;
           valor_reembolso?: number | null;
@@ -3539,6 +3542,16 @@ export type Database = {
           p_evento: string;
           p_id: string;
           p_nota?: string | null;
+        };
+        Returns: Json;
+      };
+      admin_devolucao_registrar_na_loja: {
+        Args: {
+          p_detalhe: string | null;
+          p_itens: Json;
+          p_motivo: string;
+          p_order_id: string;
+          p_resolucao: string;
         };
         Returns: Json;
       };

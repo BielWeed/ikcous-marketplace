@@ -21,7 +21,8 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'solicitar_devolucao: corpo exato (md5)', '2419b89c75e56b081d99c5ed943a8aef', COALESCE((SELECT h FROM fn), 'AUSENTE')
+  -- A 20261716000000 move o corpo para devolucao__abrir (a mesma conta) e a chamada vale como o desta (268a confere os dois).
+  SELECT 'solicitar_devolucao: corpo exato (md5)', '2419b89c75e56b081d99c5ed943a8aef', COALESCE((SELECT CASE WHEN h = '5d2bf472c263e66721da6d1078a26899' THEN '2419b89c75e56b081d99c5ed943a8aef' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'solicitar_devolucao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, uma so)', 'sim',
     CASE WHEN (SELECT atributos FROM fn) THEN 'sim' ELSE 'nao' END

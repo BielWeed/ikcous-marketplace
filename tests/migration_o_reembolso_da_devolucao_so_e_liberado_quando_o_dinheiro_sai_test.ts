@@ -392,6 +392,9 @@ Deno.test("so a 20261175000000, esta migration, a sucessora 20261241000000 e a 2
       `rollback-manual-${SUCESSORA}`,
       SUCESSORA_DA_SUCESSORA,
       `rollback-manual-${SUCESSORA_DA_SUCESSORA}`,
+      // 20261715000000: so a guarda de devolucao sem dono (o rollback dela traz o corpo da 20261645000000).
+      "20261715000000_a_devolucao_aguenta_nao_ter_dono.sql",
+      "rollback-manual-20261715000000_a_devolucao_aguenta_nao_ter_dono.sql",
     ].sort(),
   );
   // e o rollback da sucessora devolve o corpo DESTA (o mesmo md5 que a conferencia daqui declara)

@@ -6,6 +6,7 @@ import {
 } from "@/components/admin/orders/ConfirmarRecebimento";
 import { DesfazerRecebimento } from "@/components/admin/orders/DesfazerRecebimento";
 import { EnviarAoMototaxi } from "@/components/admin/orders/EnviarAoMototaxi";
+import { RegistrarDevolucaoNaLoja } from "@/components/admin/orders/RegistrarDevolucaoSheet";
 import {
   AVISO_DE_RESERVA_AO_AVANCAR_PIX,
   aguardaPixOnline,
@@ -3522,6 +3523,18 @@ export const OrderDetail = memo(function OrderDetail({
           onCopyAddress={handleCopyAddress}
           onWhatsAppDirect={handleWhatsAppDirect}
           whatsappUrl={whatsappUrl}
+        />
+        {/* A lojista registra a devolução do que foi pago na mão. Fica DEPOIS
+            da entrega: entre ela e o pagamento, desfazia o lado a lado dos dois
+            no computador. */}
+        <RegistrarDevolucaoNaLoja
+          key={`registrar-devolucao-${order.id}`}
+          order={order}
+          devolucoes={leituraDeDevolucoes.devolucoes}
+          recarregarDevolucoes={leituraDeDevolucoes.recarregar}
+          isOffline={isOffline}
+          active={active}
+          variacoes={variacoesEmDia}
         />
         <OrderItemsCard
           order={order}

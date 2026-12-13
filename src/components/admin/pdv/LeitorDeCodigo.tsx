@@ -22,6 +22,8 @@ export interface PropsDoLeitorDeCodigo {
   readonly lerTeclado?: boolean;
   readonly modo?: "continuo" | "unico";
   readonly aoLer: (leitura: Leitura) => void;
+  /** Muda a cada venda nova: o leitor esquece o último código lido. */
+  readonly vendaNova?: number;
   readonly aoFechar?: () => void;
   readonly titulo?: string;
   readonly dica?: string;
@@ -36,6 +38,7 @@ export function LeitorDeCodigo({
   lerTeclado = aberto,
   modo,
   aoLer,
+  vendaNova,
   aoFechar,
   titulo = "Ler código de barras",
   dica = "Aponte a câmera para o código de barras do produto",
@@ -57,7 +60,13 @@ export function LeitorDeCodigo({
     refDoVideo,
     tentarDeNovo,
     lerCodigoDigitado,
-  } = useLeitorDeCodigo({ ativo: aberto, modo, aoLer, lerTeclado });
+  } = useLeitorDeCodigo({
+    ativo: aberto,
+    modo,
+    aoLer,
+    lerTeclado,
+    vendaNova,
+  });
 
   if (!aberto && !entradaManual) {
     return null;

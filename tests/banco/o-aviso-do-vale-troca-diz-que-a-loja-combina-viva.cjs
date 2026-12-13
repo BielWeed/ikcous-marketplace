@@ -504,6 +504,10 @@ async function main() {
   await C.connect();
   const falhas = [];
   try {
+    // A 20261715000000 sucede os dois avisos que esta prova mede: no clone, ela (e a 1716, antes) sai pelo rollback-manual.
+    await require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs").desfazerADevolucaoSemDonoNaTransacao(
+      C,
+    );
     for (const { nome, corpo } of PROVAS) {
       try {
         await corpo();

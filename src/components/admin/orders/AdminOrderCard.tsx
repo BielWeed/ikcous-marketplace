@@ -48,6 +48,7 @@ import {
 } from "@/lib/anulacao-do-balcao";
 import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { DesistenciaNoPedido } from "@/lib/desistencias-do-painel";
+import { podeRegistrarDevolucaoNaLoja } from "@/lib/devolucao-na-loja";
 import {
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
@@ -128,6 +129,22 @@ interface AdminOrderCardProps {
   /** Desistência localizada neste pedido (a conferir ou já conferida). */
   readonly desistencia?: DesistenciaNoPedido;
   readonly onAbrirDesistencia?: (desistencia: DesistenciaNoPedido) => void;
+}
+
+// "Anular venda" só existe para venda do balcão: para pedido online entregue a
+// frase mandaria para uma ação que nunca estará disponível. "Registrar
+// devolução" só é citado quando o botão existe na ficha.
+function motivoDeNaoCancelarEntregue(order: Order): string {
+  if (order.canal !== "presencial") return "Pedido finalizado não se cancela.";
+  const registraNaFicha = podeRegistrarDevolucaoNaLoja({
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    paymentMethod: order.paymentMethod,
+    gatewayPaymentId: order.gatewayPaymentId,
+  });
+  return registraNaFicha
+    ? "Venda finalizada: no mesmo dia, use Anular venda. Depois, se a peça voltou, abra a ficha e toque em Registrar devolução."
+    : "Venda finalizada: use Anular venda quando disponível.";
 }
 
 const FOCO =
@@ -1007,12 +1024,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                   label: "Cancelar pedido",
                   motivo: !podeCancelar
                     ? order.status === "delivered"
-                      ? // "Anular venda" só existe para venda do balcão: para
-                        // pedido online entregue a frase mandaria para uma
-                        // ação que nunca estará disponível.
-                        order.canal === "presencial"
-                        ? "Venda finalizada: use Anular venda quando disponível."
-                        : "Pedido finalizado não se cancela."
+                      ? motivoDeNaoCancelarEntregue(order)
                       : "Indisponível: pedido cancelado."
                     : isOffline
                       ? "Indisponível: sem conexão."

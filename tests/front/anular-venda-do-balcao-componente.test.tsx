@@ -312,7 +312,7 @@ describe("AnularVendaDoBalcao", () => {
     await confirmar();
     const alerta = hospedeiro.querySelector('[role="alert"]');
     expect(alerta?.textContent).toBe(
-      "Só dá para anular no mesmo dia da venda. Esta venda não está na conta de nenhum cliente: o app não abre devolução para ela.",
+      'Só dá para anular no mesmo dia da venda. Depois disso, use "Registrar devolução" na ficha do pedido, dentro do prazo da loja.',
     );
     expect(hospedeiro.querySelector("textarea")).not.toBeNull();
     // o motivo digitado não se perde

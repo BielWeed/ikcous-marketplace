@@ -2812,6 +2812,10 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente",
   "266a-conferir-a-desistencia-continua-visivel-aplicado",
   "266b-antes-a-desistencia-continua-visivel-ausente",
+  "267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado",
+  "267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente",
+  "268a-conferir-a-loja-registra-a-devolucao-aplicado",
+  "268b-antes-a-loja-registra-a-devolucao-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

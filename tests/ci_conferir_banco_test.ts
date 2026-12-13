@@ -18698,6 +18698,9 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
     // 20261714000000: a desistencia sem conta continua visivel no painel (a 266).
     "266a-conferir-a-desistencia-continua-visivel-aplicado",
+    // 20261715000000 e 20261716000000: a devolucao aguenta nao ter dono (a 267) e a loja registra a devolucao (a 268).
+    "267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado",
+    "268a-conferir-a-loja-registra-a-devolucao-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

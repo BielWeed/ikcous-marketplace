@@ -19,8 +19,10 @@ const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
 
 const CLIENTE = "7e7e980a-0000-4000-8000-0000000000a1";
 const OUTRA_CONTA = "7e7e980a-0000-4000-8000-0000000000b1";
+// 20261716000000: o corpo de solicitar_devolucao mora em devolucao__abrir (a porta pública só o chama): o mutante entra nele,
+// e os testes continuam entrando pela porta pública.
 const SIG_DEV =
-  "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])";
+  "public.devolucao__abrir(text,uuid,jsonb,text,text,text,text,text[])";
 const SIG_V24 =
   "public.create_marketplace_order_v24(jsonb,numeric,numeric,text,uuid,text,text,text,text,jsonb,text,text,uuid)";
 const SIG_V23 =
@@ -438,7 +440,7 @@ const GUARDAS = [
     sig: SIG_DEV,
     testar: outraConta,
     marcador: /^OUTRA_CONTA:/,
-    de: "IF NOT FOUND OR v_o.user_id IS DISTINCT FROM v_uid THEN",
+    de: "IF NOT FOUND OR (p_origem IS DISTINCT FROM 'loja' AND v_o.user_id IS DISTINCT FROM v_uid) THEN",
     para: "IF NOT FOUND THEN",
   },
   {

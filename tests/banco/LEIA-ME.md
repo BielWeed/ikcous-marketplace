@@ -1290,3 +1290,15 @@ aplicação.
   e rollback não mudam nenhuma linha. Portão: `266a-conferir-a-desistencia-continua-visivel-aplicado` e
   `266b-antes-a-desistencia-continua-visivel-ausente` (3 linhas cada, só catálogo).
 - **o mesmo para a `20261714000000`**: `DESISTENCIA_VISIVEL` entra em `POSTERIORES_A_97` para ser desfeita antes da 97.
+
+- **`a-devolucao-aguenta-nao-ter-dono-viva.cjs`** (20261715000000; dado de cliente): execute pelo
+  `node tests/banco/rodar-isolado.cjs tests/banco/a-devolucao-aguenta-nao-ter-dono-viva.cjs`. A devolução sem dono (só a
+  registrada pela loja) não grava UMA linha em `notificacoes` em nenhum passo (`usuario_id` NULO seria campanha para toda
+  cliente); com dono os avisos seguem; cliente não lê devolução sem dono; pré-voo, reaplicação, rollback byte a byte (recusa
+  com linha sem dono). Portão: `267a` / `267b` (7 linhas cada, só catálogo).
+- **`a-loja-registra-a-devolucao-viva.cjs`** (20261716000000; dinheiro): execute pelo
+  `node tests/banco/rodar-isolado.cjs tests/banco/a-loja-registra-a-devolucao-viva.cjs`. 200 pedidos gerados: a devolução
+  da cliente grava a mesma coisa antes (corpo da 1698) e depois; a porta da loja grava o mesmo dinheiro; recusa de Mercado
+  Pago, quem pode, prazos, atomicidade, corrida (23505), mutantes e rollback. Portão: `268a` (9 linhas) / `268b` (6 linhas).
+- **o mesmo para a `20261715000000` e a `20261716000000`**: quem desfaz a 1698 ou a 1645/1241/1225 desfaz estas antes, na
+  própria transação (`a-loja-registra-a-devolucao-posterior.cjs`, `a-devolucao-aguenta-nao-ter-dono-posterior.cjs`).

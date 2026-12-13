@@ -62,6 +62,9 @@ WITH alvo(chave, assinatura, lingua, volatilidade, hash_desta) AS (
            THEN t.hash_desta
            WHEN t.chave = 'avisa' AND md5(replace(p.prosrc, chr(13), '')) = '68792e520aa47e6e62330718430d82a8'
            THEN t.hash_desta
+           -- A 20261715000000 só acrescenta a guarda de devolução sem dono ao aviso (267a confere o corpo).
+           WHEN t.chave = 'avisa' AND md5(replace(p.prosrc, chr(13), '')) = '95d891af3a284a60850f7092636c2acf'
+           THEN t.hash_desta
            -- A 20261686000000 só acrescenta a marca da devolução por fora na saída dos 7 dias (239a confere qual).
            WHEN t.chave = 'esperaped' AND md5(replace(p.prosrc, chr(13), '')) = '39eecea38e84fbc3d75a580bdc5217d0'
            THEN t.hash_desta ELSE md5(replace(p.prosrc, chr(13), '')) END AS m,

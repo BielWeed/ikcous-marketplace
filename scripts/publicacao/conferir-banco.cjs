@@ -4371,6 +4371,46 @@ const ROL_DA_264 = [
   "crm_visao: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
 ];
 
+// Lote 267 (20261715000000, a devolucao aguenta nao ter dono) e lote 268 (20261716000000, a loja registra a devolucao do
+// pedido pago na mao). Somente catalogo; rol fechado de 7 linhas (267a/267b), 9 (268a) e 6 (268b).
+const ROL_DA_267A = [
+  "controle: funcoes de public visiveis a este papel",
+  "as duas funcoes de aviso: uma assinatura cada, plpgsql SECURITY DEFINER, search_path=public, sem EXECUTE de PUBLIC, anon nem authenticated",
+  "devolucao__avisar_reembolso: corpo exato (md5), cala quando a devolucao nao tem dono",
+  "devolucao_avisa_o_cliente: corpo exato (md5), cala quando a devolucao nao tem dono",
+  "devolucoes.origem: text NOT NULL, DEFAULT cliente, com os CHECKs de origem e de dono validados",
+  "devolucoes.user_id aceita nulo (venda de balcao sem conta)",
+  "tr_devolucao_avisa_o_cliente: em devolucoes, ligado, chama a funcao",
+];
+const ROL_DA_267B = [
+  "controle: funcoes de public visiveis a este papel",
+  "as duas funcoes de aviso: uma assinatura cada, plpgsql SECURITY DEFINER, search_path=public, sem EXECUTE de PUBLIC, anon nem authenticated",
+  "devolucao__avisar_reembolso: corpo vigente da 20261225000000 (md5)",
+  "devolucao_avisa_o_cliente: corpo vigente da 20261645000000 (md5)",
+  "devolucoes.origem: ausente, ou ja no formato desta migration (text NOT NULL DEFAULT cliente, sobra de rollback)",
+  "devolucoes.user_id e obrigatorio (NOT NULL), como antes",
+  "tr_devolucao_avisa_o_cliente: em devolucoes, ligado, chama a funcao",
+];
+const ROL_DA_268A = [
+  "controle: funcoes de public visiveis a este papel",
+  "admin_devolucao_registrar_na_loja: EXECUTE so de authenticated",
+  "admin_devolucao_registrar_na_loja: corpo exato (md5), so admin atual",
+  "as guardas de aviso sem dono (20261715000000) estao no ar",
+  "devolucao__abrir: corpo exato (md5), a mesma conta para a cliente e para a loja",
+  "devolucao__abrir: ninguem da API executa",
+  "devolucao__abrir: uma so, plpgsql SECURITY INVOKER VOLATILE, retorno jsonb, search_path=public",
+  "solicitar_devolucao: EXECUTE como antes (authenticated e service_role; PUBLIC e anon nao)",
+  "solicitar_devolucao: o corpo e a chamada a devolucao__abrir (md5)",
+];
+const ROL_DA_268B = [
+  "controle: funcoes de public visiveis a este papel",
+  "admin_devolucao_registrar_na_loja: ausente (nenhuma assinatura)",
+  "as portas que a loja usa existem (decidir, registrar, historico, is_admin, is_admin_atual)",
+  "devolucao__abrir: ausente (nenhuma assinatura)",
+  "solicitar_devolucao: EXECUTE como hoje (authenticated e service_role; PUBLIC e anon nao)",
+  "solicitar_devolucao: corpo vigente da 20261698000000 (md5)",
+];
+
 // Lote 266 (20261714000000, a desistencia continua visivel no painel: duas portas de leitura).
 // Somente catalogo; rol fechado de 3 linhas, o mesmo nas duas consultas (266a depois, 266b antes).
 const ROL_DA_266 = [
@@ -4495,6 +4535,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   "265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente": ROL_DA_265B,
   "266a-conferir-a-desistencia-continua-visivel-aplicado": ROL_DA_266,
   "266b-antes-a-desistencia-continua-visivel-ausente": ROL_DA_266,
+  "267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado": ROL_DA_267A,
+  "267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente": ROL_DA_267B,
+  "268a-conferir-a-loja-registra-a-devolucao-aplicado": ROL_DA_268A,
+  "268b-antes-a-loja-registra-a-devolucao-base-vigente": ROL_DA_268B,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
@@ -5711,6 +5755,10 @@ module.exports = {
   ROL_DA_265A,
   ROL_DA_265B,
   ROL_DA_266,
+  ROL_DA_267A,
+  ROL_DA_267B,
+  ROL_DA_268A,
+  ROL_DA_268B,
   ROL_FECHADO_POR_CONSULTA,
   estruturaDoRolFechado,
   FAIXAS_DO_LEDGER_POR_LOJA_EXPLICITA,

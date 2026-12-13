@@ -209,6 +209,9 @@ export interface Order {
   discount: number;
   total: number;
   paymentMethod: PaymentMethod;
+  /** Cobrança do Mercado Pago ligada ao pedido; `null`/ausente = nenhuma
+   * conhecida. */
+  gatewayPaymentId?: string | null;
   /** Forma online efetivamente cobrada; ausente em cache antigo. */
   metodoOnline?: "pix" | "credito" | "debito" | null;
   /** Parcelas do crédito (1..12); null quando não gravadas. */

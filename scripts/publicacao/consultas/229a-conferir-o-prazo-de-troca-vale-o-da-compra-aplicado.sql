@@ -12,6 +12,8 @@ WITH alvo(nome, assinatura, hash, porta_publica, volatilidade, retorno) AS (
   SELECT t.*, p.oid, CASE md5(replace(p.prosrc, chr(13), ''))
            WHEN 'c7909c6b766ba20c6ed681d46072e8c8' THEN '9a86881fe8aebc93e6373e278f2b528b'
            WHEN '2419b89c75e56b081d99c5ed943a8aef' THEN '9a86881fe8aebc93e6373e278f2b528b'
+           -- A 20261716000000: o corpo foi para devolucao__abrir; a chamada vale como ele (268a).
+           WHEN '5d2bf472c263e66721da6d1078a26899' THEN '9a86881fe8aebc93e6373e278f2b528b'
            WHEN 'cf1279acf3354bfa8019d1bfbbc3547c' THEN 'e2cc9517f780b372243ccefe4474ed79'
            ELSE md5(replace(p.prosrc, chr(13), '')) END AS vivo_md5,
     (p.proconfig = ARRAY[CASE WHEN t.porta_publica THEN 'search_path=public' ELSE 'search_path=""' END]::text[]

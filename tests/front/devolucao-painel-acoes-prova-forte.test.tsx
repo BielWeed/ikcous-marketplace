@@ -330,6 +330,24 @@ describe("Resolução inicial da conclusão", () => {
   });
 });
 
+describe("Frases que também valem para a devolução registrada pela loja", () => {
+  it("a resolução escolhida não é atribuída à cliente", async () => {
+    await abrirConclusao(detalheDe({ resolucao_desejada: "vale" }));
+    expect(document.body.textContent).toContain(
+      "Escolhido na abertura: Vale-troca",
+    );
+    expect(document.body.textContent).not.toContain("O cliente pediu");
+  });
+
+  it("o motivo da reprovação diz que só quem tem conta o vê no app", async () => {
+    await renderizar(detalheDe({ status: "recebida" }));
+    await clicar(botao("Reprovar"));
+    expect(document.body.textContent).toContain(
+      "Por que o produto não foi aceito (o cliente com conta vê no app)",
+    );
+  });
+});
+
 describe("Pergunta antes de devolver dinheiro", () => {
   it("pedido pago fora do app: a folha exibe o valor e só conclui após escolher a origem", async () => {
     await abrirConclusao(

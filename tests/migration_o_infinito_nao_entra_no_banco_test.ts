@@ -342,6 +342,15 @@ const SUCESSORAS = [
     versao: "20261714000000",
     consulta: "266a-conferir-a-desistencia-continua-visivel-aplicado",
   },
+  // 20261715000000 e 20261716000000: a devolucao aguenta nao ter dono e a loja registra a devolucao.
+  {
+    versao: "20261715000000",
+    consulta: "267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado",
+  },
+  {
+    versao: "20261716000000",
+    consulta: "268a-conferir-a-loja-registra-a-devolucao-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

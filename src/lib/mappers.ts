@@ -377,6 +377,7 @@ export function mapOrderFromDB(
     paymentMethod: (row.payment_method as PaymentMethod) || "cash",
     metodoOnline: (row.metodo_online as Order["metodoOnline"]) ?? null,
     parcelas: row.parcelas ?? null,
+    gatewayPaymentId: row.gateway_payment_id ?? null,
     // Fiel à coluna: `null` continua `null`, não vira "sem_cobranca" aqui.
     // Quem traduz é o PaymentStatusBadge (src/components/admin/orders/OrderStatusBadge.tsx).
     paymentStatus: row.payment_status as PaymentStatus | null,

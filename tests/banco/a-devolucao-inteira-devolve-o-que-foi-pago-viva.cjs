@@ -43,6 +43,9 @@ const {
   lerDatabaseUrlEfemera,
   anexarAoSummary,
 } = require("./efemero.cjs");
+const {
+  desfazerALojaRegistraADevolucaoNaTransacao,
+} = require("./a-loja-registra-a-devolucao-posterior.cjs");
 
 const ARQUIVO = "20261698000000_a_devolucao_inteira_devolve_o_que_foi_pago.sql";
 const ARQUIVO_ANTERIOR =
@@ -979,6 +982,8 @@ async function main() {
 
   const linhas = [];
   try {
+    // A 20261716000000 moveu o corpo para devolucao__abrir: esta prova mede a 1698 (a conta, que a 1716 só reaproveita).
+    await desfazerALojaRegistraADevolucaoNaTransacao(c);
     await semear(c);
     for (const { nome, corpo } of PROVAS) {
       try {

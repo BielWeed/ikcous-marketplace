@@ -99,6 +99,56 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261715000000: a devolucao sem dono nao grava aviso (usuario_id NULO seria campanha para toda cliente). Corpos exatos
+  // (md5) e a coluna sao da consulta 267a.
+  "20261715000000_a_devolucao_aguenta_nao_ter_dono.sql": [
+    {
+      funcao: "devolucao_avisa_o_cliente",
+      esperado: [
+        { texto: "IF NEW.user_id IS NULL THEN", vezes: 1 },
+        {
+          texto: "IF NEW.origem = 'loja' AND NEW.status = 'aprovada' THEN",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "devolucao__avisar_reembolso",
+      esperado: [{ texto: "IF v_d.user_id IS NULL THEN", vezes: 1 }],
+    },
+  ],
+  // 20261716000000: a loja registra a devolucao do pedido pago na mao. Corpo, atributos e ACL sao da consulta 268a; o
+  // comportamento (o dinheiro da cliente nao muda), da prova viva.
+  "20261716000000_a_loja_registra_a_devolucao_do_pedido_pago_na_mao.sql": [
+    {
+      funcao: "devolucao__abrir",
+      esperado: [
+        {
+          texto:
+            "IF p_origem = 'loja' AND (v_o.payment_method = 'online' OR v_o.gateway_payment_id IS NOT NULL) THEN",
+          vezes: 1,
+        },
+        {
+          texto: "IF public.is_admin_atual() IS DISTINCT FROM true THEN",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [{ texto: "public.devolucao__abrir('cliente'", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_registrar_na_loja",
+      esperado: [
+        {
+          texto: "IF public.is_admin_atual() IS DISTINCT FROM true THEN",
+          vezes: 1,
+        },
+        { texto: "public.devolucao__abrir('loja'", vezes: 1 },
+      ],
+    },
+  ],
   // 20261714000000: duas portas SO DE LEITURA da desistencia sem conta (conferidas, paginadas; e a localizada em cada pedido
   // da tela). Corpo exato (md5), atributos e ACL sao da consulta 266a; o comportamento, da prova viva.
   "20261714000000_a_desistencia_continua_visivel_no_painel.sql": [

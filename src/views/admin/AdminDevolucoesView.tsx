@@ -529,7 +529,9 @@ export function AdminDevolucoesView({
                       )}
                     >
                       Quando um cliente pedir para devolver ou trocar um produto
-                      entregue, o pedido aparece aqui e no sino.
+                      entregue, o pedido aparece aqui e no sino. As devoluções
+                      que você registrar na ficha do pedido também aparecem
+                      aqui.
                     </p>
                     {status && (
                       <button
