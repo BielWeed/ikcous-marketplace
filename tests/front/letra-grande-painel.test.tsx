@@ -128,6 +128,8 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
   // O jsdom não mede: 1rem (a sonda da letra) e a barra vêm daqui.
   let umRem = 16;
   let alturaDaBarra = 76;
+  // Solta a barra é mais larga, e por isso mais baixa, que no pé.
+  let alturaSolta: number | null = null;
   let destino: HTMLDivElement;
   const alturaOriginal = window.innerHeight;
   const telaCom = (altura: number) =>
@@ -139,18 +141,27 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
   beforeEach(() => {
     umRem = 16;
     alturaDaBarra = 76;
+    alturaSolta = null;
     telaCom(640);
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,
       get(this: HTMLElement) {
-        return this.classList.contains("admin-acoes-da-barra")
-          ? alturaDaBarra
-          : umRem;
+        if (!this.classList.contains("admin-acoes-da-barra")) return umRem;
+        // Pílula de 278 px: no pé a barra tem 258; solta, 340.
+        const largura = this.style.width
+          ? Number.parseFloat(this.style.width)
+          : this.parentElement === destino
+            ? 258
+            : 340;
+        return largura > 258 ? (alturaSolta ?? alturaDaBarra) : alturaDaBarra;
       },
     });
     destino = document.createElement("div");
     destino.className = "admin-prateleira";
-    document.body.appendChild(destino);
+    const pilula = document.createElement("div");
+    Object.defineProperty(pilula, "clientWidth", { value: 278 });
+    pilula.appendChild(destino);
+    document.body.appendChild(pilula);
   });
   afterEach(() => {
     Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
@@ -159,9 +170,12 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
 
   async function naBarra(
     props: { ativa?: boolean; fixaEmTelaBaixa?: boolean } = {},
+    aviso: ReactNode = null,
+    tecladoAberto = false,
   ) {
     const barra = {
-      destino,
+      // Com o teclado aberto a pílula some e não há prateleira.
+      destino: tecladoAberto ? null : destino,
       receberPrateleira: () => {},
       larga: false,
       altura: 0,
@@ -169,6 +183,7 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
     await montar(
       <ContextoDaBarra.Provider value={barra}>
         <AcaoDaBarra aria-label="Ações do produto" {...props}>
+          {aviso}
           <input />
           <button type="button">Salvar</button>
         </AcaoDaBarra>
@@ -239,6 +254,83 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
     expect(grupo().parentElement).toBe(destino);
   });
 
+  it("no limite decide pela altura no pé, e não fica indo e voltando", async () => {
+    umRem = 25.6; // letra a 160%
+    telaCom(791); // 40% = 316 px
+    alturaDaBarra = 319;
+    alturaSolta = 250;
+    await naBarra();
+    const lugares = [solta()];
+    for (let i = 0; i < 4; i++) {
+      await girarPara(791);
+      lugares.push(solta());
+    }
+    expect(lugares).toEqual([true, true, true, true, true]);
+    expect(grupo().style.width).toBe("");
+    // O aviso saiu: no pé ela cabe de novo.
+    alturaDaBarra = 150;
+    alturaSolta = 120;
+    await girarPara(791);
+    expect(grupo().parentElement).toBe(destino);
+  });
+
+  describe("aviso urgente numa barra solta", () => {
+    const AVISO = <p role="alert">Nada foi salvo.</p>;
+    const original = Element.prototype.scrollIntoView;
+    const rolar = vi.fn();
+    beforeEach(() => {
+      rolar.mockClear();
+      Element.prototype.scrollIntoView = rolar;
+      umRem = 32;
+    });
+    afterEach(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+
+    it("o aviso cresce a barra, ela solta e é rolada para a vista", async () => {
+      alturaDaBarra = 150;
+      await naBarra();
+      alturaDaBarra = 300;
+      await naBarra({}, AVISO);
+      await girarPara(640); // o que o ResizeObserver faz no aparelho
+      expect(solta()).toBe(true);
+      expect(rolar).toHaveBeenCalledTimes(1);
+      expect(rolar).toHaveBeenCalledWith({ block: "nearest" });
+      expect(rolar.mock.contexts[0]).toBe(grupo());
+      // Redesenhar com o mesmo aviso não puxa a tela de novo.
+      await naBarra({}, AVISO);
+      expect(rolar).toHaveBeenCalledTimes(1);
+    });
+
+    it("barra já solta: o aviso que chega também é rolado para a vista", async () => {
+      alturaDaBarra = 300;
+      await naBarra();
+      expect(rolar).not.toHaveBeenCalled(); // soltar sem aviso não mexe
+      await naBarra({}, AVISO);
+      expect(rolar).toHaveBeenCalledTimes(1);
+    });
+
+    it("fechar o teclado não puxa a tela de volta para o aviso já visto", async () => {
+      alturaDaBarra = 300;
+      await naBarra({}, AVISO);
+      expect(rolar).toHaveBeenCalledTimes(1);
+      await naBarra({}, AVISO, true);
+      await naBarra({}, AVISO);
+      expect(solta()).toBe(true);
+      expect(rolar).toHaveBeenCalledTimes(1);
+      // Aviso que saiu e voltou é novo.
+      await naBarra({});
+      await naBarra({}, AVISO);
+      expect(rolar).toHaveBeenCalledTimes(2);
+    });
+
+    it("barra fixa com aviso está à vista: não rola", async () => {
+      alturaDaBarra = 150;
+      await naBarra({}, AVISO);
+      expect(rolar).not.toHaveBeenCalled();
+    });
+  });
+
   it("tela inativa não deixa barra em lugar nenhum", async () => {
     telaCom(360);
     await naBarra();
@@ -293,6 +385,17 @@ describe("a barra de baixo solta do pé da tela quando toma espaço demais", () 
     // O formulário de produto já reserva no próprio campo (scroll-margin).
     expect(regra("/src/index.css", seletor)).toContain(
       "scroll-padding-bottom: var(--admin-tab-pb, 6.25rem);",
+    );
+  });
+
+  it("no produto, a barra solta é levada à vista entre o título e a navegação", () => {
+    const corpo = regra(
+      "/src/components/admin/products/formulario-produto.css",
+      ".admin-prateleira-solta > .admin-acoes-da-barra:has(> .produto-acoes)",
+    );
+    expect(corpo).toContain("scroll-margin-top: calc(2rem + 32px);");
+    expect(corpo).toContain(
+      "scroll-margin-bottom: var(--admin-tab-pb, 6.25rem);",
     );
   });
 

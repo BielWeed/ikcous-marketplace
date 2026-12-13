@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -57,6 +58,20 @@ export const ContextoDaBarra = createContext<ReturnType<
 const TELA_BAIXA = 420;
 // Com a letra aumentada, a barra acima desta fatia da tela deixa de ser fixa.
 const FATIA_DA_TELA = 0.4;
+// Os 10 px de cada lado da `.admin-prateleira`.
+const RECUO = 20;
+
+/** A altura que a barra teria NO PÉ, esteja onde estiver. Solta ela é mais
+ * larga, logo mais baixa: decidir por essa altura a fazia ir e voltar. */
+function alturaNoPe(grupo: HTMLElement, prateleira: HTMLElement) {
+  const pilula = prateleira.parentElement;
+  if (pilula && grupo.parentElement !== prateleira) {
+    grupo.style.setProperty("width", `${pilula.clientWidth - RECUO}px`);
+  }
+  const altura = grupo.offsetHeight + RECUO;
+  grupo.style.removeProperty("width");
+  return altura;
+}
 
 /** Mede 1rem de verdade: pega a fonte-raiz maior e o zoom só de texto. */
 function letraAumentada() {
@@ -118,6 +133,19 @@ export function AcaoDaBarra({
   }, [alvo, lugar, grupo]);
   useLayoutEffect(() => () => grupo.remove(), [grupo]);
 
+  // Sem dependências de propósito: o aviso chega num redesenho qualquer.
+  const avisoMostrado = useRef(false);
+  useLayoutEffect(() => {
+    // Sem filhos é o teclado aberto, e não o aviso que saiu: não esquece.
+    if (!grupo.querySelector('[role="alert"]')) {
+      if (grupo.childElementCount > 0) avisoMostrado.current = false;
+    } else if (alvo && alvo === lugar && !avisoMostrado.current) {
+      // Solta, ela pode estar fora da tela: o aviso não pode chegar escondido.
+      avisoMostrado.current = true;
+      grupo.scrollIntoView?.({ block: "nearest" });
+    }
+  });
+
   useLayoutEffect(() => {
     if (!prateleira) return;
     const decidir = () => {
@@ -127,7 +155,8 @@ export function AcaoDaBarra({
           (!fixaEmTelaBaixa && tela <= TELA_BAIXA) ||
           // Os 24 px de folga evitam ir e voltar na fronteira.
           (letraAumentada() &&
-            grupo.offsetHeight + 20 > tela * FATIA_DA_TELA - (estava ? 24 : 0)),
+            alturaNoPe(grupo, prateleira) >
+              tela * FATIA_DA_TELA - (estava ? 24 : 0)),
       );
     };
     decidir();
