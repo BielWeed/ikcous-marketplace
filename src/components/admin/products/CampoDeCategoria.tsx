@@ -8,7 +8,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { useFolhaSobeComOTeclado } from "@/hooks/useFolhaSobeComOTeclado";
+import {
+  DEITADO_A_FOLHA_ROLA,
+  DEITADO_O_CORPO_NAO_ROLA,
+  useFolhaSobeComOTeclado,
+} from "@/hooks/useFolhaSobeComOTeclado";
 import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
 import { IconeDaCategoria, iconeDaCategoria } from "@/lib/icones-de-categoria";
 import { cn, normalizeText } from "@/lib/utils";
@@ -212,7 +216,11 @@ export function CampoDeCategoria({
           }}
           data-folha-de-categoria=""
           style={estiloDoTeclado}
-          className="bottom-[var(--teclado-da-folha,0px)] mx-auto max-h-[min(85dvh,var(--altura-da-folha,85dvh))] w-full gap-0 rounded-t-[28px] border-admin-border bg-admin-bg p-0 text-foreground sm:max-w-xl"
+          className={cn(
+            "bottom-[var(--teclado-da-folha,0px)] mx-auto max-h-[min(85dvh,var(--altura-da-folha,85dvh))] w-full gap-0 rounded-t-[28px] border-admin-border bg-admin-bg p-0 text-foreground sm:max-w-xl",
+            // O estilo só existe com o teclado aberto.
+            estiloDoTeclado && DEITADO_A_FOLHA_ROLA,
+          )}
         >
           <SheetHeader className="gap-0 px-5 pb-3 pt-0 text-left">
             <AlcaDaFolha
@@ -238,7 +246,12 @@ export function CampoDeCategoria({
             </div>
           </SheetHeader>
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-4">
+          <div
+            className={cn(
+              "min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-4",
+              estiloDoTeclado && DEITADO_O_CORPO_NAO_ROLA,
+            )}
+          >
             {comBusca ? (
               <div className="relative">
                 <Search

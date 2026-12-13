@@ -2,6 +2,18 @@ import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { type CSSProperties, useEffect } from "react";
 
 /**
+ * Celular DEITADO com o teclado aberto sobram ~160 px: cabeçalho e rodapé fixos
+ * comiam o campo digitado. Nesse caso a folha inteira rola (como a
+ * `FolhaFinanceira`): a primeira classe vai em quem passa a rolar, a segunda no
+ * corpo que rolava sozinho. Só com o teclado aberto quem usa as aplica. Em pé
+ * (> 500 px) nada muda: rodapé fixo e a lista não pula quando o teclado fecha.
+ */
+export const DEITADO_A_FOLHA_ROLA =
+  "[@media(max-height:500px)]:overflow-y-auto";
+export const DEITADO_O_CORPO_NAO_ROLA =
+  "[@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible";
+
+/**
  * O teclado do celular se SOBREPÕE à página (não a redimensiona): a folha de
  * baixo sobe acima dele e cabe na área visível, para o botão principal do
  * rodapé não ficar escondido ao digitar. O mesmo desenho de `FolhaInferior`

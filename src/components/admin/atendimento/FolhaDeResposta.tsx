@@ -12,6 +12,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import {
+  DEITADO_A_FOLHA_ROLA,
+  DEITADO_O_CORPO_NAO_ROLA,
+} from "@/hooks/useFolhaSobeComOTeclado";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { pluralizar } from "@/lib/pluralizar";
@@ -149,7 +153,10 @@ export function FolhaDeResposta({
       >
         <div
           inert={perguntando}
-          className="clientes-resposta-dialogo mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col"
+          className={cn(
+            "clientes-resposta-dialogo mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col",
+            comTeclado && DEITADO_A_FOLHA_ROLA,
+          )}
         >
           <SheetHeader className="flex-row items-start justify-between gap-3 px-5 pb-3 pt-5 text-left">
             <div className="min-w-0">
@@ -169,7 +176,12 @@ export function FolhaDeResposta({
             </SheetClose>
           </SheetHeader>
 
-          <div className="clientes-resposta-corpo min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4">
+          <div
+            className={cn(
+              "clientes-resposta-corpo min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4",
+              comTeclado && DEITADO_O_CORPO_NAO_ROLA,
+            )}
+          >
             <div className="rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5">
               <span className="block text-sm font-medium text-zinc-300">
                 Pergunta
