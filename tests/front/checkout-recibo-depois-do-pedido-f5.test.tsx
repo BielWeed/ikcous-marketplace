@@ -25,8 +25,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { concluirBuscaDeCepSemEndereco } from "./duble-busca-de-cep";
 import { comReleituraDeEnderecos } from "./duble-releitura-de-enderecos";
 
-import { chaveDoPedidoPendenteDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import {
+  esquecerDaMemoriaDaSessao,
+  esquecerDaMemoriaDoLocal,
+} from "@/lib/armazenamento-seguro";
+import {
+  chaveDoPedidoPendenteDoCheckout,
+  esquecerTodosOsPedidosPendentesDoCheckout,
+} from "@/lib/pedido-pendente-do-checkout";
+import {
+  esquecerReciboDeVisitanteDoCheckout,
   guardarReciboDoCheckout,
   lerReciboDoCheckout,
 } from "@/lib/recibo-do-checkout";
@@ -524,6 +532,78 @@ describe("CheckoutView — F5 depois do pedido diz 'Seu pedido já foi feito'", 
       expect(
         sessionStorage.getItem(chaveDoPedidoPendenteDoCheckout("user-1")),
       ).toBeNull();
+    });
+  });
+
+  // SAIR DO CHECKOUT E VOLTAR com a página aberta (13/12/2026). Com os dados do
+  // site bloqueados o recibo não era guardado: a cliente com conta voltava e
+  // lia "Seu carrinho está vazio". A mesma jornada roda nos dois ambientes, e a
+  // tela tem de ser a mesma.
+  describe.each([
+    ["armazenamento normal", () => {}],
+    [
+      "dados do site bloqueados",
+      () => {
+        for (const nome of ["localStorage", "sessionStorage"] as const) {
+          // O `stubGlobal` guarda o descritor para o `unstubAllGlobals`.
+          vi.stubGlobal(nome, undefined);
+          Object.defineProperty(globalThis, nome, {
+            configurable: true,
+            get() {
+              throw new DOMException("insegura", "SecurityError");
+            },
+          });
+        }
+      },
+    ],
+  ])("sair do checkout e voltar (%s)", (_ambiente, preparar) => {
+    beforeEach(() => preparar());
+    afterEach(() => {
+      esquecerDaMemoriaDaSessao(() => true);
+      esquecerDaMemoriaDoLocal(() => true);
+    });
+
+    // O que o App faz na saída (handleNavigate), antes de desmontar a tela.
+    async function sairEVoltar() {
+      esquecerTodosOsPedidosPendentesDoCheckout();
+      esquecerReciboDeVisitanteDoCheckout();
+      await apertarF5();
+    }
+
+    it("com conta, pago na entrega: reencontra a confirmação", async () => {
+      await pagarNaEntregaComConta();
+
+      await sairEVoltar();
+
+      esperaATelaDoRecibo();
+    });
+
+    it("com conta, Pix confirmado: reencontra a confirmação", async () => {
+      await chegarNoPixAguardando();
+      await pixMuda("pago");
+
+      await sairEVoltar();
+
+      esperaATelaDoRecibo();
+    });
+
+    it("visitante: sair encerra a confirmação dela", async () => {
+      await pagarNaEntregaComoVisitante();
+
+      await sairEVoltar();
+
+      expect(textoDaTela()).toContain(FRASE_DO_CARRINHO_VAZIO);
+      expect(textoDaTela()).not.toContain(NUMERO);
+      expect(lerReciboDoCheckout(null)).toBeNull();
+    });
+
+    it("com conta, Pix esperando: a volta é um checkout novo, sem o código (o caminho é Meus pedidos)", async () => {
+      await chegarNoPixAguardando();
+
+      await sairEVoltar();
+
+      expect(textoDaTela()).toContain(FRASE_DO_CARRINHO_VAZIO);
+      expect(textoDaTela()).not.toContain("Finalize o pagamento");
     });
   });
 

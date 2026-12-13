@@ -7,6 +7,7 @@
 // irmão (storage que lança nunca derruba nada).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { esquecerDaMemoriaDaSessao } from "@/lib/armazenamento-seguro";
 import { chaveDoPedidoPendenteDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import {
   VALIDADE_DO_RECIBO_MS,
@@ -176,42 +177,68 @@ describe("recibo do checkout (sessionStorage)", () => {
     expect(() => esquecerReciboDoCheckout()).not.toThrow();
   });
 
-  describe("storage com erro: nada guardado, nada quebra", () => {
-    it("setItem, getItem e removeItem que lançam", () => {
-      const quebrado = {
-        getItem: () => {
+  // O navegador recusa o armazenamento: o recibo fica na cópia em memória, com
+  // as mesmas regras de dono, validade e apagar. Nada quebra.
+  describe.each([
+    [
+      "setItem, getItem e removeItem que lançam",
+      () => {
+        vi.stubGlobal("sessionStorage", {
+          getItem: () => {
+            throw new Error("SecurityError");
+          },
+          setItem: () => {
+            throw new Error("QuotaExceededError");
+          },
+          removeItem: () => {
+            throw new Error("SecurityError");
+          },
+          key: () => null,
+          length: 0,
+        });
+      },
+    ],
+    [
+      "até o ACESSO a sessionStorage lança (modo privado)",
+      () => {
+        vi.unstubAllGlobals();
+        vi.spyOn(globalThis, "sessionStorage", "get").mockImplementation(() => {
           throw new Error("SecurityError");
-        },
-        setItem: () => {
-          throw new Error("QuotaExceededError");
-        },
-        removeItem: () => {
-          throw new Error("SecurityError");
-        },
-        key: () => null,
-        length: 0,
-      };
-      vi.stubGlobal("sessionStorage", quebrado);
+        });
+      },
+    ],
+  ])("storage com erro: %s", (_caso, estragar) => {
+    beforeEach(() => estragar());
 
-      expect(() =>
-        guardarReciboDoCheckout("user-1", PEDIDO, AGORA),
-      ).not.toThrow();
-      expect(lerReciboDoCheckout("user-1", AGORA)).toBeNull();
-      expect(() => esquecerReciboDoCheckout()).not.toThrow();
+    afterEach(() => {
+      vi.restoreAllMocks();
+      esquecerDaMemoriaDaSessao(() => true);
     });
 
-    it("até o ACESSO a sessionStorage lança (modo privado)", () => {
-      vi.unstubAllGlobals();
-      vi.spyOn(globalThis, "sessionStorage", "get").mockImplementation(() => {
-        throw new Error("SecurityError");
-      });
-
+    it("o recibo vale com a página aberta, só para o dono", () => {
       expect(() =>
         guardarReciboDoCheckout("user-1", PEDIDO, AGORA),
       ).not.toThrow();
-      expect(lerReciboDoCheckout("user-1", AGORA)).toBeNull();
+
+      expect(lerReciboDoCheckout("user-2", AGORA + 1000)).toBeNull();
+      expect(lerReciboDoCheckout(null, AGORA + 1000)).toBeNull();
+      expect(lerReciboDoCheckout("user-1", AGORA + 1000)).toBe(PEDIDO);
+    });
+
+    it("vence na mesma hora e não volta", () => {
+      guardarReciboDoCheckout("user-1", PEDIDO, AGORA);
+
+      expect(
+        lerReciboDoCheckout("user-1", AGORA + VALIDADE_DO_RECIBO_MS),
+      ).toBeNull();
+      expect(lerReciboDoCheckout("user-1", AGORA + 1000)).toBeNull();
+    });
+
+    it("esquecer apaga também a cópia", () => {
+      guardarReciboDoCheckout("user-1", PEDIDO, AGORA);
+
       expect(() => esquecerReciboDoCheckout()).not.toThrow();
-      vi.restoreAllMocks();
+      expect(lerReciboDoCheckout("user-1", AGORA + 1000)).toBeNull();
     });
   });
 });

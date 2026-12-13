@@ -27,9 +27,14 @@
 //
 // Best-effort, como o irmão: storage cheio, modo privado ou SecurityError (até o
 // ACESSO a `globalThis.sessionStorage` pode lançar) nunca derrubam o checkout.
+// Com o navegador recusando, o recibo fica na cópia em memória
+// (armazenamento-seguro.ts): quem sai do checkout e volta com a página aberta
+// reencontra a confirmação; recarregar a página a perde.
 // Quem apaga: o logout, a leitura do que venceu e o cancelamento do pedido.
 // A navegação também descarta o recibo de visitante ao encerrar o checkout.
 // NINGUÉM apaga por AUSÊNCIA de usuário.
+
+import { sessionStorageSeguro } from "./armazenamento-seguro";
 
 const CHAVE_DO_RECIBO = "ikcous:checkout-recibo";
 
@@ -47,31 +52,19 @@ interface Recibo {
   readonly gravadoEm: number;
 }
 
-function armazem(): Storage | null {
-  try {
-    return globalThis.sessionStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function donoNormalizado(userId: string | null | undefined): string | null {
   return userId ? userId : null;
 }
 
 function apagar(): void {
-  try {
-    armazem()?.removeItem(CHAVE_DO_RECIBO);
-  } catch {
-    // Nada a fazer: o recibo, se ficou, vence sozinho.
-  }
+  sessionStorageSeguro().removeItem(CHAVE_DO_RECIBO);
 }
 
 // Lê e valida o registro. Vencido (ou com hora no futuro, relógio mexido) e
 // adulterado somem; o que está bom volta, SEM conferir o dono.
 function lerRegistro(agora: number): Recibo | null {
   try {
-    const bruto = armazem()?.getItem(CHAVE_DO_RECIBO);
+    const bruto = sessionStorageSeguro().getItem(CHAVE_DO_RECIBO);
     if (typeof bruto !== "string") return null;
     const dado: unknown = JSON.parse(bruto);
     if (typeof dado !== "object" || dado === null || Array.isArray(dado)) {
@@ -96,7 +89,7 @@ function lerRegistro(agora: number): Recibo | null {
     }
     return { pedidoId, userId, gravadoEm };
   } catch {
-    // JSON quebrado ou storage que lança: "nada guardado".
+    // JSON quebrado: "nada guardado".
     apagar();
     return null;
   }
@@ -114,7 +107,7 @@ export function guardarReciboDoCheckout(
     gravadoEm: agora,
   };
   try {
-    armazem()?.setItem(CHAVE_DO_RECIBO, JSON.stringify(recibo));
+    sessionStorageSeguro().setItem(CHAVE_DO_RECIBO, JSON.stringify(recibo));
     if (recibo.userId === null) {
       globalThis.history.replaceState(
         { ...globalThis.history.state, reciboVisitanteGravadoEm: agora },
