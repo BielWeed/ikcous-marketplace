@@ -136,6 +136,11 @@ export interface ResumoDevolucao {
   metodo_retorno: MetodoDevolucao;
   valor_itens: number;
   created_at: string;
+  /**
+   * A loja desfez um registro que ela mesma abriu (20261718000000). Não vem de
+   * `devolucoes_do_pedido`: é marcado por `marcarDesfeitasPelaLoja`.
+   */
+  desfeita_pela_loja?: boolean;
 }
 
 export interface ItemDevolvido {
@@ -185,6 +190,11 @@ export interface DevolucaoDetalhe {
   id: string;
   protocolo: string;
   order_id: string;
+  /**
+   * Quem abriu (20261715000000). Ausente em banco sem a coluna: vale como
+   * `cliente`.
+   */
+  origem?: "cliente" | "loja";
   tipo: TipoDevolucao;
   motivo: MotivoDevolucao;
   detalhe: string | null;
@@ -253,6 +263,8 @@ export interface LinhaDevolucaoAdmin {
   valor_itens: number;
   prazo_ate: string;
   created_at: string;
+  /** Ver `ResumoDevolucao.desfeita_pela_loja`. */
+  desfeita_pela_loja?: boolean;
 }
 
 export interface ListaDevolucoesAdmin {

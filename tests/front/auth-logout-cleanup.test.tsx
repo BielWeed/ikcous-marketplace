@@ -334,6 +334,48 @@ describe("AuthContext — limpeza local de sessão (issue #122)", () => {
       }
     });
 
+    it("1g. com o armazenamento bloqueado, o Sair apaga da memória a chave do visitante e o recibo, e guarda só a chave opaca da conta", async () => {
+      const { supabase, callback, aoAtualizar } = await montarLogado();
+      const { localStorageSeguro } = await import("@/lib/armazenamento-seguro");
+      sairComSucessoComoOSdk(supabase, callback);
+      const original = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "localStorage",
+      );
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("The operation is insecure.", "SecurityError");
+        },
+      });
+      try {
+        const impressao = `sha256:${"ef".repeat(32)}`;
+        const gravar = (dono: string | null, marca: string) =>
+          criarGerenciadorDeChave(localStorageSeguro(), () => "k", {
+            dono,
+          }).chavePara(marca);
+        gravar("user-a", impressao);
+        gravar("user-b", "v3~produto~10000~01310100");
+        gravar(null, impressao);
+        localStorageSeguro().setItem("ikcous-pedido-concluido:user-a", "{}");
+
+        await act(async () => {
+          await ultimoEstado(aoAtualizar)!.logout();
+          await esperarMicrotarefas();
+        });
+
+        const ler = (chave: string) => localStorageSeguro().getItem(chave);
+        expect(ler("ikcous-chave-do-pedido:convidado")).toBeNull();
+        expect(ler("ikcous-chave-do-pedido:user-b")).toBeNull();
+        expect(ler("ikcous-pedido-concluido:user-a")).toBeNull();
+        expect(ler("ikcous-chave-do-pedido:user-a")).not.toBeNull();
+      } finally {
+        localStorageSeguro().removeItem("ikcous-chave-do-pedido:user-a");
+        if (original)
+          Object.defineProperty(globalThis, "localStorage", original);
+      }
+    });
+
     it("1f. signOut com erro e a sessão só na memória: o ramo de erro a esquece (nada a renova depois)", async () => {
       const { supabase, aoAtualizar } = await montarLogado();
       const { localStorageSeguro } = await import("@/lib/armazenamento-seguro");

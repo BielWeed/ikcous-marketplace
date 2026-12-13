@@ -6,7 +6,7 @@ import {
   formatarDiaDoPrazoCurto,
   formatarReais,
   pedidoDentroDoPrazo,
-  rotuloMotivo,
+  rotuloMotivoNaLoja,
   textoDaIdade,
 } from "@/lib/devolucao";
 import { cn } from "@/lib/utils";
@@ -54,14 +54,17 @@ export const CartaoDaDevolucao = memo(function CartaoDaDevolucao({
           <span className="font-mono text-xs font-black tracking-wide text-white">
             {linha.protocolo}
           </span>
-          <SeloDoStatus status={linha.status} />
+          <SeloDoStatus
+            status={linha.status}
+            desfeita={linha.desfeita_pela_loja}
+          />
           <SeloDoTipo tipo={linha.tipo} />
         </div>
         <p className="truncate text-sm font-bold text-zinc-200">
           {linha.cliente_nome || "Cliente"}
         </p>
         <p className="truncate text-[11px] text-zinc-400">
-          {rotuloMotivo(linha.motivo)}
+          {rotuloMotivoNaLoja(linha.motivo)}
         </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-zinc-500">
           <span className="tabular-nums text-zinc-300">

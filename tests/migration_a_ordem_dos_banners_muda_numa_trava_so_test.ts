@@ -318,7 +318,7 @@ Deno.test("3651: as RPCs usam is_admin_atual, entao as provas que desfazem a 97 
       .map((linha) => linha.trim())
       .filter((linha) => linha && !linha.startsWith("//"));
     assert.deepEqual(
-      linhas.slice(-6),
+      linhas.slice(-7),
       [
         "A_ORDEM_DOS_BANNERS,",
         "A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,",
@@ -326,6 +326,7 @@ Deno.test("3651: as RPCs usam is_admin_atual, entao as provas que desfazem a 97 
         "ORIGEM_DA_DEVOLUCAO,",
         "DESISTENCIA_POR_CONTATO,",
         "DESISTENCIA_VISIVEL,",
+        "DESFAZER_O_REGISTRO,",
       ],
       arq,
     );

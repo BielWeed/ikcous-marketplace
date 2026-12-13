@@ -210,4 +210,36 @@ describe("recibo do checkout — limpo no logout", () => {
 
     expect(lerReciboDoCheckout("user-a")).toBeNull();
   });
+
+  // Com os dados do site bloqueados o recibo mora na cópia em memória: quem
+  // entra depois na mesma página não pode herdá-lo.
+  it.each([
+    ["sai (SIGNED_OUT)", "SIGNED_OUT", null],
+    ["troca direto para outra conta", "SIGNED_IN", sessaoDe("user-b")],
+  ])(
+    "armazenamento bloqueado: quando a conta %s, a cópia é apagada",
+    async (_caso, evento, sessao) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubGlobal("sessionStorage", undefined);
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("insegura", "SecurityError");
+        },
+      });
+      const { callback } = await montarLogado();
+      // Depois do `resetModules`: a cópia é a do módulo que o AuthContext usa.
+      const recibo = await import("@/lib/recibo-do-checkout");
+      recibo.guardarReciboDoCheckout("user-a", PEDIDO);
+      expect(recibo.lerReciboDoCheckout("user-a")).toBe(PEDIDO);
+
+      const cb = callback();
+      await act(async () => {
+        cb(evento, sessao);
+        await esperarMicrotarefas();
+      });
+
+      expect(recibo.lerReciboDoCheckout("user-a")).toBeNull();
+    },
+  );
 });

@@ -5,9 +5,11 @@
     "jsr:@negrel/webpush@0.3.0": "0.3.0",
     "jsr:@std/assert@0.224": "0.224.0",
     "jsr:@std/bytes@0.224.0": "0.224.0",
+    "jsr:@std/data-structures@^1.1.3": "1.1.3",
     "jsr:@std/encoding@0.224.0": "0.224.0",
     "jsr:@std/media-types@0.224.0": "0.224.0",
     "jsr:@std/path@0.224.0": "0.224.0",
+    "jsr:@std/testing@1.0.21": "1.0.21",
     "npm:nodemailer@10.1.4": "10.1.4"
   },
   "jsr": {
@@ -34,6 +36,9 @@
     "@std/bytes@0.224.0": {
       "integrity": "a2250e1d0eb7d1c5a426f21267ab9bdeac2447fa87a3d0d1a467d3f7a6058e49"
     },
+    "@std/data-structures@1.1.3": {
+      "integrity": "a5ec67199e79ee5b29123474d93fa9a47701ec08a4ef3bd1b623a36476306c5b"
+    },
     "@std/encoding@0.224.0": {
       "integrity": "efb6dca97d3e9c31392bd5c8cfd9f9fc9decf5a1f4d1f78af7900a493bcf89b5"
     },
@@ -44,6 +49,12 @@
       "integrity": "55bca6361e5a6d158b9380e82d4981d82d338ec587de02951e2b7c3a24910ee6",
       "dependencies": [
         "jsr:@std/assert"
+      ]
+    },
+    "@std/testing@1.0.21": {
+      "integrity": "a0d14b2519005242821565091127c7d6fa96ca1b330e84e9249afcd602ee764f",
+      "dependencies": [
+        "jsr:@std/data-structures"
       ]
     }
   },
@@ -209,6 +220,7 @@
         "npm:@types/node@^24.10.1",
         "npm:@types/react-dom@^19.2.3",
         "npm:@types/react@^19.2.5",
+        "npm:@vercel/global-config@^1.5.1",
         "npm:@vitejs/plugin-react@^5.2.0",
         "npm:autoprefixer@^10.6.1",
         "npm:canvas-confetti@^1.9.4",
@@ -216,7 +228,7 @@
         "npm:clsx@^2.1.1",
         "npm:cspell@^10.3.6",
         "npm:date-fns@^4.4.0",
-        "npm:dompurify@^3.4.16",
+        "npm:dompurify@^3.5.1",
         "npm:embla-carousel-react@^8.6.0",
         "npm:esbuild@0.28.2",
         "npm:eslint-plugin-jsx-a11y@^6.10.2",

@@ -367,7 +367,9 @@ export async function dispararComprovanteReal(args: { supabase: Supabase; orderI
  * cliente que CANCELA pelo app com o QR na mão e paga o PIX segundos depois)
  * — só "já estava cancelado" e "estoque já tinha voltado" são verdade nos
  * dois. Não promete estoque nem reenvio automático: diz só o que é fato — o
- * pagamento chegou, o pedido foi cancelado antes, e a loja vai resolver. NÃO
+ * pagamento chegou, o pedido foi cancelado antes, e a loja vai devolver (um
+ * caminho só, 13/12/2026: o painel não reabre pedido cancelado; a frase é a
+ * mesma do sino, 20261717000000). NÃO
  * diz "a loja já foi avisada": o push ao lojista pode ter entregue a ninguém
  * (sem inscrito, chave inválida) e essa contagem não chega até aqui.
  */
@@ -387,7 +389,7 @@ export function htmlDoAvisoDePagamentoAtrasado(args: {
         Recebemos a confirmação do seu pagamento para este pedido, mas ele já estava cancelado e o estoque já tinha voltado para a loja quando o pagamento foi confirmado — por isso não entrou na fila de separação.
       </p>
       <p style="margin: 0; font-size: 14px; line-height: 20px; color: #3f3f46;">
-        A loja vai entrar em contato para resolver (reenvio, se ainda houver estoque, ou devolução do valor pago).
+        A loja vai entrar em contato para devolver o valor pago. Se ainda quiser a peça, pode fazer um pedido novo sem esperar: este valor volta para você do mesmo jeito.
       </p>
     </div>
   `;

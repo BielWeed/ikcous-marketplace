@@ -20,15 +20,16 @@ import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
 import {
   TEXTO_ITEM_DE_PRODUTO_EXCLUIDO,
+  foiDesfeitaPelaLoja,
   formatarDia,
   formatarReais,
   notaDoEventoParaLoja,
   pedidoDentroDoPrazo,
   rotuloAtor,
   rotuloCondicao,
-  rotuloMetodo,
+  rotuloMetodoNaLoja,
   rotuloModalidade,
-  rotuloMotivo,
+  rotuloMotivoNaLoja,
   rotuloResolucao,
   rotuloStatus,
 } from "@/lib/devolucao";
@@ -218,7 +219,10 @@ export function DetalheDaDevolucao({
           </h2>
           {detalhe && (
             <div className="mt-0.5 flex flex-wrap gap-1">
-              <SeloDoStatus status={detalhe.status} />
+              <SeloDoStatus
+                status={detalhe.status}
+                desfeita={foiDesfeitaPelaLoja(detalhe)}
+              />
               <SeloDoTipo tipo={detalhe.tipo} />
             </div>
           )}
@@ -316,12 +320,14 @@ export function DetalheDaDevolucao({
                 <Linha rotulo="Cliente">
                   {(detalhe.pedido?.customer_name ?? "").trim() || "—"}
                 </Linha>
-                <Linha rotulo="Motivo">{rotuloMotivo(detalhe.motivo)}</Linha>
+                <Linha rotulo="Motivo">
+                  {rotuloMotivoNaLoja(detalhe.motivo)}
+                </Linha>
                 <Linha rotulo="Quer">
                   {rotuloResolucao(detalhe.resolucao_desejada)}
                 </Linha>
                 <Linha rotulo="Devolve por">
-                  {rotuloMetodo(detalhe.metodo_retorno)} ·{" "}
+                  {rotuloMetodoNaLoja(detalhe.metodo_retorno)} ·{" "}
                   {rotuloModalidade(detalhe.modalidade)}
                 </Linha>
                 <Linha rotulo="Pedido em">

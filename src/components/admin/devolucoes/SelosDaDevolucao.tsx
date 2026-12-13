@@ -23,17 +23,25 @@ const COR_DO_TIPO = new Map<TipoDevolucao, string>([
 
 export function SeloDoStatus({
   status,
+  desfeita = false,
   className,
-}: Readonly<{ status: StatusDevolucao; className?: string }>) {
+}: Readonly<{
+  status: StatusDevolucao;
+  /** A loja desfez o próprio registro: não é o cancelamento da cliente. */
+  desfeita?: boolean;
+  className?: string;
+}>) {
   return (
     <span
       className={cn(
         "inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[11px] font-black uppercase tracking-wider",
-        COR_DO_TOM_NO_PAINEL.get(tomDoStatus(status)),
+        desfeita
+          ? "border-zinc-500/30 bg-zinc-500/10 text-zinc-300"
+          : COR_DO_TOM_NO_PAINEL.get(tomDoStatus(status)),
         className,
       )}
     >
-      {rotuloStatus(status)}
+      {desfeita ? "Desfeita pela loja" : rotuloStatus(status)}
     </span>
   );
 }

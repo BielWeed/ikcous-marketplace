@@ -32,6 +32,7 @@ export function FolhaInferior({
   aberta = true,
   children,
   rodape,
+  aviso,
   sobretitulo = "Vitrine da loja",
 }: {
   readonly titulo: string;
@@ -46,6 +47,10 @@ export function FolhaInferior({
   readonly aberta?: boolean;
   readonly children: ReactNode;
   readonly rodape: ReactNode;
+  /** Recado do botão do rodapé (recusa do servidor). Fica fora do corpo que
+   * rola: no fim dele, nasce abaixo do visível e o botão parece não fazer
+   * nada. */
+  readonly aviso?: ReactNode;
   /** Linha pequena acima do título (escondida no celular pelo CSS das telas de
    * vitrine). `null` em quem não carrega esse CSS: sem a linha. */
   readonly sobretitulo?: string | null;
@@ -146,6 +151,7 @@ export function FolhaInferior({
         >
           {children}
         </div>
+        {aviso && <div className="px-5 py-2 lg:px-6">{aviso}</div>}
         <SheetFooter className="mt-0 flex-row items-center gap-2.5 border-t border-admin-border px-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-3">
           {rodape}
         </SheetFooter>

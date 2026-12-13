@@ -206,6 +206,16 @@ const ROTULO_MOTIVO = new Map<MotivoDevolucao, string>([
   ["outro", "Outro motivo"],
 ]);
 
+// No painel quem lê é a lojista, inclusive o que ela mesma registrou: os
+// motivos que falam como a cliente ficam neutros. Os demais valem para os dois.
+const ROTULO_MOTIVO_NA_LOJA = new Map<MotivoDevolucao, string>([
+  ["nao_gostei", "Não agradou"],
+  ["cor_diferente", "Cor diferente do esperado"],
+  ["desisti", "Desistência da compra"],
+  ["produto_errado", "Produto errado"],
+  ["faltando_peca", "Falta peça ou item"],
+]);
+
 const ROTULO_RESOLUCAO = new Map<ResolucaoDevolucao, string>([
   ["reembolso", "Reembolso"],
   ["troca", "Troca"],
@@ -244,6 +254,20 @@ const EXPLICACAO_METODO = new Map<MetodoDevolucao, string>([
   ],
 ]);
 
+// Mesma regra para a forma de devolver: no painel, o "eu" e o "você" do texto
+// da cliente passariam a ser a lojista. O que já fala "a loja" vale para os dois.
+const ROTULO_METODO_NA_LOJA = new Map<MetodoDevolucao, string>([
+  ["envio_proprio", "Envio pelo cliente"],
+]);
+
+const EXPLICACAO_METODO_NA_LOJA = new Map<MetodoDevolucao, string>([
+  ["entrega_na_loja", "O cliente leva o produto até a loja."],
+  [
+    "envio_proprio",
+    "O cliente posta e informa o código de rastreio. O frete de volta não é devolvido sozinho: o cliente guarda o comprovante e combina com você.",
+  ],
+]);
+
 const ROTULO_CONDICAO = new Map<CondicaoItemDevolvido, string>([
   ["nova", "Nova, sem uso"],
   ["usada", "Usada"],
@@ -269,6 +293,8 @@ export const tituloDoStatusParaCliente = (s: StatusDevolucao) =>
   TITULO_STATUS_CLIENTE.get(s) ?? rotuloStatus(s);
 export const rotuloTipo = (t: TipoDevolucao) => ROTULO_TIPO.get(t) ?? t;
 export const rotuloMotivo = (m: MotivoDevolucao) => ROTULO_MOTIVO.get(m) ?? m;
+export const rotuloMotivoNaLoja = (m: MotivoDevolucao) =>
+  ROTULO_MOTIVO_NA_LOJA.get(m) ?? rotuloMotivo(m);
 export const rotuloResolucao = (r: ResolucaoDevolucao) =>
   ROTULO_RESOLUCAO.get(r) ?? r;
 export const explicacaoResolucao = (r: ResolucaoDevolucao) =>
@@ -276,6 +302,10 @@ export const explicacaoResolucao = (r: ResolucaoDevolucao) =>
 export const rotuloMetodo = (m: MetodoDevolucao) => ROTULO_METODO.get(m) ?? m;
 export const explicacaoMetodo = (m: MetodoDevolucao) =>
   EXPLICACAO_METODO.get(m) ?? "";
+export const rotuloMetodoNaLoja = (m: MetodoDevolucao) =>
+  ROTULO_METODO_NA_LOJA.get(m) ?? rotuloMetodo(m);
+export const explicacaoMetodoNaLoja = (m: MetodoDevolucao) =>
+  EXPLICACAO_METODO_NA_LOJA.get(m) ?? explicacaoMetodo(m);
 export const rotuloCondicao = (c: CondicaoItemDevolvido) =>
   ROTULO_CONDICAO.get(c) ?? c;
 export const rotuloModalidade = (m: ModalidadeDevolucao) =>
@@ -1005,6 +1035,22 @@ const TEXTO_REEMBOLSO_CONFIRMANDO_CLIENTE =
   "A loja está confirmando sua devolução com o Mercado Pago.";
 
 /**
+ * "Registrei errado" (20261718000000): a devolução está cancelada e quem
+ * cancelou foi a LOJA (ator do evento). A cliente cancelando grava `cliente`.
+ */
+export function foiDesfeitaPelaLoja(
+  d: Pick<DevolucaoDetalhe, "status"> &
+    Partial<Pick<DevolucaoDetalhe, "eventos">>,
+): boolean {
+  return (
+    d.status === "cancelada" &&
+    (d.eventos ?? []).some(
+      (e) => e.para_status === "cancelada" && e.ator === "loja",
+    )
+  );
+}
+
+/**
  * O que o cliente faz agora (ou o que está acontecendo), em uma frase.
  *
  * `statusDoReembolso` (lote R1, 15/10/2026): o status da linha de
@@ -1116,7 +1162,9 @@ export function instrucaoParaOCliente(
     case "recusada":
       return "A loja não aprovou esta devolução.";
     case "cancelada":
-      return "Você cancelou esta devolução.";
+      return foiDesfeitaPelaLoja(d)
+        ? "A loja desfez este registro. Você não precisa fazer nada."
+        : "Você cancelou esta devolução.";
     case "reprovada":
       return "O produto não foi aceito na inspeção da loja.";
     default:
@@ -1324,6 +1372,60 @@ export function lerDevolucoesDoPedido(v: unknown): ResumoDevolucao[] | null {
   return linhas.some((l) => l === null) ? null : (linhas as ResumoDevolucao[]);
 }
 
+/** Quanto a marca pode atrasar a lista antes de ela seguir sem a marca. */
+const PRAZO_DA_MARCA_DE_DESFEITA_MS = 8000;
+
+/**
+ * Marca nas LISTAS o que a loja desfez, para não se confundir com o que a
+ * cliente cancelou. Só pergunta ao banco quando há linha cancelada; sem
+ * resposta (rede, demora, banco sem a função) a lista segue como veio
+ * ("Cancelada"). `consultar` é a RPC `devolucoes_desfeitas_pela_loja`.
+ */
+export async function marcarDesfeitasPelaLoja<
+  T extends {
+    id: string;
+    status: StatusDevolucao;
+    desfeita_pela_loja?: boolean;
+  },
+>(
+  linhas: T[],
+  consultar: (ids: string[]) => PromiseLike<{ data: unknown; error: unknown }>,
+): Promise<T[]> {
+  const ids = linhas.filter((l) => l.status === "cancelada").map((l) => l.id);
+  if (ids.length === 0) return linhas;
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { data, error } = await Promise.race([
+      consultar(ids),
+      new Promise<{ data: null; error: null }>((resolver) => {
+        relogio = setTimeout(
+          () => resolver({ data: null, error: null }),
+          PRAZO_DA_MARCA_DE_DESFEITA_MS,
+        );
+      }),
+    ]);
+    if (error || !Array.isArray(data)) return linhas;
+    const desfeitas = new Set<unknown>(data);
+    return linhas.map((l) =>
+      desfeitas.has(l.id) ? { ...l, desfeita_pela_loja: true } : l,
+    );
+  } catch {
+    return linhas;
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
+/** Retorno de `admin_devolucao_desfazer_registro`. */
+export function lerRegistroDesfeito(
+  v: unknown,
+): (ResultadoDeStatus & { ja_desfeita: boolean }) | null {
+  const base = lerResultadoDeStatus(v);
+  return base && ehObjeto(v)
+    ? { ...base, ja_desfeita: campo(v, "ja_desfeita") === true }
+    : null;
+}
+
 function lerItemDevolvido(v: unknown): ItemDevolvido | null {
   if (!ehObjeto(v)) return null;
   const id = texto(campo(v, "id"));
@@ -1418,6 +1520,7 @@ export function lerDevolucaoDetalhe(v: unknown): DevolucaoDetalhe | null {
     id,
     protocolo,
     order_id: orderId,
+    origem: campo(v, "origem") === "loja" ? "loja" : "cliente",
     tipo,
     motivo,
     detalhe: texto(campo(v, "detalhe")),

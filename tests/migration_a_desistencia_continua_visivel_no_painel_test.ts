@@ -224,6 +224,17 @@ Deno.test("1714: registrada na publicacao, no CI e nas provas do banco", async (
     "tests/banco/admin-atual-viva.cjs",
     "tests/banco/pagamentos-rpc-viva.cjs",
   ]) {
-    assert.match(ler(rel), /\n {2}DESISTENCIA_VISIVEL,\n\];/, rel);
+    // Depois dela entra só a 20261718000000 (DESFAZER_O_REGISTRO), na ordem da aplicação.
+    const lista = ler(rel).split("const POSTERIORES_A_97 = [")[1] ?? "";
+    const itens = lista
+      .split("\n];")[0]
+      .split("\n")
+      .map((linha: string) => linha.trim())
+      .filter((linha: string) => linha && !linha.startsWith("//"));
+    assert.deepEqual(
+      itens.slice(-2),
+      ["DESISTENCIA_VISIVEL,", "DESFAZER_O_REGISTRO,"],
+      rel,
+    );
   }
 });

@@ -19,6 +19,7 @@ import {
   formatarReais,
   porqueMotivoIndisponivel,
   resolucoesPermitidas,
+  rotuloMotivoNaLoja,
   rotuloResolucao,
   tipoPrevisto,
 } from "@/lib/devolucao";
@@ -51,22 +52,6 @@ const chip =
 // Marcado pelo estado, não por `has-[:checked]`: estas duas classes têm regra
 // nos temas claros do painel.
 const chipMarcado = "border-admin-gold bg-admin-gold/10";
-
-// Quem preenche aqui é a lojista: os motivos ficam na voz da loja. Os valores
-// gravados são os mesmos, e a folha da cliente segue com `rotuloMotivo`.
-const MOTIVO_NA_VOZ_DA_LOJA = new Map<MotivoDevolucao, string>([
-  ["tamanho_pequeno", "Ficou pequeno"],
-  ["tamanho_grande", "Ficou grande"],
-  ["nao_gostei", "Não agradou"],
-  ["cor_diferente", "Cor diferente do esperado"],
-  ["desisti", "Desistência da compra"],
-  ["defeito", "Veio com defeito"],
-  ["avariado_no_transporte", "Chegou danificado"],
-  ["produto_errado", "Produto errado"],
-  ["faltando_peca", "Falta peça ou item"],
-  ["diferente_do_anuncio", "Diferente do anúncio"],
-  ["outro", "Outro motivo"],
-]);
 
 interface Props {
   readonly order: Order;
@@ -293,6 +278,13 @@ function RegistrarDevolucaoSheet({
       sobretitulo={null}
       descricao="Use quando a peça já voltou para a loja."
       aoFechar={fechar}
+      aviso={
+        erro && (
+          <p role="alert" className="text-sm text-red-400">
+            {erro}
+          </p>
+        )
+      }
       rodape={
         <>
           <button
@@ -443,7 +435,7 @@ function RegistrarDevolucaoSheet({
                     disabled={!janelas || !tipoPrevisto(m, janelas)}
                     onChange={() => setMotivo(m)}
                   />
-                  {MOTIVO_NA_VOZ_DA_LOJA.get(m) ?? m}
+                  {rotuloMotivoNaLoja(m)}
                 </label>
               ))}
             </div>
@@ -504,12 +496,6 @@ function RegistrarDevolucaoSheet({
               <p className="mt-2 text-xs text-amber-300">{avisoDeCategorias}</p>
             )}
           </section>
-
-          {erro && (
-            <p role="alert" className="text-sm text-red-400">
-              {erro}
-            </p>
-          )}
         </fieldset>
       )}
     </FolhaInferior>

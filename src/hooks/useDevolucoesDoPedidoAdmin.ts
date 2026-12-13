@@ -1,4 +1,8 @@
-import { lerDevolucaoDetalhe, lerDevolucoesDoPedido } from "@/lib/devolucao";
+import {
+  lerDevolucaoDetalhe,
+  lerDevolucoesDoPedido,
+  marcarDesfeitasPelaLoja,
+} from "@/lib/devolucao";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
@@ -83,6 +87,11 @@ export function useDevolucoesDoPedidoAdmin(
       const comSinal = consulta.abortSignal?.(controle.signal);
       const { data, error } = await (comSinal ?? consulta);
       if (!error) lista = lerDevolucoesDoPedido(data);
+      if (lista) {
+        lista = await marcarDesfeitasPelaLoja(lista, (ids) =>
+          supabase.rpc("devolucoes_desfeitas_pela_loja", { p_ids: ids }),
+        );
+      }
 
       if (conferirReembolsoManual && lista && valeAinda()) {
         const idsConcluidos = new Set(

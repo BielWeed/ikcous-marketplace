@@ -318,6 +318,9 @@ async function desfazer98NaTransacao(cliente) {
 // rollbacks-manuais das posteriores devolvem primeiro o estado "97 sem as
 // posteriores", na ordem inversa da aplicação (202, 200, 99, 98); o ROLLBACK do
 // fim devolve tudo. Cada uma só é desfeita se estiver no ar.
+const {
+  DESFAZER_O_REGISTRO,
+} = require("./a-loja-desfaz-o-registro-posterior.cjs");
 const POSTERIORES_A_97 = [
   {
     nome: "20261202000000_as_politicas_do_pedido_e_do_financeiro_exigem_o_admin_atual.sql",
@@ -500,6 +503,8 @@ const POSTERIORES_A_97 = [
   DESISTENCIA_POR_CONTATO,
   // 20261714000000: as duas leituras da desistência exigem o admin atual.
   DESISTENCIA_VISIVEL,
+  // 20261718000000: desfazer o registro e a lista do desfeito exigem o admin atual.
+  DESFAZER_O_REGISTRO,
 ];
 
 // As RPCs novas da 252 usam is_admin_atual. Seu rollback exige a 99 ainda no ar

@@ -67,18 +67,12 @@ function vivoAntes(fn: string): { arquivo: string; def: string } {
   throw new Error(`${fn}: nenhuma definição anterior`);
 }
 
-/** A promessa do e-mail do MESMO caso (pagamento depois do cancelamento): a frase do segundo parágrafo. */
-function promessaDoEmail(): string {
-  const ts = ler("supabase/functions/_shared/efeitos-do-pagamento.ts");
-  const ini = ts.indexOf("export function htmlDoAvisoDePagamentoAtrasado(");
-  assert.ok(ini > 0, "o e-mail de pagamento atrasado sumiu");
-  const trecho = ts.slice(ini, ts.indexOf("\n}\n", ini));
-  const m = /(A loja vai entrar em contato para resolver \([^)]*\)\.)/.exec(
-    trecho,
-  );
-  assert.ok(m, "a promessa do e-mail mudou de forma: revise o sino junto");
-  return m[1];
-}
+/**
+ * A frase que a 1692 pôs no sino: a do e-mail daquela data. A 20261717000000 trocou as duas, e o teste dela é quem
+ * cobra que sino e e-mail digam o mesmo hoje.
+ */
+const PROMESSA_DA_1692 =
+  "A loja vai entrar em contato para resolver (reenvio, se ainda houver estoque, ou devolução do valor pago).";
 
 Deno.test("1692: migration transacional pelo aplicador, aditiva, reaplicável e sem apagar dado", () => {
   assert.ok(existe(`supabase/migrations/${nome}`), "falta a migration 1692");
@@ -123,11 +117,7 @@ Deno.test("1692 (a): o sino do pagamento depois do cancelamento é o corpo VIVO 
   const vivo = vivoAntes("notifica_cliente_de_mudanca_de_pagamento");
   assert.equal(vivo.arquivo, "20261027000000_o_pagamento_avisa_o_cliente.sql");
   assert.equal(vivo.def.split(FRASE_ANTIGA).length - 1, 1);
-  const promessa = promessaDoEmail();
-  assert.equal(
-    promessa,
-    "A loja vai entrar em contato para resolver (reenvio, se ainda houver estoque, ou devolução do valor pago).",
-  );
+  const promessa = PROMESSA_DA_1692;
   const novo = definicao(sql, "notifica_cliente_de_mudanca_de_pagamento");
   assert.ok(novo, "a migration não redefine o sino do pagamento");
   assert.equal(

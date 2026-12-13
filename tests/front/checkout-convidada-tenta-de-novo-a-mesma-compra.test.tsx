@@ -16,6 +16,10 @@
 // (render real via react-dom/client + jsdom), com estado mutável do teste
 // (usuário, carrinho, loja, rede) em `vi.hoisted` para o dublê ler fresco a
 // cada render.
+import {
+  esquecerDaMemoriaDaSessao,
+  esquecerDaMemoriaDoLocal,
+} from "@/lib/armazenamento-seguro";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -158,6 +162,26 @@ function botaoPorTexto(texto: string) {
   ) as HTMLButtonElement | undefined;
 }
 
+/** "Bloquear todos os cookies": o próprio ACESSO ao armazenamento lança. */
+function bloquearDadosDoSite() {
+  for (const nome of ["localStorage", "sessionStorage"] as const) {
+    // O `stubGlobal` guarda o descritor original para o `unstubAllGlobals`.
+    vi.stubGlobal(nome, undefined);
+    Object.defineProperty(globalThis, nome, {
+      configurable: true,
+      get() {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+  }
+}
+
+/** A cópia em memória é do módulo: um teste não pode herdar a do outro. */
+function esquecerAsCopiasEmMemoria() {
+  esquecerDaMemoriaDoLocal(() => true);
+  esquecerDaMemoriaDaSessao(() => true);
+}
+
 const botaoFinalizar = () => botaoPorTexto("Finalizar Pedido");
 const botaoTentarDeNovo = () =>
   document.body.querySelector(
@@ -288,6 +312,7 @@ describe("CheckoutView — convidada sem resposta do servidor tem saída: tentar
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    esquecerAsCopiasEmMemoria();
   });
 
   it("erro sem código (não se sabe se o pedido nasceu): o painel oferece 'Tentar de novo', nunca 'Ver meus pedidos', e o Finalizar segue travado", async () => {
@@ -706,6 +731,29 @@ describe("CheckoutView — convidada sem resposta do servidor tem saída: tentar
     });
   });
 
+  it("com os dados do site bloqueados, sair e voltar mantém o painel e reenvia a MESMA chave", async () => {
+    bloquearDadosDoSite();
+    createOrder.mockRejectedValueOnce({ code: "PEDIDO_SEM_RESPOSTA" });
+    createOrder.mockResolvedValueOnce({ id: "pedido-1234abcd" });
+    await montar();
+    await preencherEClicarFinalizar();
+    const primeiro = JSON.parse(JSON.stringify(createOrder.mock.calls[0][0]));
+
+    await act(async () => raiz.unmount());
+    raiz = createRoot(hospedeiro);
+    await montar();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 420));
+    });
+    expect(botaoTentarDeNovo()).not.toBeNull();
+
+    await clicarTentarDeNovo();
+
+    expect(createOrder).toHaveBeenCalledTimes(2);
+    expect(createOrder.mock.calls[1][0]).toEqual(primeiro);
+    expect(document.body.textContent).toContain("Pedido recebido");
+  });
+
   it("com WhatsApp da loja cadastrado, oferece 'Falar com a loja'; sem WhatsApp, não mostra", async () => {
     estado.config = { ...estado.config, whatsappNumber: "34999998888" };
     createOrder.mockRejectedValueOnce({});
@@ -834,6 +882,7 @@ describe("CheckoutView — com conta o painel de 'conferir antes' continua exata
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    esquecerAsCopiasEmMemoria();
   });
 
   it.each([
@@ -892,6 +941,53 @@ describe("CheckoutView — com conta o painel de 'conferir antes' continua exata
       expect(toastError).toHaveBeenCalledWith(mensagem);
     },
   );
+
+  it("logada com os dados do site bloqueados: sair e voltar e Finalizar de novo leva a MESMA chave", async () => {
+    bloquearDadosDoSite();
+    createOrder.mockRejectedValue({
+      code: "",
+      message: "TypeError: Failed to fetch",
+    });
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    async function abrirEFinalizar() {
+      await act(async () => {
+        raiz.render(
+          <CheckoutView
+            onNavigate={onNavigate}
+            onSetBackOverride={onSetBackOverride}
+          />,
+        );
+      });
+      await act(async () => {
+        digitar("checkout-name", "Cliente Teste");
+        digitar("checkout-tel", "34999999999");
+        await esperarMicrotarefas();
+        await esperarMicrotarefas();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 420));
+      });
+      await act(async () => {
+        botaoPorTexto("Dinheiro na Entrega")?.click();
+        await esperarMicrotarefas();
+      });
+      await act(async () => {
+        botaoFinalizar()!.click();
+        await esperarMicrotarefas();
+        await esperarMicrotarefas();
+      });
+    }
+
+    await abrirEFinalizar();
+    await act(async () => raiz.unmount());
+    raiz = createRoot(hospedeiro);
+    await abrirEFinalizar();
+
+    expect(createOrder).toHaveBeenCalledTimes(2);
+    const [primeiro, segundo] = createOrder.mock.calls;
+    expect(primeiro[0].idempotencyKey).toEqual(expect.any(String));
+    expect(segundo[0].idempotencyKey).toBe(primeiro[0].idempotencyKey);
+  });
 
   it("logada, falha de rede: o aviso e o toast NÃO prometem 'não sai em dobro' e mandam conferir Meus pedidos", async () => {
     // A cliente com conta não tem compra congelada: se a resposta se perdeu

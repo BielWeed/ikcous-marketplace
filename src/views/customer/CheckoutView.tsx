@@ -2466,14 +2466,12 @@ export function CheckoutViewDaConta({
   // (supabase/migrations/20260807000000_reserva_com_expiracao.sql:113-116).
   // A spec do webhook confirma que esse status "não toca estoque nem
   // status" (docs/superpowers/specs/2026-08-07-fase-3-webhook-design.md:79)
-  // e a decisão do Gabriel (mesma spec, linha 136, e reafirmada em
-  // 16/08/2026 para o texto desta tela) é que ninguém automático reativa o
-  // pedido: ele decide caso a caso, pelo painel, depois do push "Pagamento
-  // fora do fluxo" que o webhook manda ao lojista. Mostrar "a loja já está
+  // e ninguém automático reativa o pedido: o lojista recebe o push "Pagamento
+  // fora do fluxo" e devolve o valor pelo painel. Mostrar "a loja já está
   // preparando seu pedido" aqui seria mentir sobre um pedido cancelado — a
   // tela própria deste estado (PagamentoForaDoPrazoView, abaixo) diz que o
-  // dinheiro entrou, que o prazo venceu e que a loja entra em contato para
-  // confirmar ou devolver o valor, sem prometer entrega.
+  // dinheiro entrou, que o prazo venceu, que o pedido não vai seguir e que a
+  // loja entra em contato para devolver o valor.
   //
   // Confirmado por dois caminhos independentes — o evento de realtime
   // (onRealtimeEvent, acima) e a verificação periódica (useEffect abaixo,
@@ -2796,7 +2794,7 @@ export function CheckoutViewDaConta({
   //
   // `foraDoPrazo` (r55-d): o pagamento chegou DEPOIS de a reserva vencer
   // (`pago_apos_expirar`) — a mesma identidade, outra tela (PagamentoForaDoPrazoView,
-  // "a loja vai te contatar"), nunca o texto genérico de "não está aguardando".
+  // "a loja vai devolver"), nunca o texto genérico de "não está aguardando".
   const [confirmacaoDaRecarga, setConfirmacaoDaRecarga] = useState<{
     readonly pedidoId: string;
     readonly userId: string;
@@ -11624,7 +11622,7 @@ function PedidoCanceladoAposPagamentoView({
       </p>
       <Button
         onClick={() => onNavigate("orders")}
-        className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+        className="min-h-11 w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
       >
         Ver meus pedidos
       </Button>
@@ -11707,20 +11705,21 @@ function PagamentoConfirmadoView({
 }
 
 // CHECKOUT-090: tela do pagamento recebido DEPOIS que o prazo de reserva
-// venceu. Decisão de produto do Gabriel (16/08/2026, tomada explicitamente
-// com ele — texto abaixo NÃO é redação livre): "Recebemos seu pagamento,
-// mas o prazo de reserva venceu. A loja vai te contatar em breve para
-// confirmar ou devolver o valor." Honesto, não promete o que talvez não
-// possa cumprir, e evita que a pessoa pague de novo achando que falhou.
+// venceu. O texto da tela é decisão de produto, NÃO redação livre. O de
+// 16/08/2026 ("... para confirmar ou devolver o valor") foi trocado em
+// 13/12/2026: hoje só existe devolver (o painel não reabre pedido cancelado
+// e a decisão de 28/11/2026 deixou um caminho só), então "confirmar" prometia
+// o que não acontece. A tela diz que o pedido não vai seguir, que o valor
+// volta e que quem ainda quer a peça pode fazer um pedido novo sem esperar o
+// dinheiro: este valor volta do mesmo jeito (decisão de 13/12/2026), dito
+// para ninguém achar que o segundo pedido consome o primeiro pagamento. O sino
+// (20261717000000) e o e-mail (htmlDoAvisoDePagamentoAtrasado) dizem o mesmo.
 //
-// Por trás: `payment_status = 'pago_apos_expirar'` significa que a
-// varredura do prazo já marcou `status='cancelled'` e já devolveu o
-// estoque (20260807000000_reserva_com_expiracao.sql:113-116) — a
-// mercadoria pode já ter sido vendida a outra pessoa. Um humano decide
-// caso a caso (spec do webhook, linha 136): reativa se ainda tiver a
-// mercadoria, ou estorna pelo painel do MP se não tiver. Por isso esta
-// tela NUNCA promete entrega, preparo, envio ou prazo — só que o dinheiro
-// chegou e que alguém vai falar com o cliente. Visual deliberadamente
+// Por trás: `payment_status = 'pago_apos_expirar'` vem sempre com
+// `status='cancelled'` e o estoque já devolvido (`confirmar_pagamento`:
+// pedido expirado pela varredura, ou cancelado com a cobrança ainda aberta)
+// — a mercadoria pode já ter sido vendida a outra pessoa. Por isso esta tela
+// NUNCA promete entrega, preparo, envio ou prazo. Visual deliberadamente
 // distinto do sucesso (âmbar, não esmeralda; ícone de alerta, não de
 // check): isto não é uma comemoração.
 interface PagamentoForaDoPrazoViewProps {
@@ -11754,7 +11753,7 @@ function PagamentoForaDoPrazoView({
     if (phone.length === 11 || phone.length === 10) {
       phone = `55${phone}`;
     }
-    const mensagem = `Olá! Paguei o pedido #${numeroDoPedido(orderId)}, mas o prazo de reserva venceu. Podem me ajudar?`;
+    const mensagem = `Olá! Paguei o pedido #${numeroDoPedido(orderId)}, mas o pedido tinha sido cancelado ou expirado. Podem me ajudar?`;
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     // Achado 2, rodada 5 (addendum): sem "noopener", a aba nova do wa.me
     // ganha `window.opener` apontando para esta tela — o destino (nem
@@ -11791,8 +11790,10 @@ function PagamentoForaDoPrazoView({
         />
         <div className="mx-auto max-w-[300px]">
           <p className="text-sm font-medium leading-relaxed text-zinc-500">
-            Recebemos seu pagamento, mas o prazo de reserva venceu. A loja vai
-            te contatar em breve para confirmar ou devolver o valor.
+            Recebemos seu pagamento, mas o pedido tinha sido cancelado ou
+            expirado, por isso o pedido não vai seguir. A loja vai entrar em
+            contato para devolver o valor. Se ainda quiser a peça, pode fazer um
+            pedido novo sem esperar: este valor volta para você do mesmo jeito.
           </p>
         </div>
       </div>

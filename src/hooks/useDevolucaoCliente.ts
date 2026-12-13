@@ -13,6 +13,7 @@ import {
   lerElegibilidade,
   lerResultadoDeStatus,
   lerResultadoSolicitacao,
+  marcarDesfeitasPelaLoja,
   mensagemDoErro,
 } from "@/lib/devolucao";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
@@ -211,7 +212,12 @@ export function useDevolucaoCliente(
                 : lerDevolucaoDetalhe(resposta.data);
               if (!detalhe) throw new Error();
             }
-            return { lista, detalhe };
+            const anteriores = await marcarDesfeitasPelaLoja(
+              lista.slice(1),
+              (ids) =>
+                supabase.rpc("devolucoes_desfeitas_pela_loja", { p_ids: ids }),
+            );
+            return { lista: [...lista.slice(0, 1), ...anteriores], detalhe };
           })(),
           PRAZO_DA_LEITURA_MS,
         );

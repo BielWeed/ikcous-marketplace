@@ -179,6 +179,7 @@ describe("Devolução no painel — vale-troca e troca nunca somam o frete de id
       concluir: vi.fn().mockResolvedValue({}),
       registrarReembolsoPorFora: vi.fn(),
       reprovar: vi.fn(),
+      desfazerRegistro: vi.fn(),
     };
 
     await act(async () => {

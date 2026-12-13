@@ -688,7 +688,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     expect(hospedeiro.textContent).toContain("#ED-999");
     // Item 4 do relatório da tarefa: 'pago' NUNCA pode cair na tela de fora
     // do prazo — os dois estados não podem se confundir em nenhuma direção.
-    expect(hospedeiro.textContent).not.toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).not.toContain(
+      "tinha sido cancelado ou expirado",
+    );
   });
 
   it("o texto de 'pago' bate com o do detalhe do pedido: a loja VAI iniciar a separação, não 'já está preparando' (o pedido segue só recebido)", async () => {
@@ -745,7 +747,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     );
     // Metade positiva: a tela própria do estado, com as três informações que
     // o Gabriel decidiu (pagamento recebido, prazo vencido, loja contata).
-    expect(hospedeiro.textContent).toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
     // formatCurrency usa espaço não quebrável entre "R$" e o número.
     expect(hospedeiro.textContent?.replace(/\s/g, " ")).toContain("R$ 100,00");
     expect(hospedeiro.textContent).toContain("#ED-999");
@@ -771,7 +775,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     expect(hospedeiro.textContent).not.toContain(
       "A loja vai iniciar a separação",
     );
-    expect(hospedeiro.textContent).toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
     // formatCurrency usa espaço não quebrável entre "R$" e o número.
     expect(hospedeiro.textContent?.replace(/\s/g, " ")).toContain("R$ 100,00");
     expect(hospedeiro.textContent).toContain("#ED-999");
@@ -808,7 +814,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       });
     });
 
-    expect(hospedeiro.textContent).toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
     expect(
       localizarBotaoPorTexto(hospedeiro, "Falar com a Loja"),
     ).toBeUndefined();
@@ -829,7 +837,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       });
     });
 
-    expect(hospedeiro.textContent).toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
     expect(
       localizarBotaoPorTexto(hospedeiro, "Falar com a Loja"),
     ).toBeUndefined();
@@ -871,7 +881,7 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     ];
     expect(url.startsWith("https://wa.me/5534999998888?text=")).toBe(true);
     expect(decodeURIComponent(url.split("?text=")[1] ?? "")).toBe(
-      "Olá! Paguei o pedido #ED-999, mas o prazo de reserva venceu. Podem me ajudar?",
+      "Olá! Paguei o pedido #ED-999, mas o pedido tinha sido cancelado ou expirado. Podem me ajudar?",
     );
     expect(alvo).toBe("_blank");
     expect(recursos).toBe("noopener,noreferrer");
@@ -1172,7 +1182,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
     // 'expirado' não é terminal — a tela continua esperando, sem trocar de
     // estado (é exatamente o que a varredura pode gravar antes do
     // pagamento chegar).
-    expect(hospedeiro.textContent).not.toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).not.toContain(
+      "tinha sido cancelado ou expirado",
+    );
     expect(hospedeiro.textContent).not.toContain("Pagamento Confirmado");
 
     mockRespostaPoll = {
@@ -1186,7 +1198,9 @@ describe("CheckoutView — confirmação de pagamento na tela do PIX (CHECKOUT-0
       await vi.advanceTimersByTimeAsync(10_000);
     });
 
-    expect(hospedeiro.textContent).toContain("prazo de reserva venceu");
+    expect(hospedeiro.textContent).toContain(
+      "tinha sido cancelado ou expirado",
+    );
   });
 
   it.each(["recusado", "estornado"])(

@@ -456,7 +456,7 @@ describe("CheckoutView — pagamento recebido fora do prazo (contraste AA)", () 
     expect(hospedeiro.textContent).toContain(
       paymentStatus === "pago"
         ? "Pagamento Confirmado"
-        : "prazo de reserva venceu",
+        : "tinha sido cancelado ou expirado",
     );
   }
 

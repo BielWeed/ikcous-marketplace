@@ -3,6 +3,7 @@ import {
   Check,
   Loader2,
   PackageCheck,
+  RotateCcw,
   Tag,
   Truck,
   Unlock,
@@ -339,11 +340,14 @@ export function AcoesDaDevolucao({
   // "Confirmar". Comprar o código com o saldo do Melhor Envio e marcar como
   // recebida não têm volta num toque só.
   const [confirmando, setConfirmando] = useState<
-    "etiqueta" | "recebida" | null
+    "etiqueta" | "recebida" | "desfazer" | null
   >(null);
   const gerarCodigoRef = useRef<HTMLButtonElement>(null);
   const marcarRecebidaRef = useRef<HTMLButtonElement>(null);
-  const devolverFoco = useRef<"etiqueta" | "recebida" | null>(null);
+  const desfazerRef = useRef<HTMLButtonElement>(null);
+  const devolverFoco = useRef<"etiqueta" | "recebida" | "desfazer" | null>(
+    null,
+  );
   const [rodadaDoFoco, setRodadaDoFoco] = useState(0);
   const {
     registro: registroDeRascunhos,
@@ -372,7 +376,11 @@ export function AcoesDaDevolucao({
   useEffect(() => {
     if (ocupado || devolverFoco.current === null) return;
     const origem =
-      devolverFoco.current === "etiqueta" ? gerarCodigoRef : marcarRecebidaRef;
+      devolverFoco.current === "etiqueta"
+        ? gerarCodigoRef
+        : devolverFoco.current === "desfazer"
+          ? desfazerRef
+          : marcarRecebidaRef;
     devolverFoco.current = null;
     const botao = origem.current;
     // Se a pessoa já seguiu para outro controle durante a espera, não a interrompa.
@@ -965,6 +973,32 @@ export function AcoesDaDevolucao({
                 Reprovar
               </button>
             </div>
+
+            {detalhe.origem === "loja" &&
+              (confirmando === "desfazer" ? (
+                <ConfirmacaoDaAcao
+                  testId="confirmar-desfazer-registro"
+                  aviso="Só para registro feito no pedido ou no item errado. O histórico fica guardado, estoque e dinheiro não mudam, e a cliente com conta recebe um aviso sem recusa. Se registrar de novo, o prazo é conferido pela data de hoje e pode já ter acabado."
+                  rotuloConfirmar="Desfazer registro"
+                  ocupado={ocupado}
+                  carregando={girando("desfazer_registro")}
+                  onConfirmar={() => void confirmarAcao(ficha.desfazerRegistro)}
+                  onCancelar={cancelarConfirmacao}
+                />
+              ) : (
+                <button
+                  type="button"
+                  ref={desfazerRef}
+                  disabled={ocupado}
+                  onClick={() => setConfirmando("desfazer")}
+                  className={cn(BOTAO_SECUNDARIO, "w-full")}
+                >
+                  {girando("desfazer_registro") ?? (
+                    <RotateCcw className="size-4" />
+                  )}
+                  Registrei errado
+                </button>
+              ))}
 
             {modo === "concluir" && (
               <div className="space-y-4" data-testid="form-concluir">

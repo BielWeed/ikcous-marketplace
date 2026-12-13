@@ -36,6 +36,7 @@
 // pedido já nasceu, o banco devolve o ORIGINAL (com o frete de então) e a tela
 // mostra o total dele, não o da tela.
 
+import { localStorageSeguro } from "./armazenamento-seguro";
 import { PRAZO_DA_RETENTATIVA_MS } from "./pedido-sem-resposta";
 import { gerarUuidV4 as gerarUuidDaCompra } from "./uuid-v4";
 
@@ -166,20 +167,13 @@ export interface OpcoesDoGerenciadorDeChave {
 }
 
 /**
- * O armazenamento da chave é o localStorage. Até o ACESSO a ele pode lançar
- * (SecurityError, política do navegador): sem armazenamento a chave continua
- * valendo na instância, e a compra nunca fica presa aqui.
+ * O armazenamento da chave é o localStorage. Com ele recusado pelo navegador
+ * (dados do site bloqueados, aparelho cheio) o registro fica na cópia em
+ * memória: quem sai do checkout e volta, com a página aberta, repete a mesma
+ * chave em vez de criar um segundo pedido. A compra nunca fica presa aqui.
  */
 export function armazenamentoDaChaveDoPedido(): ArmazenamentoSimples {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-    };
-  }
+  return localStorageSeguro();
 }
 
 /** Na troca direta de conta, não herdar o registro de quem saiu. */

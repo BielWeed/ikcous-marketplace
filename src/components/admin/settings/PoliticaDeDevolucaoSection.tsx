@@ -39,10 +39,10 @@ import {
   METODOS_NACIONAIS,
   MINIMO_ARREPENDIMENTO_DIAS,
   MINIMO_VICIO_DIAS,
-  explicacaoMetodo,
+  explicacaoMetodoNaLoja,
   lerPolitica,
   mensagemDoErro,
-  rotuloMetodo,
+  rotuloMetodoNaLoja,
 } from "@/lib/devolucao";
 import { trocarNomeNaLista } from "@/lib/gestao-de-categorias";
 import {
@@ -851,8 +851,8 @@ export function PoliticaDeDevolucaoSection({
           {METODOS_LOCAIS.map((m) => (
             <LinhaDeInterruptor
               key={m}
-              rotulo={rotuloMetodo(m)}
-              ajuda={explicacaoMetodo(m)}
+              rotulo={rotuloMetodoNaLoja(m)}
+              ajuda={explicacaoMetodoNaLoja(m)}
               ligado={form.metodos_locais.includes(m)}
               onMudar={(v) => alternarMetodo("metodos_locais", m, v)}
             />
@@ -863,11 +863,11 @@ export function PoliticaDeDevolucaoSection({
           {METODOS_NACIONAIS.map((m) => (
             <LinhaDeInterruptor
               key={m}
-              rotulo={rotuloMetodo(m)}
+              rotulo={rotuloMetodoNaLoja(m)}
               ajuda={
                 m === "etiqueta_reversa"
                   ? "Só aparece quando o pedido saiu por etiqueta do Melhor Envio."
-                  : explicacaoMetodo(m)
+                  : explicacaoMetodoNaLoja(m)
               }
               ligado={form.metodos_nacionais.includes(m)}
               onMudar={(v) => alternarMetodo("metodos_nacionais", m, v)}

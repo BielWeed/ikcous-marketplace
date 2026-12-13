@@ -392,6 +392,23 @@ describe("Registrar devolução na ficha do pedido", () => {
     expect(folha()?.querySelector('[role="alert"]')?.textContent).toBe(frase);
   });
 
+  // Em 360x740 a recusa nascia no fim do corpo que rola, abaixo do visível.
+  it("a recusa fica fora do corpo que rola, colada no rodapé do botão", async () => {
+    banco.registrar = () =>
+      Promise.resolve({
+        data: null,
+        error: { code: "22023", message: "Recusado." },
+      });
+    await abrir();
+    await preencher();
+    await clicar(confirmar());
+    const alerta = folha()?.querySelector('[role="alert"]');
+    expect(alerta).toBeTruthy();
+    expect(alerta?.closest("[data-ajuste-vitrine-corpo]")).toBeNull();
+    const rodape = confirmar()?.closest('[data-slot="sheet-footer"]');
+    expect(rodape?.previousElementSibling?.contains(alerta ?? null)).toBe(true);
+  });
+
   it("devolução repetida (23505) não mostra texto técnico", async () => {
     banco.registrar = () =>
       Promise.resolve({
@@ -405,7 +422,7 @@ describe("Registrar devolução na ficha do pedido", () => {
     await preencher();
     await clicar(confirmar());
     expect(folha()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "Já existe uma devolução em andamento para este pedido.",
+      "Já existe uma devolução em andamento para este pedido. A cliente pode ter aberto pelo app: confira em Devoluções.",
     );
   });
 

@@ -11,9 +11,11 @@ import {
   fraseDasPecasDeProdutoExcluido,
   lerDevolucaoDetalhe,
   lerListaAdmin,
+  lerRegistroDesfeito,
   lerRespostaEtiquetaReversa,
   lerResultadoDeStatus,
   lerResultadoLiberacaoVinculo,
+  marcarDesfeitasPelaLoja,
   mensagemDoErro,
   reaisComVirgula,
   totalAbertas,
@@ -232,11 +234,15 @@ export function useDevolucoesAdmin(args: {
           void buscar(0, Math.min(LIMITE_MAXIMO, lidasRef.current + PAGINA));
           return;
         }
+        const itens = await marcarDesfeitasPelaLoja(lista.itens, (ids) =>
+          supabase.rpc("devolucoes_desfeitas_pela_loja", { p_ids: ids }),
+        );
+        if (!valeAinda()) return;
         setItens((antes) => {
-          if (offset === 0) return lista.itens;
+          if (offset === 0) return itens;
           // Item novo no servidor desloca a paginação: não repete id.
           const vistos = new Set(antes.map((i) => i.id));
-          return [...antes, ...lista.itens.filter((i) => !vistos.has(i.id))];
+          return [...antes, ...itens.filter((i) => !vistos.has(i.id))];
         });
         lidasRef.current = offset + lista.itens.length;
         setLidas(lidasRef.current);
@@ -376,7 +382,8 @@ export type AcaoEmVoo =
   | "etiqueta"
   | "concluir"
   | "reprovar"
-  | "liberar_vinculo";
+  | "liberar_vinculo"
+  | "desfazer_registro";
 
 export interface FichaDaDevolucao {
   detalhe: DevolucaoDetalhe | null;
@@ -428,6 +435,8 @@ export interface FichaDaDevolucao {
     origemSaida?: OrigemDaSaida,
   ) => Promise<unknown>;
   reprovar: (motivo: string) => Promise<boolean>;
+  /** "Registrei errado": só a devolução que a loja abriu e em que nada andou. */
+  desfazerRegistro: () => Promise<boolean>;
 }
 
 /** Renova as fotos antes dos 10 min (600 s) da assinatura vencerem. */
@@ -832,6 +841,22 @@ export function useDevolucaoAdmin(
     [id, executar],
   );
 
+  const desfazerRegistro = useCallback(async () => {
+    if (!id) return false;
+    const r = await executar(
+      "desfazer_registro",
+      () => supabase.rpc("admin_devolucao_desfazer_registro", { p_id: id }),
+      lerRegistroDesfeito,
+    );
+    if (r?.ja_desfeita) toast.info("Esse registro já estava desfeito.");
+    else if (r) {
+      toast.success(
+        "Registro desfeito. Pode registrar de novo na ficha do pedido.",
+      );
+    }
+    return r !== null;
+  }, [id, executar]);
+
   const gerarEtiquetaReversa = useCallback(async () => {
     if (!id || emVooRef.current) return false;
     emVooRef.current = true;
@@ -1121,5 +1146,6 @@ export function useDevolucaoAdmin(
     concluir,
     registrarReembolsoPorFora,
     reprovar,
+    desfazerRegistro,
   };
 }
