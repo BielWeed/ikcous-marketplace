@@ -11622,7 +11622,7 @@ function PedidoCanceladoAposPagamentoView({
       </p>
       <Button
         onClick={() => onNavigate("orders")}
-        className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+        className="min-h-11 w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
       >
         Ver meus pedidos
       </Button>

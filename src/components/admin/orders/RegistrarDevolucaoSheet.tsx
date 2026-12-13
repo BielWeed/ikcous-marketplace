@@ -278,6 +278,13 @@ function RegistrarDevolucaoSheet({
       sobretitulo={null}
       descricao="Use quando a peça já voltou para a loja."
       aoFechar={fechar}
+      aviso={
+        erro && (
+          <p role="alert" className="text-sm text-red-400">
+            {erro}
+          </p>
+        )
+      }
       rodape={
         <>
           <button
@@ -489,12 +496,6 @@ function RegistrarDevolucaoSheet({
               <p className="mt-2 text-xs text-amber-300">{avisoDeCategorias}</p>
             )}
           </section>
-
-          {erro && (
-            <p role="alert" className="text-sm text-red-400">
-              {erro}
-            </p>
-          )}
         </fieldset>
       )}
     </FolhaInferior>

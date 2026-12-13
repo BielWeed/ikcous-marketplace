@@ -191,6 +191,8 @@ describe("CheckoutView — Pix pago em pedido cancelado", () => {
       /ver meus pedidos/i.test(b.textContent ?? ""),
     );
     expect(botao).toBeDefined();
+    // Alvo de toque de 44px: o Button nasce com h-9 (36px).
+    expect(botao!.classList.contains("min-h-11")).toBe(true);
     act(() => botao!.click());
     expect(irPara).toHaveBeenCalledWith("orders");
   });
