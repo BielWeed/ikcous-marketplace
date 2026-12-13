@@ -1,4 +1,18 @@
 {
+  "1.5.319": {
+    "titulo": "Desfazer devolução e avisos mais claros",
+    "novidades": [
+      "Registrou uma devolução por engano? Enquanto nada tiver sido feito nela, o botão \"Registrei errado\" desfaz o registro."
+    ],
+    "correcoes": [
+      "Quem paga um pedido já cancelado ou expirado agora é avisado, no sino, no e-mail e na tela, de que o pedido não segue e de que a loja devolve o valor.",
+      "Se o banco recusar um \"Registrar devolução\", o motivo aparece logo acima do botão, sem ficar escondido.",
+      "A chave e o comprovante da compra continuam funcionando quando o navegador bloqueia o armazenamento."
+    ],
+    "melhorias": [
+      "O motivo e a forma da devolução aparecem no painel escritos do ponto de vista da loja."
+    ]
+  },
   "1.5.318": {
     "titulo": "Registrar devolução direto na ficha do pedido",
     "novidades": [
