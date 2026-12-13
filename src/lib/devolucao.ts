@@ -206,6 +206,16 @@ const ROTULO_MOTIVO = new Map<MotivoDevolucao, string>([
   ["outro", "Outro motivo"],
 ]);
 
+// No painel quem lê é a lojista, inclusive o que ela mesma registrou: os
+// motivos que falam como a cliente ficam neutros. Os demais valem para os dois.
+const ROTULO_MOTIVO_NA_LOJA = new Map<MotivoDevolucao, string>([
+  ["nao_gostei", "Não agradou"],
+  ["cor_diferente", "Cor diferente do esperado"],
+  ["desisti", "Desistência da compra"],
+  ["produto_errado", "Produto errado"],
+  ["faltando_peca", "Falta peça ou item"],
+]);
+
 const ROTULO_RESOLUCAO = new Map<ResolucaoDevolucao, string>([
   ["reembolso", "Reembolso"],
   ["troca", "Troca"],
@@ -269,6 +279,8 @@ export const tituloDoStatusParaCliente = (s: StatusDevolucao) =>
   TITULO_STATUS_CLIENTE.get(s) ?? rotuloStatus(s);
 export const rotuloTipo = (t: TipoDevolucao) => ROTULO_TIPO.get(t) ?? t;
 export const rotuloMotivo = (m: MotivoDevolucao) => ROTULO_MOTIVO.get(m) ?? m;
+export const rotuloMotivoNaLoja = (m: MotivoDevolucao) =>
+  ROTULO_MOTIVO_NA_LOJA.get(m) ?? rotuloMotivo(m);
 export const rotuloResolucao = (r: ResolucaoDevolucao) =>
   ROTULO_RESOLUCAO.get(r) ?? r;
 export const explicacaoResolucao = (r: ResolucaoDevolucao) =>

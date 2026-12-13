@@ -28,7 +28,7 @@ import {
   rotuloCondicao,
   rotuloMetodo,
   rotuloModalidade,
-  rotuloMotivo,
+  rotuloMotivoNaLoja,
   rotuloResolucao,
   rotuloStatus,
 } from "@/lib/devolucao";
@@ -316,7 +316,9 @@ export function DetalheDaDevolucao({
                 <Linha rotulo="Cliente">
                   {(detalhe.pedido?.customer_name ?? "").trim() || "—"}
                 </Linha>
-                <Linha rotulo="Motivo">{rotuloMotivo(detalhe.motivo)}</Linha>
+                <Linha rotulo="Motivo">
+                  {rotuloMotivoNaLoja(detalhe.motivo)}
+                </Linha>
                 <Linha rotulo="Quer">
                   {rotuloResolucao(detalhe.resolucao_desejada)}
                 </Linha>
