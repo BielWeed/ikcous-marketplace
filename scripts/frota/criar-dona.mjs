@@ -443,20 +443,27 @@ function textoSeguro(e) {
   return `falha do tipo ${nomeSeguro(e)} (detalhe não impresso)`;
 }
 
-/** O que sai na tela do dono: as DUAS mensagens do WhatsApp. A senha vai
- * sozinha na segunda, UMA vez: a lojista copia a mensagem inteira, sem catar a
- * senha no meio de um parágrafo. */
-function blocoDaTela(email, senha, endereco) {
+/** O que sai na tela do dono: as DUAS mensagens do WhatsApp (criar-dona e
+ * redefinir-dona). A senha vai sozinha na segunda, UMA vez: a lojista copia a
+ * mensagem inteira, sem catar a senha no meio de um parágrafo. */
+export function blocoDasDuasMensagens({
+  titulo,
+  abertura,
+  instrucao,
+  email,
+  senha,
+  endereco,
+}) {
   return [
     "",
-    "==== SENHA PROVISORIA DA DONA: aparece so esta vez, so nesta tela ====",
+    `==== ${titulo}: aparece so esta vez, so nesta tela ====`,
     "Mande pelo WhatsApp para a dona da loja, em DUAS mensagens separadas:",
     "",
     "--- Mensagem 1 ---",
-    "Sua loja foi criada.",
+    abertura,
     `Endereço da loja: ${endereco}`,
     `E-mail: ${email}`,
-    "A senha provisória vai na próxima mensagem. Entre com ela e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.",
+    `A senha provisória vai na próxima mensagem. ${instrucao}`,
     "",
     "--- Mensagem 2 (só a senha) ---",
     senha,
@@ -465,6 +472,18 @@ function blocoDaTela(email, senha, endereco) {
     "=====================================================================",
     "",
   ].join("\n");
+}
+
+function blocoDaTela(email, senha, endereco) {
+  return blocoDasDuasMensagens({
+    titulo: "SENHA PROVISORIA DA DONA",
+    abertura: "Sua loja foi criada.",
+    instrucao:
+      "Entre com ela e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.",
+    email,
+    senha,
+    endereco,
+  });
 }
 
 const COMO_LIMPAR_A_CONTA =

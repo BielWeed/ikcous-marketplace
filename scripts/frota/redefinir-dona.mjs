@@ -65,6 +65,7 @@ import { criarAcessoOAuth } from "./acesso-oauth.mjs";
 import { ErroDoCofre, criarCofreDpapi } from "./cofre-local.mjs";
 import {
   ErroDaDona,
+  blocoDasDuasMensagens,
   escolherChaveDeServico,
   gerarSenhaProvisoria,
   normalizarEmailDaDona,
@@ -358,19 +359,18 @@ function telaInterativaValida(tela) {
   );
 }
 
-/** O que sai na tela do dono: o texto pronto do WhatsApp com a nova senha, UMA vez. */
-function blocoDaTela(email, senha) {
-  return [
-    "",
-    "==== NOVA SENHA PROVISORIA DA DONA: aparece so esta vez, so nesta tela ====",
-    "Copie o texto abaixo e mande em conversa direta no WhatsApp para a dona da loja:",
-    "",
-    `Sua senha foi redefinida. Entre com o e-mail ${email} e a senha provisória ${senha} e troque na hora em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois avise quando trocar.`,
-    "",
-    "A senha NAO foi gravada em lugar nenhum e nao sera mostrada de novo. Depois de copiar, limpe a tela (cls).",
-    "===========================================================================",
-    "",
-  ].join("\n");
+/** As duas mensagens do WhatsApp, no molde do criar-dona: a nova senha vai
+ * sozinha na segunda. */
+function blocoDaTela(email, senha, endereco) {
+  return blocoDasDuasMensagens({
+    titulo: "NOVA SENHA PROVISORIA DA DONA",
+    abertura: "Sua senha foi redefinida.",
+    instrucao:
+      "Entre com ela e troque na hora em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois avise quando trocar.",
+    email,
+    senha,
+    endereco,
+  });
 }
 
 /** Lê apenas o booleano `hook_send_email_enabled` de GET /config/auth (nunca
@@ -411,6 +411,7 @@ function notaDoGanchoDeEmail(ganchoLigado) {
  *   gestao: { pedir: Function, consultarBanco: Function },
  *   ref: string,
  *   slug: string,
+ *   endereco: string,  o endereço da loja que vai na mensagem (https://...)
  *   lerEntrada: (pergunta: string) => Promise<string>,
  *   fetch?: typeof fetch,
  *   aleatorio?: (n: number) => Uint8Array,
@@ -425,6 +426,7 @@ export async function redefinirDona(dep) {
     gestao,
     ref,
     slug,
+    endereco,
     lerEntrada,
     fetch: fetchFn,
     aleatorio,
@@ -635,7 +637,7 @@ export async function redefinirDona(dep) {
 
   // 8. a nova senha aparece UMA vez, só na tela, e é zerada logo após
   try {
-    tela.escrever(blocoDaTela(email, senha));
+    tela.escrever(blocoDaTela(email, senha, endereco));
   } catch {
     return incerto(
       "a senha da dona foi trocada e confirmada no banco, mas a tela não conseguiu mostrar a nova senha provisória (nenhuma senha foi gravada e a conta NÃO foi apagada). Abra um terminal interativo limpo e rode redefinir-dona de novo para gerar outra senha provisória.",
@@ -767,6 +769,7 @@ export async function executarCli(argv = process.argv.slice(2), deps = {}) {
     TETO_DO_SLUG,
     criarEstadoEmArquivo,
     criarLeitorDeLinhas,
+    dominioNoCadastro,
     mascararEmail,
     refAlheio,
     telaDoDonoReal,
@@ -880,7 +883,7 @@ export async function executarCli(argv = process.argv.slice(2), deps = {}) {
   if (!aplicar) {
     return devolver(
       INCERTO,
-      `ENSAIO (sem --aplicar, nada foi lido nem gravado): exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp.`,
+      `ENSAIO (sem --aplicar, nada foi lido nem gravado): exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, sozinha na segunda mensagem pronta do WhatsApp.`,
     );
   }
 
@@ -936,6 +939,7 @@ export async function executarCli(argv = process.argv.slice(2), deps = {}) {
       gestao,
       ref,
       slug,
+      endereco: `https://${dominioNoCadastro({ canaisBrutos }, slug, ref)}`,
       lerEntrada: deps.lerEntrada ?? ((p) => leitor.ler(p)),
       fetch: fetchFn,
       aleatorio: deps.aleatorio,

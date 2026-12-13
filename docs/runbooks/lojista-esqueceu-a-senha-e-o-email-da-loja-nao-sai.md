@@ -182,10 +182,11 @@ node scripts/frota/nova-loja.mjs redefinir-dona --loja <slug> --aplicar
   já tiver registro) é a própria dona da loja; lê `hook_send_email_enabled` só para te avisar na
   mensagem se o gancho está desligado ou ligado falhando; gera uma senha provisória forte, aplica
   pelo Auth Admin (`PUT`, jamais `DELETE`), confirma por releitura que o hash da senha mudou e
-  mostra o texto pronto do WhatsApp **uma vez só na sua tela**.
+  mostra **duas mensagens prontas** do WhatsApp **uma vez só na sua tela**: a primeira com o
+  endereço da loja, o e-mail e como trocar a senha; a segunda é **só a senha**.
 - **Se der `INCERTO`:** nenhuma senha é mostrada (ou a tela falhou depois da troca) e a conta
   **não** é apagada. Basta abrir um terminal limpo e rodar `redefinir-dona` de novo.
-- **Depois de copiar** o texto do WhatsApp e mandar em conversa direta para ela, limpe a tela (`cls`)
+- **Depois de copiar** as duas mensagens e mandar, uma de cada vez, em conversa direta para ela, limpe a tela (`cls`)
   e siga para o **Passo 6**.
 
 ### 5B — IKCOUS e Savy (ou se o comando recusar)

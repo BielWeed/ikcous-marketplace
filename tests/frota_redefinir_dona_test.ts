@@ -508,10 +508,17 @@ async function estadoDoPasso(a, passo) {
   return JSON.parse(await lerEstado(a)).passos[passo]?.veredito;
 }
 
+/** A primeira mensagem do WhatsApp: endereço, e-mail e o que fazer, SEM senha. */
+const MENSAGEM_1 = (email, host = `${SLUG}.vercel.app`) =>
+  `Sua senha foi redefinida.\nEndereço da loja: https://${host}\nE-mail: ${email}\nA senha provisória vai na próxima mensagem. Entre com ela e troque na hora em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois avise quando trocar.`;
+const ROTULO_DA_SENHA = "--- Mensagem 2 (só a senha) ---";
+
+/** A senha que o dono viu, tirada do texto da tela. */
 function senhaDaTela(a) {
-  const m = /senha provisória (\S+) e troque/.exec(a.tela.join("\n"));
-  assert(m, `a tela não trouxe a senha provisória: ${a.tela.join("\n")}`);
-  return m[1];
+  const linhas = a.tela.join("\n").split("\n");
+  const i = linhas.indexOf(ROTULO_DA_SENHA);
+  assert(i >= 0 && linhas[i + 1], "a tela não trouxe a senha provisória");
+  return linhas[i + 1];
 }
 
 function ocorrencias(texto, trecho) {
@@ -1221,11 +1228,10 @@ Deno.test("redefinir-dona: troca senha por PUT, pós-conferência confirma md5 n
   // bloco WhatsApp na tela com a senha EXATAMENTE 1 vez
   const tela = a.tela.join("\n");
   assertEquals(ocorrencias(tela, senha), 1);
-  assertStringIncludes(tela, EMAIL);
-  assertStringIncludes(
-    tela,
-    "Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha",
-  );
+  assertStringIncludes(tela, MENSAGEM_1(EMAIL));
+  // a senha vai SOZINHA na segunda mensagem: a lojista segura o dedo, copia e
+  // cola, sem catar 29 caracteres no meio de um parágrafo
+  assertStringIncludes(tela, `\n${ROTULO_DA_SENHA}\n${senha}\n\n`);
 
   // ordem das chamadas na Management API e somenteLeitura=true em TODAS as queries
   const ordem = a.api
@@ -1318,6 +1324,31 @@ Deno.test("redefinir-dona: troca senha por PUT, pós-conferência confirma md5 n
     Object.keys(JSON.parse(estado).passos["redefinir-dona"]).sort(),
     ["em", "veredito"],
   );
+});
+
+Deno.test("redefinir-dona: a mensagem leva o endereço que a loja USA (o do canal no cadastro), pelo nova-loja e pelo script direto", async () => {
+  const host = "nome-da-lojista.vercel.app";
+  const canaisBrutos = {
+    canais: {
+      ...CANAIS_BRUTOS.canais,
+      [REF]: {
+        nome: SLUG,
+        migrations: SLUG,
+        functions: SLUG,
+        enderecoDeReserva: host,
+      },
+    },
+  };
+  const a = await pronto({ canaisBrutos });
+  a.entradas.push(EMAIL, EMAIL);
+  const r = await executarPasso(pedido("redefinir-dona"), a.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(a.tela.join("\n"), MENSAGEM_1(EMAIL, host));
+
+  const b = await pronto({ canaisBrutos });
+  b.entradas.push(EMAIL, EMAIL);
+  assertEquals(await main(["--loja", SLUG, "--aplicar"], b.deps), 0);
+  assertStringIncludes(b.tela.join("\n"), MENSAGEM_1(EMAIL, host));
 });
 
 Deno.test("redefinir-dona: aceita dono_da_loja vazia (antes de definir-dono), conta inicialmente sem senha, e-mail com apóstrofo e hook_send_email_enabled=true ou indisponível", async () => {

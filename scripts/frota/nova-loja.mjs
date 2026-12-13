@@ -2369,7 +2369,7 @@ const dominioDaLoja = (slug) => `${slug}.vercel.app`;
 /** O endereço que a loja USA, para o conferir: o do canal dela no cadastro
  * (o endereco-com-nome.mjs o troca pelo nome da lojista); sem canal desta loja
  * legível, <slug>.vercel.app. */
-function dominioNoCadastro(d, slug, ref) {
+export function dominioNoCadastro(d, slug, ref) {
   try {
     const canais = d.canaisBrutos()?.canais;
     const c = Object.hasOwn(canais, ref) ? Reflect.get(canais, ref) : null;
@@ -2920,6 +2920,7 @@ async function passoRedefinirDona(pedido, d) {
     gestao,
     ref: pre.ref,
     slug,
+    endereco: `https://${dominioNoCadastro(d, slug, pre.ref)}`,
     lerEntrada: (pergunta) => d.lerEntrada(pergunta),
     fetch: d.fetch,
     aleatorio: d.aleatorio,
@@ -5051,7 +5052,7 @@ async function ensaio(pedido, d) {
     if (pre.r) return pre.r;
     return resultado(
       INCERTO,
-      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${pre.ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja pela autorização da org (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${pre.ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja pela autorização da org (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, sozinha na segunda mensagem pronta do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
   if (passo === "ligar-email") {
