@@ -10435,6 +10435,7 @@ export function CheckoutViewDaConta({
                 horizontal fica inteira a cargo do flex do container de
                 fora — sem transform nenhum disputando o mesmo eixo. */}
             <div
+              data-checkout-resumo=""
               className={cn(
                 "pointer-events-none fixed inset-x-0 z-[106] flex justify-center px-3.5",
                 "lg:static lg:flex lg:min-h-32 lg:flex-1 lg:flex-col lg:overflow-hidden lg:px-0",

@@ -31,10 +31,13 @@ describe("CheckoutView — barra fixa inferior em tela baixa", () => {
       regrasEncontradas.push({ media, decls });
     });
 
-    expect(regrasEncontradas).toHaveLength(1);
-    expect(regrasEncontradas[0].media).toBe(
+    // A segunda é o respiro menor do celular deitado (ver
+    // checkout-barra-compacta-celular-deitado.test.ts): não mexe no teto.
+    expect(regrasEncontradas.map((regra) => regra.media)).toEqual([
       "(width < 1024px) and (height <= 500px)",
-    );
+      "(width < 1024px) and (height <= 500px) and (orientation: landscape)",
+    ]);
+    expect(regrasEncontradas[1].decls).toEqual({ "padding-block": "0.25rem" });
     expect(regrasEncontradas[0].decls["max-height"]).toBe("50dvh");
     expect(regrasEncontradas[0].decls["overflow-y"]).toBe("auto");
   });
