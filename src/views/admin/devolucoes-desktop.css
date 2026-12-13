@@ -1,5 +1,14 @@
 /* O layout móvel continua na view. A ficha desktop só abre em duas
    colunas internas quando há espaço nela, não apenas na tela. */
+/* No celular a ficha cobre a tela. O `view-transition-name` do <main> (inline,
+   AdminLayout) cria uma camada própria que prendia o z-[130] dela: o topo do
+   painel ficava por cima do fechar e do atualizar. Só enquanto há ficha. */
+@media (width < 1024px) {
+  #conteudo-do-painel:has([data-devolucoes-ficha]) {
+    view-transition-name: none !important;
+  }
+}
+
 @media (width >= 1024px) {
   [data-pedidos-devolucoes] > div {
     width: 100%;

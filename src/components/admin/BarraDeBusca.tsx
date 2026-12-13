@@ -192,7 +192,7 @@ export function BarraDeBusca({
   return (
     <div
       data-barra-de-busca
-      className="sticky top-0 z-30 -mx-5 h-[117px] shrink-0 space-y-2 border-b border-admin-border bg-admin-bg/95 px-5 py-2 backdrop-blur-md"
+      className="sticky top-0 z-30 -mx-5 min-h-[117px] shrink-0 space-y-2 border-b border-admin-border bg-admin-bg/95 px-5 py-2 backdrop-blur-md lg:h-[117px] lg:min-h-0"
     >
       <div className="flex items-center gap-2">
         <div className="group relative min-w-0 flex-1">
@@ -226,7 +226,10 @@ export function BarraDeBusca({
           aria-label={proximoModo}
           title={proximoModo}
           onClick={() => onMudarModo(detalhada ? "compact" : "detailed")}
-          className={cn(BOTAO, "size-12 shrink-0 rounded-2xl p-0 text-sky-300")}
+          className={cn(
+            BOTAO,
+            "size-[48px] shrink-0 rounded-2xl p-0 text-sky-300",
+          )}
         >
           <IconeModo aria-hidden="true" className="size-5" />
           {(produtos || rotulosDesktop) && (
@@ -256,7 +259,7 @@ export function BarraDeBusca({
             if (onAbrirFiltros) onAbrirFiltros();
             else setAberta(true);
           }}
-          className={cn(BOTAO, "relative size-12 shrink-0 rounded-2xl p-0")}
+          className={cn(BOTAO, "relative size-[48px] shrink-0 rounded-2xl p-0")}
         >
           <SlidersHorizontal aria-hidden="true" className="size-5" />
           {filtrosAtivos > 0 && (

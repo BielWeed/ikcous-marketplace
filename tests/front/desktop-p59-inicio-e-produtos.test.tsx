@@ -163,8 +163,10 @@ const GRADE_DO_INICIO_NO_CELULAR = "space-y-6";
 // Idem, cada uma das três colunas (nenhuma tem classe de computador).
 const COLUNA_DO_INICIO_NO_CELULAR = "min-w-0 space-y-6";
 // O valor grande de "Hoje" com receita positiva (tom que não é "neutro").
+// 13/12/2026: o piso virou `min(1.875rem,11vw)` — com a letra do celular
+// aumentada o total partia em duas linhas; com letra normal o tamanho é o mesmo.
 const VALOR_DE_HOJE_NO_CELULAR =
-  "text-[clamp(1.875rem,9.5vw,3rem)] leading-none break-words font-bold tabular-nums tracking-tight [overflow-wrap:anywhere] text-white";
+  "text-[clamp(min(1.875rem,11vw),9.5vw,3rem)] leading-none break-words font-bold tabular-nums tracking-tight [overflow-wrap:anywhere] text-white";
 // O resumo do cartão detalhado de produto.
 const RESUMO_DO_PRODUTO_NO_CELULAR =
   "produto-resumo mt-3 grid grid-cols-3 gap-2";
@@ -374,7 +376,7 @@ describe("P59 Início do painel: três colunas só de 1280 px em diante", () => 
     );
     // Mutante 6: o tamanho entra editado DENTRO do literal do celular.
     const editadoNoCelular = valor.className.replace(
-      "text-[clamp(1.875rem,9.5vw,3rem)]",
+      "text-[clamp(min(1.875rem,11vw),9.5vw,3rem)]",
       "text-[2.25rem]",
     );
     expect(violacoesDoValorDeHoje(editadoNoCelular)).toContain("celular mudou");

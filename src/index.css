@@ -1373,6 +1373,21 @@ body.admin-modal-open .active-scroll-container {
   position: relative;
   padding: 10px;
 }
+/* Relatórios e Financeiro: empilham quando o nome não cabe ao lado, e o ícone
+   (36 px) não cresce junto com a letra. */
+.admin-prateleira > [aria-label="Atalhos do painel"] {
+  flex-wrap: wrap;
+}
+.admin-prateleira > [aria-label="Atalhos do painel"] > button {
+  flex-basis: 7.5rem;
+}
+.admin-prateleira
+  > [aria-label="Atalhos do painel"]
+  > button
+  > span[aria-hidden] {
+  width: 36px;
+  height: 36px;
+}
 .admin-prateleira:empty {
   display: none;
 }
@@ -1785,6 +1800,60 @@ body.admin-modal-open .active-scroll-container {
 
   [data-folha-financeira] [data-folha-financeira-dica] {
     display: none;
+  }
+}
+
+/* Celular DEITADO (baixo, abaixo do computador): topo, menu de baixo e a caixa
+   do total deixavam ~62 px de formulário em 740x360. A caixa vira uma linha só
+   (Total e Finalizar, quebrando se a letra for grande); Subtotal/Entrega saem
+   da vista (o leitor de tela ainda lê) e ficam no "ver mais", que passa a abrir
+   POR CIMA da caixa (z-[110]). Os avisos que bloqueiam a compra continuam. */
+@media (width < 1024px) and (height <= 500px) and (orientation: landscape) {
+  [data-checkout-barra-inferior] {
+    padding-block: 0.25rem;
+  }
+
+  [data-checkout-barra-inferior] .checkout-barra {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+  }
+
+  [data-checkout-barra-inferior] .checkout-values {
+    display: block;
+  }
+
+  [data-checkout-barra-inferior] .checkout-values > div:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  [data-checkout-barra-inferior] .checkout-values > div:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    border-width: 0;
+    padding: 0;
+  }
+
+  [data-checkout-barra-inferior] .checkout-finalizar {
+    flex: 1 1 12rem;
+    width: auto;
+  }
+
+  [data-checkout-barra-inferior]
+    [data-testid="checkout-pendencia-identificacao"] {
+    margin-top: 0;
+  }
+
+  [data-checkout-resumo] {
+    z-index: 111;
   }
 }
 

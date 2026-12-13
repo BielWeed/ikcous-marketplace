@@ -11,12 +11,19 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import {
+  DEITADO_A_FOLHA_ROLA,
+  DEITADO_O_CORPO_NAO_ROLA,
+  useTecladoJaAbriu,
+} from "@/hooks/useFolhaSobeComOTeclado";
+import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 
 /**
  * A folha das Vitrines: sobe de baixo (o polegar alcança), corpo que rola
  * sozinho e rodapé com a ação principal sempre à vista. No computador vira
  * gaveta pelo Sheet compartilhado e, a partir de 1280 px, janela central.
+ * Exceção: celular deitado, depois que o teclado abre: a folha inteira rola.
  *
  * Quem fecha é SEMPRE `aoFechar` (X, véu e Esc) — a folha não guarda estado.
  *
@@ -61,6 +68,11 @@ export function FolhaInferior({
   // variável CSS lida só nas classes do celular: a gaveta do computador (`lg:`)
   // não muda, e um `bottom` inline venceria o `lg:bottom-auto`.
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
+  const rolaInteira = useTecladoJaAbriu(
+    aberta,
+    teclado > 0,
+    "data-folha-inferior",
+  );
   // Ao focar um campo, traz ele à vista dentro do corpo que rola (o teclado
   // leva um tempo para abrir: o segundo efeito refaz a rolagem).
   useEffect(() => {
@@ -115,7 +127,10 @@ export function FolhaInferior({
               } as CSSProperties)
             : undefined
         }
-        className="bottom-[var(--teclado-da-folha,0px)] mx-auto max-h-[min(92dvh,var(--altura-da-folha,92dvh))] w-full gap-0 rounded-t-[28px] border-admin-border bg-zinc-950 p-0 text-white sm:max-w-xl"
+        className={cn(
+          "bottom-[var(--teclado-da-folha,0px)] mx-auto max-h-[min(92dvh,var(--altura-da-folha,92dvh))] w-full gap-0 rounded-t-[28px] border-admin-border bg-zinc-950 p-0 text-white sm:max-w-xl",
+          rolaInteira && DEITADO_A_FOLHA_ROLA,
+        )}
       >
         <SheetHeader className="px-5 pb-1 pt-3 text-left">
           <AlcaDaFolha
@@ -147,7 +162,10 @@ export function FolhaInferior({
         </SheetHeader>
         <div
           data-ajuste-vitrine-corpo=""
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-4"
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-5 pb-4",
+            rolaInteira && DEITADO_O_CORPO_NAO_ROLA,
+          )}
         >
           {children}
         </div>

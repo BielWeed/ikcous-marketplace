@@ -1,4 +1,14 @@
 {
+  "1.5.321": {
+    "titulo": "Celular deitado e letra grande",
+    "novidades": [],
+    "correcoes": [
+      "No celular deitado, as janelas do painel que sobem de baixo, como registrar devolução e responder um cliente, agora rolam inteiras com o teclado aberto e não saltam quando ele fecha.",
+      "No celular deitado, o total na hora de finalizar a compra ocupa menos espaço.",
+      "Com a letra do celular aumentada, a ficha da devolução, a busca, os preços e os atalhos do painel voltam a caber na tela."
+    ],
+    "melhorias": []
+  },
   "1.5.320": {
     "titulo": "Letra grande do celular",
     "novidades": [],

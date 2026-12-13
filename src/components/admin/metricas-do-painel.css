@@ -47,6 +47,23 @@
   min-width: 0;
 }
 
+/* O aviso de pagamento recusado cabe em duas linhas nos 28 px da nota, em vez
+   de sair cortado. No computador quem manda é o CSS de cada tela. */
+@media (width < 1024px) {
+  .metricas-painel-nota:has([data-aviso]) {
+    overflow-y: auto;
+    white-space: normal;
+    line-height: 12px;
+  }
+
+  .metricas-painel-nota:has([data-aviso]) [data-aviso] > span {
+    gap: 4px;
+    padding-inline: 4px;
+    border-width: 0;
+    line-height: 12px;
+  }
+}
+
 .admin-topo-conteudo {
   padding-top: 12px;
 }

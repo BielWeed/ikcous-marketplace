@@ -120,7 +120,7 @@ it("busca reserva 117 px e chips 44 px mesmo sem categorias", async () => {
     ),
   );
   expect(host.querySelector("[data-barra-de-busca]")?.className).toContain(
-    "h-[117px]",
+    "min-h-[117px]",
   );
   expect(host.querySelector('[role="group"]')?.className).toContain("h-11");
   expect(host.querySelector("input")?.className).toContain("h-12");
