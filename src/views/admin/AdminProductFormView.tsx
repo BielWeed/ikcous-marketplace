@@ -2563,6 +2563,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
   const formularioSujo =
     isProductFormDirty(formData, initialData) ||
+    // Foto subindo ou que não subiu só existe nesta tela. Depois de salvar, quem
+    // publicou sem ela já decidiu.
+    (!showSuccess && (isImageUploading || fotosComFalha.length > 0)) ||
     temRascunhoDoForm ||
     variacaoMexida ||
     temRascunhoDaVariacao ||
@@ -3434,6 +3437,21 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       input.value = "";
       if (isOffline) {
         toast.error("Não é possível enviar imagens em modo offline.");
+        // Com o campo já vazio, a foto recém-tirada só existe aqui: vai para a
+        // mesma lista do envio que caiu no meio.
+        const guardadas: FotoComFalha[] = [];
+        for (const [indice, file] of files.entries()) {
+          // HEIC passa: a conversão é feita no reenvio.
+          const recusa = ehHeic(file) ? null : recusaDeFoto(file);
+          if (recusa) toast.error(recusa);
+          else
+            guardadas.push({
+              id: `${Date.now()}-sem-sinal-${indice}-${file.name}`,
+              file,
+              motivo: "não foi enviada",
+            });
+        }
+        setFotosComFalha((prev) => [...prev, ...guardadas]);
         return;
       }
       await processAndUploadImages(files);
