@@ -122,12 +122,32 @@ describe("cartão do pedido entregue: o motivo de não poder cancelar", () => {
 
   it("o limite: venda do balcão finalizada continua apontando para Anular venda", async () => {
     await abrirMenuDeAcoes(
-      pedido({ canal: "presencial", paymentMethod: "cash" }),
+      pedido({
+        canal: "presencial",
+        paymentMethod: "cash",
+        paymentStatus: "recebido_na_entrega",
+      }),
     );
 
     expect(motivoDoCancelar()).toContain(
+      "Venda finalizada: no mesmo dia, use Anular venda. Depois, se a peça voltou, abra a ficha e toque em Registrar devolução.",
+    );
+  });
+
+  it("sem o recebimento a ficha não tem Registrar devolução, e a frase não manda para lá", async () => {
+    await abrirMenuDeAcoes(
+      pedido({
+        canal: "presencial",
+        paymentMethod: "cash",
+        paymentStatus: undefined,
+      }),
+    );
+
+    const motivo = motivoDoCancelar();
+    expect(motivo).toContain(
       "Venda finalizada: use Anular venda quando disponível.",
     );
+    expect(motivo).not.toContain("Registrar devolução");
   });
 
   it("pedido cancelado continua com o seu próprio motivo", async () => {

@@ -179,8 +179,8 @@ export function DesfazerRecebimento({
                 : aguardando
                   ? "Conferindo as devoluções deste pedido…"
                   : ehVendaDoBalcao
-                    ? `Depois de desfazer, esta venda não poderá mais ser anulada e o estoque não volta.${aindaSePodeAnular ? " Para cancelar de verdade, use Anular." : " A venda deixa de constar como recebida."}`
-                    : `O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução.${visitanteVencidoAoDesfazer ? " Como este pedido sem conta ainda não foi aceito e já passou das 72 h, desfazer o recebimento faz o sistema cancelá-lo sozinho e devolver as peças ao estoque na próxima conferência. Se a compra ainda vale, aceite o pedido antes de desfazer." : ""}`}
+                    ? `Depois de desfazer, esta venda não poderá mais ser anulada, o botão Registrar devolução sai da ficha e o estoque não volta.${aindaSePodeAnular ? " Para cancelar de verdade, use Anular." : " A venda deixa de constar como recebida."}`
+                    : `O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução nem você registrar uma pela ficha.${visitanteVencidoAoDesfazer ? " Como este pedido sem conta ainda não foi aceito e já passou das 72 h, desfazer o recebimento faz o sistema cancelá-lo sozinho e devolver as peças ao estoque na próxima conferência. Se a compra ainda vale, aceite o pedido antes de desfazer." : ""}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {naLista && erro && (

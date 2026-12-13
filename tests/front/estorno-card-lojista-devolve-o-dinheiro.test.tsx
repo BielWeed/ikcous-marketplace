@@ -609,7 +609,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
     await montar({ ...pedidoBase, status: "delivered" });
 
     expect(texto()).toContain(
-      "Para devolver o dinheiro de um pedido já entregue, registre a devolução do produto em Devoluções.",
+      "Este pedido foi pago pelo app e já foi entregue. Para devolver o dinheiro, a cliente precisa pedir a devolução no app, na conta dela. Depois o pedido dela aparece em Devoluções.",
     );
     expect(texto()).not.toContain("Cancele o pedido");
     expect(botaoComTexto("Devolver R$")).toBeUndefined();
@@ -624,7 +624,7 @@ describe("EstornoCard — o lojista devolve o dinheiro do pedido pelo painel", (
 
     expect(texto()).toContain("Todo o valor pago já foi devolvido.");
     expect(texto()).not.toContain("Cancele o pedido");
-    expect(texto()).not.toContain("registre a devolução do produto");
+    expect(texto()).not.toContain("pedir a devolução no app");
   });
 
   it("U11e: pedido ENTREGUE com a devolução toda EM ANDAMENTO (saldo já descontado) — NÃO diz que já foi devolvido; mostra o 'em andamento' da linha", async () => {

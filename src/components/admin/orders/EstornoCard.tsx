@@ -565,8 +565,9 @@ export function EstornoCard({
       )}
       {estado === "bloqueado_entregue" && (
         <p className="text-xs font-bold text-amber-400">
-          Para devolver o dinheiro de um pedido já entregue, registre a
-          devolução do produto em Devoluções.
+          Este pedido foi pago pelo app e já foi entregue. Para devolver o
+          dinheiro, a cliente precisa pedir a devolução no app, na conta dela.
+          Depois o pedido dela aparece em Devoluções.
         </p>
       )}
       {estado === "bloqueado_retorno" && (

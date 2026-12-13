@@ -542,6 +542,8 @@ describe("OrderDetailsView — devolução ou troca do produto entregue", () => 
     const cartao = hospedeiro.querySelector('[data-testid="cartao-devolucao"]');
     expect(cartao?.textContent).toContain("DV260926-ABCDE");
     expect(cartao?.textContent).toContain("Devolução aprovada");
+    expect(cartao?.textContent).toContain("Como resolverReembolso");
+    expect(cartao?.textContent).not.toContain("Você pediu");
     expect(cartao?.textContent).toContain(
       "Leve o produto até a loja: Rua A, 10.",
     );

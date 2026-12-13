@@ -158,6 +158,7 @@ describe("Desfazer o recebimento de venda do balcão pede confirmação", () => 
       expect(pergunta()).not.toBeNull();
       const texto = pergunta()!.textContent ?? "";
       expect(texto).toContain("não poderá mais ser anulada");
+      expect(texto).toContain("o botão Registrar devolução sai da ficha");
       expect(texto).toContain("o estoque não volta");
       expect(texto).toContain("use Anular");
     });
@@ -230,6 +231,7 @@ describe("Desfazer o recebimento de venda do balcão pede confirmação", () => 
       expect(texto).toContain("vendas, do lucro e do Financeiro");
       // A cliente não consegue pedir devolução (20261175/20261199).
       expect(texto).toContain("não consegue pedir devolução");
+      expect(texto).toContain("nem você registrar uma pela ficha");
       // Nada de regra que só existe no balcão.
       expect(texto).not.toContain("Anular");
       expect(texto).not.toContain("estoque");

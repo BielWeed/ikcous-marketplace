@@ -423,6 +423,9 @@ describe("Devoluções — Abertas: carregar mais e falhas parciais", () => {
     });
     await drenar();
     expect(tela()).toContain("Nenhuma devolução aberta");
+    expect(tela()).toContain(
+      "As devoluções que você registrar na ficha do pedido também aparecem aqui.",
+    );
     expect(tela()).not.toContain("Carregando…");
   });
 });
