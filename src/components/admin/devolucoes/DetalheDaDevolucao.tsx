@@ -61,9 +61,9 @@ function Linha({
   children,
 }: Readonly<{ rotulo: string; children: ReactNode }>) {
   return (
-    <div className="flex items-start justify-between gap-3 text-xs">
+    <div className="flex flex-wrap items-start justify-between gap-x-3 text-xs">
       <dt className="shrink-0 text-zinc-500">{rotulo}</dt>
-      <dd className="min-w-0 text-right font-semibold text-zinc-200 [overflow-wrap:anywhere]">
+      <dd className="min-w-0 grow basis-32 text-right font-semibold text-zinc-200 [overflow-wrap:anywhere]">
         {children}
       </dd>
     </div>

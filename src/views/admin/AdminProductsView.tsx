@@ -1982,7 +1982,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                 ) : (
                   <div
                     key="compact-grid"
-                    className="produtos-grade grid grid-cols-2 items-stretch gap-4 sm:grid-cols-3"
+                    className="produtos-grade grid grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] items-stretch gap-4 sm:grid-cols-3"
                   >
                     {effectiveLoading && lista.length === 0
                       ? Array.from({ length: 12 }).map((_, i) => (

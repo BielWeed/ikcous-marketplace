@@ -132,7 +132,7 @@ describe("nomes sem espaços não alargam o painel", () => {
       texto.indexOf("function FotoDoCliente("),
     );
     expect(linha).toContain(
-      'className="flex items-start justify-between gap-3 text-xs"',
+      'className="flex flex-wrap items-start justify-between gap-x-3 text-xs"',
     );
     const valor = classes(linha, "dd");
     expect.soft(valor).toContain("min-w-0");

@@ -1369,9 +1369,34 @@ body.admin-modal-open .active-scroll-container {
   );
 }
 
+/* Teto para a letra aumentada não deixar a barra cobrir o formulário. Começa
+   pelo FIM (column-reverse), onde fica o botão principal. O piso em px evita
+   rolagem com letra normal. */
 .admin-prateleira {
   position: relative;
   padding: 10px;
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: max(30dvh, 160px);
+  overflow-y: auto;
+}
+.admin-prateleira > * {
+  flex-shrink: 0;
+}
+/* Relatórios e Financeiro: empilham quando o nome não cabe ao lado, e o ícone
+   (36 px) não cresce junto com a letra. */
+.admin-prateleira > [aria-label="Atalhos do painel"] {
+  flex-wrap: wrap;
+}
+.admin-prateleira > [aria-label="Atalhos do painel"] > button {
+  flex-basis: 7.5rem;
+}
+.admin-prateleira
+  > [aria-label="Atalhos do painel"]
+  > button
+  > span[aria-hidden] {
+  width: 36px;
+  height: 36px;
 }
 .admin-prateleira:empty {
   display: none;
