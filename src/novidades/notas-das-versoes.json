@@ -9,7 +9,11 @@
       "O passo do e-mail da loja abre direto na parte certa dos Ajustes e explica que, sem ele, os clientes também não confirmam o cadastro nem recuperam a senha.",
       "A tela de Notificações mostra se este aparelho está recebendo os avisos de pedido novo, com o botão para ligar ou desligar e o que fazer quando estiver bloqueado.",
       "Foto de produto fora do formato 4:5 deixa de mostrar alerta laranja: o texto diz que ela já pode ser publicada e que dá para ajustar o corte se quiser.",
-      "Na escolha rápida de cor e tamanho, as cores aparecem como na página do produto, e a opção que só não combina com o que já foi escolhido fica apagada, sem o risco de esgotado."
+      "Na escolha rápida de cor e tamanho, as cores aparecem como na página do produto, e a opção que só não combina com o que já foi escolhido fica apagada, sem o risco de esgotado.",
+      "No guia do Mercado Pago, o aviso a marcar aparece com o mesmo nome do painel deles: \"Order (Mercado Pago)\".",
+      "Quando a loja não responde e a tela mostra uma cópia guardada no aparelho, o cliente é avisado de que preços e estoque podem estar desatualizados e pode tentar de novo.",
+      "\"Finalizar compra\" aberto de novo começa no topo, com os avisos à vista.",
+      "No carrinho sem CEP, o rodapé mostra o valor das peças e avisa que o frete entra depois. O texto para quem compra sem conta diz o que dá para fazer, e os selos \"Mais barata\" e \"Mais rápida\" somem quando há uma entrega só."
     ],
     "melhorias": []
   },
