@@ -65,6 +65,7 @@ import {
   mensagemAmigavelErroAtualizacaoStatus,
   useOrders,
 } from "@/hooks/useOrders";
+import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useViewTransition } from "@/hooks/useViewTransition";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
@@ -2142,6 +2143,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     () => filterOrdersByPaymentStatus(orders, paymentFilter),
     [orders, paymentFilter],
   );
+  // Cor/tamanho do que separar: uma leitura só para a página inteira.
+  const itensDaPagina = useMemo(
+    () => paginatedOrders.flatMap((o) => o.items ?? []),
+    [paginatedOrders],
+  );
+  const rotulosDasVariacoes = useRotulosDasVariacoes(itensDaPagina);
 
   const aoFocarNaLista = (evento: FocusEvent<HTMLElement>) => {
     // O evento do React atravessa portais: foco numa janela do cartão (que
@@ -3879,6 +3886,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       onAnularVenda={anularVendaDaLista}
                       isOffline={isOffline}
                       destaquePrimario={indice === 0}
+                      rotulosDasVariacoes={rotulosDasVariacoes}
                       viewMode="detailed"
                       onSelect={handleSelectOrder}
                       onWhatsApp={handleWhatsApp}
@@ -3914,6 +3922,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       onAnularVenda={anularVendaDaLista}
                       isOffline={isOffline}
                       destaquePrimario={indice === 0}
+                      rotulosDasVariacoes={rotulosDasVariacoes}
                       viewMode="compact"
                       onSelect={handleSelectOrder}
                       onWhatsApp={handleWhatsApp}

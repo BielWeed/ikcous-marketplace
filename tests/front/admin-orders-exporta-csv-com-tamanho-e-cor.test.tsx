@@ -135,6 +135,9 @@ describe("CSV de pedidos com tamanho e cor", () => {
       );
       if (pronto || Date.now() > limite) break;
     }
+    // Os cartões da lista também leem tamanho/cor (uma leitura por página);
+    // aqui só se conta o que a EXPORTAÇÃO consulta.
+    mocks.em.mockClear();
   }
 
   beforeEach(() => {

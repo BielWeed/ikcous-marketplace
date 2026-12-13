@@ -1,4 +1,5 @@
 import {
+  chaveDoRotuloDaVariacao,
   rotuloDaVariacao,
   rotuloDaVariacaoGuardada,
 } from "@/lib/rotulo-da-variacao";
@@ -11,9 +12,7 @@ type Item = Pick<
   "id" | "variantId" | "variacaoNomeNaCompra" | "variacaoValorNaCompra"
 >;
 
-export function chaveDoRotuloDaVariacao(item: Item): string {
-  return item.id ?? item.variantId ?? "";
-}
+export { chaveDoRotuloDaVariacao };
 
 /** Rótulo por linha da compra, não por id do catálogo: compras feitas em
  * momentos diferentes podem ter retratos diferentes da mesma opção.

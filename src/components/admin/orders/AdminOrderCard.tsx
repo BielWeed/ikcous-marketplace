@@ -57,6 +57,7 @@ import {
 } from "@/lib/idade-do-pedido-pendente";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { rotuloDaFormaDePagamento } from "@/lib/pedidos-csv";
+import { chaveDoRotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { classeDoTexto } from "@/lib/tons-de-estado";
@@ -113,6 +114,9 @@ interface AdminOrderCardProps {
   ) => Promise<ResultadoDaAnulacao>;
   readonly isOffline?: boolean;
   readonly destaquePrimario?: boolean;
+  /** Cor/tamanho por linha da compra, lidos pela tela para a lista inteira
+   *  (`useRotulosDasVariacoes`): o cartão não consulta o catálogo sozinho. */
+  readonly rotulosDasVariacoes?: Readonly<Record<string, string>>;
   /**
    * A janela de ação deste cartão abriu (`true`) ou fechou (`false`). A tela
    * usa isso para o pedido novo não empurrar o cartão para fora da página
@@ -158,6 +162,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   onAnularVenda,
   isOffline = false,
   destaquePrimario = false,
+  rotulosDasVariacoes,
   onJanelaDeAcaoAberta,
 }: AdminOrderCardProps) {
   const [painel, setPainel] = useState<
@@ -269,14 +274,20 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const bloqueado = isOffline || processando || registrandoPagamento;
   const nomeDoItem = (nome: string | null | undefined) =>
     nome?.trim() || "Produto";
+  const variacaoDoItem = (item: Order["items"][number]) =>
+    rotulosDasVariacoes?.[chaveDoRotuloDaVariacao(item)];
   const primeiroItem = nomeDoItem(itens[0]?.name);
+  const variacaoDoPrimeiro = itens[0] && variacaoDoItem(itens[0]);
+  const primeiroNoResumo = variacaoDoPrimeiro
+    ? `${primeiroItem} (${variacaoDoPrimeiro})`
+    : primeiroItem;
   const sufixoDosItens = itens.length === 2 ? "item" : "itens";
   const resumo =
     itens.length === 0
       ? "Pedido vazio"
       : itens.length === 1
-        ? primeiroItem
-        : `${primeiroItem} + ${itens.length - 1} ${sufixoDosItens}`;
+        ? primeiroNoResumo
+        : `${primeiroNoResumo} + ${itens.length - 1} ${sufixoDosItens}`;
   const canceladoComPagamento =
     order.status === "cancelled" &&
     PAGAMENTOS_RECEBIDOS.has(order.paymentStatus) &&
@@ -697,6 +708,14 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               </span>
               <span className="min-w-0 break-words">
                 {nomeDoItem(item.name)}
+                {variacaoDoItem(item) && (
+                  <span
+                    data-testid="variacao-do-item"
+                    className="block text-xs font-medium"
+                  >
+                    {variacaoDoItem(item)}
+                  </span>
+                )}
               </span>
             </li>
           ))}
