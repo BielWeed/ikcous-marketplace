@@ -12,11 +12,17 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { banco, rastreio, gravarNota } = vi.hoisted(() => ({
+const { banco, rastreio, gravarNota, servidor } = vi.hoisted(() => ({
   // "Banco" das anotações internas; o carimbo é derivado do texto.
   banco: new Map<string, string>(),
   rastreio: vi.fn(),
   gravarNota: vi.fn(),
+  // Respostas do servidor para o rastreio: linhas gravadas e a releitura.
+  servidor: {
+    linhas: [{ id: "A" }] as { id: string }[],
+    releitura: (): Promise<unknown> =>
+      Promise.resolve({ data: null, error: null }),
+  },
 }));
 const carimboDe = (nota: string) => `v-${nota}`;
 
@@ -31,6 +37,7 @@ vi.mock("@/lib/supabase", () => ({
               limit: () => Promise.resolve({ data: [], error: null }),
             }),
             maybeSingle: () => {
+              if (tabela === "marketplace_orders") return servidor.releitura();
               if (tabela !== "marketplace_order_internal_notes") {
                 return Promise.resolve({ data: null, error: null });
               }
@@ -71,7 +78,7 @@ vi.mock("@/lib/supabase", () => ({
           select: () => {
             if (tabela !== "marketplace_order_internal_notes") {
               rastreio(valores.tracking_code, filtros.get("tracking_code"));
-              return Promise.resolve({ data: [{ id: "A" }], error: null });
+              return Promise.resolve({ data: servidor.linhas, error: null });
             }
             const id = filtros.get("order_id") as string;
             gravarNota(id, valores.note);
@@ -139,6 +146,8 @@ describe("ficha do pedido — o rascunho não salvo volta ao reabrir", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     limparCachesDeAdmin();
+    servidor.linhas = [{ id: "A" }];
+    servidor.releitura = () => Promise.resolve({ data: null, error: null });
     banco.clear();
     banco.set("A", "Interna de A");
     banco.set("B", "Interna de B");
@@ -333,4 +342,33 @@ describe("ficha do pedido — o rascunho não salvo volta ao reabrir", () => {
     expect(campo("#notes-textarea")).toBeNull();
     expect(campo("#tracking-input")).toBeNull();
   });
+
+  it.each(["a ficha aberta", "a ficha já noutro pedido"])(
+    "0 linhas e o código já no servidor, com %s: o rascunho acaba e não volta depois de superado",
+    async (caso) => {
+      servidor.linhas = [];
+      let responder!: (resposta: unknown) => void;
+      servidor.releitura = () =>
+        new Promise((resolve) => {
+          responder = resolve;
+        });
+      await mostrar(pedido("A"));
+      await clicar("Editar Código");
+      digitar("#tracking-input", "BR111111111BR");
+      await clicar("Salvar");
+      if (caso === "a ficha já noutro pedido") await mostrar(pedido("B"));
+      await act(async () =>
+        responder({
+          data: { tracking_code: "BR111111111BR" },
+          error: null,
+        }),
+      );
+      await fechar();
+
+      await mostrar(pedido("A", "BR222222222BR"));
+
+      expect(campo("#tracking-input")).toBeNull();
+      expect(toast.info).not.toHaveBeenCalled();
+    },
+  );
 });

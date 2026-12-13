@@ -3020,13 +3020,13 @@ export const OrderDetail = memo(function OrderDetail({
 
       // Gravou: o rascunho igual ao gravado acaba aqui, mesmo que a ficha já
       // tenha fechado.
-      const guardado = rascunhosDoRastreio.get(pedidoId)?.texto;
-      if (
-        data?.length &&
-        normalizarCodigoDeRastreio(guardado ?? "") === codigo
-      ) {
-        rascunhosDoRastreio.delete(pedidoId);
-      }
+      const esquecerRascunhoGravado = () => {
+        const guardado = rascunhosDoRastreio.get(pedidoId)?.texto;
+        if (normalizarCodigoDeRastreio(guardado ?? "") === codigo) {
+          rascunhosDoRastreio.delete(pedidoId);
+        }
+      };
+      if (data?.length) esquecerRascunhoGravado();
       // Só o salvamento vigente pode alterar a ficha.
       if (!vigente()) return;
       if (error) throw error;
@@ -3049,6 +3049,15 @@ export const OrderDetail = memo(function OrderDetail({
             PRAZO_DAS_ACOES_DO_PEDIDO_MS,
             () => erroDeConsultaSemResposta(),
           );
+          // Já estava gravado: o rascunho acaba, com a ficha onde estiver.
+          const gravado = atual.data?.tracking_code ?? "";
+          if (
+            !atual.error &&
+            atual.data &&
+            normalizarCodigoDeRastreio(gravado) === codigo
+          ) {
+            esquecerRascunhoGravado();
+          }
           if (!vigente()) return;
           if (!atual.error && atual.data) {
             const salvo = atual.data.tracking_code ?? "";
