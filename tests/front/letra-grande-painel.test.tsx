@@ -11,7 +11,7 @@ import { MetricasDoPainel } from "@/components/admin/MetricasDoPainel";
 import { DetalheDaDevolucao } from "@/components/admin/devolucoes/DetalheDaDevolucao";
 import { AtalhosDoInicio } from "@/components/admin/inicio/AtalhosDoInicio";
 import { HojeNaLoja } from "@/components/admin/inicio/HojeNaLoja";
-import { AcaoDaBarra, ContextoDaBarra } from "@/components/layouts/AcaoDaBarra";
+import { ContextoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { ShoppingBag } from "lucide-react";
 import { type ReactNode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -35,8 +35,6 @@ const FONTES = import.meta.glob<string>(
     "/src/components/layouts/AdminLayout.tsx",
     "/src/views/admin/AdminDevolucoesView.tsx",
     "/src/views/admin/AdminOrdersView.tsx",
-    "/src/views/admin/AdminCustomersView.tsx",
-    "/src/components/admin/pdv/FechamentoDaVenda.tsx",
     "/src/views/admin/AdminProductsView.tsx",
   ],
   { query: "?raw", import: "default", eager: true },
@@ -124,181 +122,20 @@ describe("ficha da devolução não fica atrás do topo do painel", () => {
   });
 });
 
-describe("a barra de baixo solta do pé da tela quando toma espaço demais", () => {
-  // O jsdom não mede: 1rem (a sonda da letra) e a barra vêm daqui.
-  let umRem = 16;
-  let alturaDaBarra = 76;
-  let destino: HTMLDivElement;
-  const alturaOriginal = window.innerHeight;
-  const telaCom = (altura: number) =>
-    Object.defineProperty(window, "innerHeight", {
-      configurable: true,
-      value: altura,
-    });
-
-  beforeEach(() => {
-    umRem = 16;
-    alturaDaBarra = 76;
-    telaCom(640);
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.classList.contains("admin-acoes-da-barra")
-          ? alturaDaBarra
-          : umRem;
-      },
-    });
-    destino = document.createElement("div");
-    destino.className = "admin-prateleira";
-    document.body.appendChild(destino);
-  });
-  afterEach(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
-    telaCom(alturaOriginal);
-  });
-
-  async function naBarra(
-    props: { ativa?: boolean; fixaEmTelaBaixa?: boolean } = {},
-  ) {
-    const barra = {
-      destino,
-      receberPrateleira: () => {},
-      larga: false,
-      altura: 0,
-    };
-    await montar(
-      <ContextoDaBarra.Provider value={barra}>
-        <AcaoDaBarra aria-label="Ações do produto" {...props}>
-          <input />
-          <button type="button">Salvar</button>
-        </AcaoDaBarra>
-      </ContextoDaBarra.Provider>,
+describe("a barra de baixo não cobre o formulário", () => {
+  it("a prateleira tem teto, rola e começa pelo fim (botão principal à vista)", () => {
+    const corpo = regra("/src/index.css", ".admin-prateleira");
+    // Piso em px: com letra normal nenhuma barra comum chega a rolar.
+    expect(corpo).toContain("max-height: max(30dvh, 160px);");
+    expect(corpo).toContain("overflow-y: auto;");
+    expect(corpo).toContain("display: flex;");
+    expect(corpo).toContain("flex-direction: column-reverse;");
+    expect(regra("/src/index.css", ".admin-prateleira > *")).toContain(
+      "flex-shrink: 0;",
     );
-  }
-  const grupo = () =>
-    document.querySelector<HTMLElement>('[aria-label="Ações do produto"]')!;
-  const solta = () =>
-    host.contains(grupo()) &&
-    grupo().parentElement!.classList.contains("admin-prateleira-solta");
-  const girarPara = async (altura: number) => {
-    telaCom(altura);
-    await act(async () => {
-      window.dispatchEvent(new Event("resize"));
-    });
-  };
-
-  it("letra normal em pé: fica na prateleira, igual a antes, por alta que seja", async () => {
-    alturaDaBarra = 275; // formulário de produto com "Peso e medidas" aberto
-    await naBarra();
-    expect(grupo().parentElement).toBe(destino);
-    expect(grupo().className).toBe("admin-acoes-da-barra");
-    expect(grupo().getAttribute("role")).toBe("group");
-    expect(host.querySelector(".admin-prateleira-solta")).toBeNull();
-  });
-
-  it("letra grande e barra alta: vai para o fim do fluxo, sem área que rola", async () => {
-    umRem = 32;
-    alturaDaBarra = 300;
-    await naBarra();
-    expect(solta()).toBe(true);
-    expect(destino.childElementCount).toBe(0);
-    expect(grupo().querySelector("button")!.textContent).toBe("Salvar");
-  });
-
-  it("letra grande e barra baixa: continua fixa", async () => {
-    umRem = 32;
-    alturaDaBarra = 150;
-    await naBarra();
-    expect(grupo().parentElement).toBe(destino);
-  });
-
-  it("celular deitado: solta mesmo com letra normal, salvo quem pede para ficar", async () => {
-    telaCom(360);
-    await naBarra();
-    expect(solta()).toBe(true);
-    act(() => root.unmount());
-    expect(destino.childElementCount).toBe(0);
-    root = createRoot(host);
-    await naBarra({ fixaEmTelaBaixa: true });
-    expect(grupo().parentElement).toBe(destino);
-  });
-
-  it("girar o celular muda o lugar sem remontar: texto e foco ficam", async () => {
-    await naBarra();
-    const antes = grupo();
-    const campo = antes.querySelector("input")!;
-    campo.value = "rascunho";
-    campo.focus();
-    await girarPara(360);
-    expect(solta()).toBe(true);
-    expect(grupo()).toBe(antes);
-    expect(grupo().querySelector("input")!.value).toBe("rascunho");
-    expect(document.activeElement).toBe(campo);
-    await girarPara(640);
-    expect(grupo()).toBe(antes);
-    expect(grupo().parentElement).toBe(destino);
-  });
-
-  it("tela inativa não deixa barra em lugar nenhum", async () => {
-    telaCom(360);
-    await naBarra();
-    await naBarra({ ativa: false });
-    expect(grupo()).toBeNull();
-    expect(destino.childElementCount).toBe(0);
-  });
-
-  it("barra declarada no título solta para o lugar que a tela marcou", async () => {
-    telaCom(360);
-    const barra = {
-      destino,
-      receberPrateleira: () => {},
-      larga: false,
-      altura: 0,
-    };
-    await montar(
-      <ContextoDaBarra.Provider value={barra}>
-        <div>
-          <header>
-            <AcaoDaBarra aria-label="Ações do produto">
-              <button type="button">Novo</button>
-            </AcaoDaBarra>
-          </header>
-          <div data-lugar-da-barra="" />
-        </div>
-      </ContextoDaBarra.Provider>,
-    );
-    expect(grupo().parentElement!.hasAttribute("data-lugar-da-barra")).toBe(
-      true,
-    );
-    for (const tela of ["AdminProductsView", "AdminCustomersView"]) {
-      // Entre o título e o conteúdo da tela.
-      expect(fonte(`/src/views/admin/${tela}.tsx`)).toMatch(
-        /<div\s+data-lugar-da-barra=""\s+className="admin-prateleira admin-prateleira-solta"\s*\/>\s*<div className="[^"]*admin-topo-conteudo/,
-      );
-    }
-  });
-
-  it("a prateleira voltou a ser a de antes: sem teto, sem rolagem, sem inverter", () => {
-    expect(regra("/src/index.css", ".admin-prateleira").trim()).toBe(
-      "position: relative; padding: 10px;",
-    );
-    expect(regra("/src/index.css", ".admin-prateleira > *")).toBe("");
-    const corpo = regra("/src/index.css", ".admin-prateleira-solta");
-    expect(corpo).toContain("max-width: 32rem;");
-    expect(corpo).toContain("margin-inline: auto;");
-  });
-
-  it("campo focado não para atrás da navegação de baixo", () => {
-    const seletor = ".admin-scroll-container:not(:has(.produto-formulario))";
-    // O formulário de produto já reserva no próprio campo (scroll-margin).
-    expect(regra("/src/index.css", seletor)).toContain(
-      "scroll-padding-bottom: var(--admin-tab-pb, 6.25rem);",
-    );
-  });
-
-  it("o fechamento da venda, que já tem layout deitado próprio, segue fixo", () => {
-    expect(fonte("/src/components/admin/pdv/FechamentoDaVenda.tsx")).toMatch(
-      /<AcaoDaBarra\s+aria-label="Registrar a venda"\s+fixaEmTelaBaixa/,
+    // Vazia continua sumindo.
+    expect(regra("/src/index.css", ".admin-prateleira:empty")).toContain(
+      "display: none;",
     );
   });
 });

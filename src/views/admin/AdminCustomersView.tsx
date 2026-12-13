@@ -719,10 +719,6 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           </FolhaClientes>
         </div>
       </div>
-      <div
-        data-lugar-da-barra=""
-        className="admin-prateleira admin-prateleira-solta"
-      />
       <div className="clientes-area admin-topo-conteudo px-5">
         <div className="admin-topo-resumo">
           {analyticsStats && analyticsError && (

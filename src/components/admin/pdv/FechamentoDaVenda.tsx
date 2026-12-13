@@ -713,7 +713,7 @@ export function FechamentoDaVenda({
             </div>
           )}
         </div>
-        <AcaoDaBarra aria-label="Registrar a venda" fixaEmTelaBaixa>
+        <AcaoDaBarra aria-label="Registrar a venda">
           <div className="pdv-footer">
             <div className="pdv-checkout-status" role="status">
               {!isOffline && !validacao.ok && (

@@ -1606,10 +1606,6 @@ export const AdminProductsView = memo(function AdminProductsView({
           </button>
         </div>
       </header>
-      <div
-        data-lugar-da-barra=""
-        className="admin-prateleira admin-prateleira-solta"
-      />
 
       <div className="admin-topo-conteudo px-5">
         <div className="admin-topo-resumo">
