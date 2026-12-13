@@ -77,7 +77,7 @@ WITH fn AS (
   UNION ALL
   SELECT 'as guardas de aviso sem dono (20261715000000) estao no ar',
          'sim',
-         CASE WHEN (SELECT count(*) FROM fn f WHERE (f.chave = 'avisa' AND f.m = 'c3e6740e595295169607e93655f3803f') OR (f.chave = 'reemb' AND f.m = '3c2a517eb01f098afa59739fb9de28c1')) = 2
+         CASE WHEN (SELECT count(*) FROM fn f WHERE (f.chave = 'avisa' AND f.m = '95d891af3a284a60850f7092636c2acf') OR (f.chave = 'reemb' AND f.m = '3c2a517eb01f098afa59739fb9de28c1')) = 2
               THEN 'sim' ELSE 'nao' END
 )
 SELECT item, esperado, vivo, COALESCE(vivo = esperado, false) AS ok

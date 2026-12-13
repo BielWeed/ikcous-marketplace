@@ -104,7 +104,13 @@ const VERIFICACOES = {
   "20261715000000_a_devolucao_aguenta_nao_ter_dono.sql": [
     {
       funcao: "devolucao_avisa_o_cliente",
-      esperado: [{ texto: "IF NEW.user_id IS NULL THEN", vezes: 1 }],
+      esperado: [
+        { texto: "IF NEW.user_id IS NULL THEN", vezes: 1 },
+        {
+          texto: "IF NEW.origem = 'loja' AND NEW.status = 'aprovada' THEN",
+          vezes: 1,
+        },
+      ],
     },
     {
       funcao: "devolucao__avisar_reembolso",

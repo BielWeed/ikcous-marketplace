@@ -41,7 +41,7 @@ WITH alvo(chave, assinatura) AS (
 ), fn AS (
   SELECT t.chave, p.oid,
          -- A 20261715000000 só acrescenta a guarda de devolução sem dono nos dois avisos: o corpo dela vale como o antecessor (267a).
-         CASE md5(replace(p.prosrc, chr(13), '')) WHEN 'c3e6740e595295169607e93655f3803f' THEN '68792e520aa47e6e62330718430d82a8'
+         CASE md5(replace(p.prosrc, chr(13), '')) WHEN '95d891af3a284a60850f7092636c2acf' THEN '68792e520aa47e6e62330718430d82a8'
               WHEN '3c2a517eb01f098afa59739fb9de28c1' THEN '769267b826e4629b91da056c28b393da'
               ELSE md5(replace(p.prosrc, chr(13), '')) END AS m,
          (p.prosecdef AND l.lanname = 'plpgsql' AND p.provolatile = 'v'

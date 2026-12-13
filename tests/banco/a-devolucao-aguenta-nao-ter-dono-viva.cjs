@@ -259,6 +259,36 @@ prova(
 );
 
 prova(
+  "(registrada pela loja) 'aprovada' não avisa a dona (a peça já está na loja); 'recebida' e 'recusada' avisam; a pedida pela cliente segue avisando 'aprovada'",
+  async (c) => {
+    const titulos = async (id) =>
+      (
+        await c.query(
+          "SELECT titulo FROM public.notificacoes WHERE dados ->> 'devolucao_id' = $1 ORDER BY titulo",
+          [id],
+        )
+      ).rows.map((r) => r.titulo);
+    for (const [origem, naAprovacao] of [
+      ["loja", []],
+      ["cliente", ["Devolução aprovada"]],
+    ]) {
+      const { id } = await devolucao(c, { dono: U_CLIENTE, origem });
+      await estado(c, id, "aprovada");
+      assert.deepEqual(await titulos(id), naAprovacao, `${origem}: aprovada`);
+      await estado(c, id, "recebida");
+      assert.deepEqual(
+        await titulos(id),
+        [...naAprovacao, "Produto recebido pela loja"],
+        `${origem}: recebida`,
+      );
+      const outra = await devolucao(c, { dono: U_CLIENTE, origem });
+      await estado(c, outra.id, "recusada");
+      assert.deepEqual(await titulos(outra.id), ["Devolução não aprovada"]);
+    }
+  },
+);
+
+prova(
   "(quem lê) devolução sem dono: a cliente logada não vê nada dela (nem itens nem histórico); a loja vê",
   async (c) => {
     const { id } = await devolucao(c, { dono: null });

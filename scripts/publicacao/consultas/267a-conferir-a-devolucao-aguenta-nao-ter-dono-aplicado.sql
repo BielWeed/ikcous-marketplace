@@ -50,7 +50,7 @@ WITH fn AS (
               THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT 'devolucao_avisa_o_cliente: corpo exato (md5), cala quando a devolucao nao tem dono',
-         'c3e6740e595295169607e93655f3803f',
+         '95d891af3a284a60850f7092636c2acf',
          COALESCE((SELECT f.m FROM fn f WHERE f.chave = 'avisa'), 'AUSENTE')
   UNION ALL
   SELECT 'devolucao__avisar_reembolso: corpo exato (md5), cala quando a devolucao nao tem dono',

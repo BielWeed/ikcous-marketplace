@@ -525,13 +525,22 @@ prova(
       ]),
       U_CLIENTE,
     );
-    assert.ok(
-      (await valor(
-        c,
-        "SELECT count(*)::int FROM public.notificacoes WHERE usuario_id = $1 AND dados::text LIKE '%' || $2 || '%'",
-        [U_CLIENTE, r.id],
-      )) >= 1,
-    );
+    const titulos = async (id) =>
+      (
+        await c.query(
+          "SELECT titulo FROM public.notificacoes WHERE usuario_id = $1 AND dados ->> 'devolucao_id' = $2 ORDER BY titulo",
+          [U_CLIENTE, id],
+        )
+      ).rows.map((l) => l.titulo);
+    // A peça já está na loja: nada de "aprovada, veja as instruções"; só o recebimento.
+    assert.deepEqual(await titulos(r.id), ["Produto recebido pela loja"]);
+    // A pedida pela própria cliente continua avisando a aprovação.
+    const dela = await daCliente(c, await pedido(c));
+    await logar(c, U_ADMIN);
+    await c.query("SELECT public.admin_devolucao_decidir($1::uuid, true)", [
+      dela.id,
+    ]);
+    assert.deepEqual(await titulos(dela.id), ["Devolução aprovada"]);
     assert.equal(await avisosSemDono(c), semDonoAntes);
     await logar(c, U_CLIENTE);
     const lista = await valor(

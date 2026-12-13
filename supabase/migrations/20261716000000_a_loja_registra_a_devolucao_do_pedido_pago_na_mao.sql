@@ -60,7 +60,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.devolucoes') AND attname = 'origem' AND NOT attisdropped)
      OR (SELECT attnotnull FROM pg_attribute WHERE attrelid = to_regclass('public.devolucoes') AND attname = 'user_id')
      OR (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure('public.devolucao_avisa_o_cliente()'))
-          IS DISTINCT FROM 'c3e6740e595295169607e93655f3803f'
+          IS DISTINCT FROM '95d891af3a284a60850f7092636c2acf'
      OR (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc
           WHERE oid = to_regprocedure('public.devolucao__avisar_reembolso(uuid,text,text,text,text)'))
           IS DISTINCT FROM '3c2a517eb01f098afa59739fb9de28c1' THEN

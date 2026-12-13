@@ -19,7 +19,7 @@ BEGIN
   END IF;
   FOR r IN
     SELECT * FROM (VALUES
-      ('public.devolucao_avisa_o_cliente()', ARRAY['68792e520aa47e6e62330718430d82a8', 'c3e6740e595295169607e93655f3803f']),
+      ('public.devolucao_avisa_o_cliente()', ARRAY['68792e520aa47e6e62330718430d82a8', '95d891af3a284a60850f7092636c2acf']),
       ('public.devolucao__avisar_reembolso(uuid,text,text,text,text)', ARRAY['769267b826e4629b91da056c28b393da', '3c2a517eb01f098afa59739fb9de28c1'])
     ) AS e(assinatura, hashes)
   LOOP

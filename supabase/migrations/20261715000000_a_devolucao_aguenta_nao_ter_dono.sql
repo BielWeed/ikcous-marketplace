@@ -19,7 +19,9 @@
 --   * devolucoes.origem text NOT NULL DEFAULT 'cliente', CHECK ('cliente' | 'loja').
 --   * CHECK devolucoes_sem_dono_so_pela_loja: user_id IS NOT NULL OR origem = 'loja'.
 --   * devolucoes.user_id aceita NULO.
---   * Os dois corpos de aviso ganham so a guarda de dono nulo.
+--   * Os dois corpos de aviso ganham a guarda de dono nulo.
+--   * devolucao_avisa_o_cliente tambem cala o "aprovada, veja as instrucoes" quando origem = 'loja' (a peca ja esta na
+--     loja). Os avisos de recebida e de reembolso seguem; a devolucao pedida pela cliente nao muda.
 --
 -- 4. DADOS EXISTENTES
 --
@@ -57,7 +59,7 @@ BEGIN
   FOR r IN
     SELECT * FROM (VALUES
       ('devolucao_avisa_o_cliente', 'public.devolucao_avisa_o_cliente()',
-       ARRAY['68792e520aa47e6e62330718430d82a8', 'c3e6740e595295169607e93655f3803f']),
+       ARRAY['68792e520aa47e6e62330718430d82a8', '95d891af3a284a60850f7092636c2acf']),
       ('devolucao__avisar_reembolso', 'public.devolucao__avisar_reembolso(uuid,text,text,text,text)',
        ARRAY['769267b826e4629b91da056c28b393da', '3c2a517eb01f098afa59739fb9de28c1'])
     ) AS e(nome, assinatura, hashes)
@@ -134,6 +136,11 @@ BEGIN
   -- 20261715000000: devolução que a loja registra num pedido sem conta não tem dono. Aviso com usuario_id NULO é lido como
   -- campanha por TODA cliente (src/contexts/NotificationContext.tsx): sem dono, nenhum aviso.
   IF NEW.user_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  -- 20261715000000: devolução que a loja registra já nasce com a peça no balcão: "aprovada, veja as instruções" não vale para
+  -- ela. Os avisos de recebida e de reembolso seguem; a pedida pela cliente continua avisando a aprovação.
+  IF NEW.origem = 'loja' AND NEW.status = 'aprovada' THEN
     RETURN NEW;
   END IF;
   CASE NEW.status
@@ -261,7 +268,7 @@ COMMENT ON COLUMN public.devolucoes.origem IS
 DO $conferencia_20261715$
 BEGIN
   IF (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc WHERE oid = to_regprocedure('public.devolucao_avisa_o_cliente()'))
-       IS DISTINCT FROM 'c3e6740e595295169607e93655f3803f'
+       IS DISTINCT FROM '95d891af3a284a60850f7092636c2acf'
      OR (SELECT md5(replace(prosrc, E'\r', '')) FROM pg_proc
           WHERE oid = to_regprocedure('public.devolucao__avisar_reembolso(uuid,text,text,text,text)'))
        IS DISTINCT FROM '3c2a517eb01f098afa59739fb9de28c1' THEN

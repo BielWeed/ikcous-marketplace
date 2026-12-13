@@ -90,18 +90,30 @@ Deno.test("1715/1716: os rollbacks trazem os corpos de antes byte a byte, e os p
   }
 });
 
-Deno.test("1715: a guarda e' a UNICA diferenca dos dois corpos de aviso, e aparece antes de qualquer INSERT", () => {
+Deno.test("1715: as guardas sao a UNICA diferenca dos dois corpos de aviso, e aparecem antes de qualquer INSERT", () => {
   for (const [nome, tag, antigo, alvo] of [
     [AVISA, "$avisa_o_cliente$", N45, "IF NEW.user_id IS NULL THEN"],
     [REEMB, "$avisar_reembolso$", N25, "IF v_d.user_id IS NULL THEN"],
   ]) {
     const novo = corpo(N15, nome, tag);
-    const semGuarda = novo.replace(
-      /\n[ \t]*-- 20261715000000:[^\n]*(\n[ \t]*--[^\n]*)?\n[ \t]*IF (NEW|v_d)\.user_id IS NULL THEN\n[ \t]*RETURN (NEW|false);\n[ \t]*END IF;/,
-      "",
-    );
+    const semGuarda = novo
+      .replace(
+        /\n[ \t]*-- 20261715000000:[^\n]*(\n[ \t]*--[^\n]*)?\n[ \t]*IF (NEW|v_d)\.user_id IS NULL THEN\n[ \t]*RETURN (NEW|false);\n[ \t]*END IF;/,
+        "",
+      )
+      // A da loja, só no aviso de status: a devolução registrada pela loja não avisa a aprovação.
+      .replace(
+        /\n[ \t]*-- 20261715000000: devolução que a loja registra já nasce[^\n]*\n[^\n]*\n[ \t]*IF NEW\.origem = 'loja' AND NEW\.status = 'aprovada' THEN\n[ \t]*RETURN NEW;\n[ \t]*END IF;/,
+        "",
+      );
     assert.equal(semGuarda, corpo(antigo, nome, tag), nome);
     assert.equal(novo.split(alvo).length - 1, 1, nome);
+    assert.equal(
+      novo.split("IF NEW.origem = 'loja' AND NEW.status = 'aprovada' THEN")
+        .length - 1,
+      nome === AVISA ? 1 : 0,
+      nome,
+    );
     const insercao = novo.indexOf("INSERT INTO public.notificacoes");
     assert(insercao > 0 && novo.indexOf(alvo) < insercao, nome);
   }
