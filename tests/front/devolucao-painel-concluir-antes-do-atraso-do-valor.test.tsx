@@ -182,6 +182,9 @@ async function montar(detalhe: DevolucaoDetalhe) {
       FichaDaDevolucao["registrarReembolsoPorFora"]
     >(async () => null),
     reprovar: vi.fn<FichaDaDevolucao["reprovar"]>(async () => false),
+    desfazerRegistro: vi.fn<FichaDaDevolucao["desfazerRegistro"]>(
+      async () => false,
+    ),
   } satisfies FichaDaDevolucao;
 
   await act(async () => {

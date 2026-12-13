@@ -54,7 +54,10 @@ export const CartaoDaDevolucao = memo(function CartaoDaDevolucao({
           <span className="font-mono text-xs font-black tracking-wide text-white">
             {linha.protocolo}
           </span>
-          <SeloDoStatus status={linha.status} />
+          <SeloDoStatus
+            status={linha.status}
+            desfeita={linha.desfeita_pela_loja}
+          />
           <SeloDoTipo tipo={linha.tipo} />
         </div>
         <p className="truncate text-sm font-bold text-zinc-200">

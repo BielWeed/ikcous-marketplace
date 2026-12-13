@@ -2818,6 +2818,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "268b-antes-a-loja-registra-a-devolucao-base-vigente",
   "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
   "269b-antes-o-aviso-do-pago-fora-do-prazo-base-vigente",
+  "270a-conferir-a-loja-desfaz-o-registro-de-devolucao-aplicado",
+  "270b-antes-a-loja-desfaz-o-registro-de-devolucao-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

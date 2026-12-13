@@ -455,6 +455,8 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "268a-conferir-a-loja-registra-a-devolucao-aplicado",
       // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve (a 269).
       "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
+      // 20261718000000: a loja desfaz o registro de devolucao (a 270).
+      "270a-conferir-a-loja-desfaz-o-registro-de-devolucao-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

@@ -356,6 +356,11 @@ const SUCESSORAS = [
     versao: "20261717000000",
     consulta: "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
   },
+  // 20261718000000: a loja desfaz o registro de devolucao.
+  {
+    versao: "20261718000000",
+    consulta: "270a-conferir-a-loja-desfaz-o-registro-de-devolucao-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

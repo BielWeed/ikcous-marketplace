@@ -20,6 +20,7 @@ import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarDataHoraBrasilia } from "@/lib/data-da-loja";
 import {
   TEXTO_ITEM_DE_PRODUTO_EXCLUIDO,
+  foiDesfeitaPelaLoja,
   formatarDia,
   formatarReais,
   notaDoEventoParaLoja,
@@ -218,7 +219,10 @@ export function DetalheDaDevolucao({
           </h2>
           {detalhe && (
             <div className="mt-0.5 flex flex-wrap gap-1">
-              <SeloDoStatus status={detalhe.status} />
+              <SeloDoStatus
+                status={detalhe.status}
+                desfeita={foiDesfeitaPelaLoja(detalhe)}
+              />
               <SeloDoTipo tipo={detalhe.tipo} />
             </div>
           )}

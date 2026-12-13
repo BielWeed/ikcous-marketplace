@@ -1035,6 +1035,22 @@ const TEXTO_REEMBOLSO_CONFIRMANDO_CLIENTE =
   "A loja está confirmando sua devolução com o Mercado Pago.";
 
 /**
+ * "Registrei errado" (20261718000000): a devolução está cancelada e quem
+ * cancelou foi a LOJA (ator do evento). A cliente cancelando grava `cliente`.
+ */
+export function foiDesfeitaPelaLoja(
+  d: Pick<DevolucaoDetalhe, "status"> &
+    Partial<Pick<DevolucaoDetalhe, "eventos">>,
+): boolean {
+  return (
+    d.status === "cancelada" &&
+    (d.eventos ?? []).some(
+      (e) => e.para_status === "cancelada" && e.ator === "loja",
+    )
+  );
+}
+
+/**
  * O que o cliente faz agora (ou o que está acontecendo), em uma frase.
  *
  * `statusDoReembolso` (lote R1, 15/10/2026): o status da linha de
@@ -1146,7 +1162,9 @@ export function instrucaoParaOCliente(
     case "recusada":
       return "A loja não aprovou esta devolução.";
     case "cancelada":
-      return "Você cancelou esta devolução.";
+      return foiDesfeitaPelaLoja(d)
+        ? "A loja desfez este registro. Você não precisa fazer nada."
+        : "Você cancelou esta devolução.";
     case "reprovada":
       return "O produto não foi aceito na inspeção da loja.";
     default:
@@ -1354,6 +1372,60 @@ export function lerDevolucoesDoPedido(v: unknown): ResumoDevolucao[] | null {
   return linhas.some((l) => l === null) ? null : (linhas as ResumoDevolucao[]);
 }
 
+/** Quanto a marca pode atrasar a lista antes de ela seguir sem a marca. */
+const PRAZO_DA_MARCA_DE_DESFEITA_MS = 8000;
+
+/**
+ * Marca nas LISTAS o que a loja desfez, para não se confundir com o que a
+ * cliente cancelou. Só pergunta ao banco quando há linha cancelada; sem
+ * resposta (rede, demora, banco sem a função) a lista segue como veio
+ * ("Cancelada"). `consultar` é a RPC `devolucoes_desfeitas_pela_loja`.
+ */
+export async function marcarDesfeitasPelaLoja<
+  T extends {
+    id: string;
+    status: StatusDevolucao;
+    desfeita_pela_loja?: boolean;
+  },
+>(
+  linhas: T[],
+  consultar: (ids: string[]) => PromiseLike<{ data: unknown; error: unknown }>,
+): Promise<T[]> {
+  const ids = linhas.filter((l) => l.status === "cancelada").map((l) => l.id);
+  if (ids.length === 0) return linhas;
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { data, error } = await Promise.race([
+      consultar(ids),
+      new Promise<{ data: null; error: null }>((resolver) => {
+        relogio = setTimeout(
+          () => resolver({ data: null, error: null }),
+          PRAZO_DA_MARCA_DE_DESFEITA_MS,
+        );
+      }),
+    ]);
+    if (error || !Array.isArray(data)) return linhas;
+    const desfeitas = new Set<unknown>(data);
+    return linhas.map((l) =>
+      desfeitas.has(l.id) ? { ...l, desfeita_pela_loja: true } : l,
+    );
+  } catch {
+    return linhas;
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
+/** Retorno de `admin_devolucao_desfazer_registro`. */
+export function lerRegistroDesfeito(
+  v: unknown,
+): (ResultadoDeStatus & { ja_desfeita: boolean }) | null {
+  const base = lerResultadoDeStatus(v);
+  return base && ehObjeto(v)
+    ? { ...base, ja_desfeita: campo(v, "ja_desfeita") === true }
+    : null;
+}
+
 function lerItemDevolvido(v: unknown): ItemDevolvido | null {
   if (!ehObjeto(v)) return null;
   const id = texto(campo(v, "id"));
@@ -1448,6 +1520,7 @@ export function lerDevolucaoDetalhe(v: unknown): DevolucaoDetalhe | null {
     id,
     protocolo,
     order_id: orderId,
+    origem: campo(v, "origem") === "loja" ? "loja" : "cliente",
     tipo,
     motivo,
     detalhe: texto(campo(v, "detalhe")),

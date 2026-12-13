@@ -3508,6 +3508,10 @@ export type Database = {
         };
         Returns: Json;
       };
+      admin_devolucao_desfazer_registro: {
+        Args: { p_id: string };
+        Returns: Json;
+      };
       admin_devolucao_liberar_vinculo_reverso: {
         Args: { p_conferi_no_melhor_envio?: boolean; p_id: string };
         Returns: Json;
@@ -3762,6 +3766,10 @@ export type Database = {
       };
       devolucao_elegibilidade: {
         Args: { p_order_id: string };
+        Returns: Json;
+      };
+      devolucoes_desfeitas_pela_loja: {
+        Args: { p_ids: string[] };
         Returns: Json;
       };
       devolucoes_do_pedido: {

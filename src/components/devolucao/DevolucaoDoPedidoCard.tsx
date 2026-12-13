@@ -32,6 +32,7 @@ import {
   cancelamentoDependeDaLoja,
   centavosDeCadaLinha,
   etapasDaDevolucao,
+  foiDesfeitaPelaLoja,
   formatarDia,
   formatarReais,
   instrucaoParaOCliente,
@@ -376,6 +377,59 @@ export function DevolucaoDoPedidoCard({
         setEnviando(null);
       }
     }
+  }
+
+  const outrasDoPedido = anteriores.length > 0 && (
+    <div className="mt-4 border-t border-zinc-100 pt-3">
+      <p className="text-[11px] font-bold text-zinc-500">
+        Outras devoluções deste pedido
+      </p>
+      <ul className="mt-1 space-y-0.5">
+        {anteriores.map((d) => (
+          <li
+            key={d.id}
+            className="flex justify-between gap-3 text-xs text-zinc-600"
+          >
+            <span className="font-mono">{d.protocolo}</span>
+            <span>
+              {d.desfeita_pela_loja
+                ? "Desfeita pela loja"
+                : rotuloStatus(d.status)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
+  // A loja desfez o próprio registro ("Registrei errado"). Mostrar, e não
+  // sumir com o cartão: a cliente já recebeu "Produto recebido pela loja". Sem
+  // linha do tempo, itens nem valores, que eram do registro errado.
+  if (foiDesfeitaPelaLoja(atual)) {
+    return (
+      <div
+        data-testid="cartao-devolucao"
+        className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-700">
+            <RotateCcw className="size-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h4 className="text-[15px] font-extrabold tracking-tight text-zinc-900">
+              Registro desfeito pela loja
+            </h4>
+            <p className="font-mono text-xs font-bold text-zinc-500">
+              {atual.protocolo}
+            </p>
+          </div>
+        </div>
+        <p className="mt-4 rounded-2xl border border-zinc-100 bg-zinc-50 p-3 text-[13px] leading-relaxed text-zinc-700">
+          {instrucao} Em caso de dúvida, fale com a loja.
+        </p>
+        {outrasDoPedido}
+      </div>
+    );
   }
 
   return (
@@ -743,24 +797,7 @@ export function DevolucaoDoPedidoCard({
         </AlertDialogContent>
       </AlertDialog>
 
-      {anteriores.length > 0 && (
-        <div className="mt-4 border-t border-zinc-100 pt-3">
-          <p className="text-[11px] font-bold text-zinc-500">
-            Outras devoluções deste pedido
-          </p>
-          <ul className="mt-1 space-y-0.5">
-            {anteriores.map((d) => (
-              <li
-                key={d.id}
-                className="flex justify-between gap-3 text-xs text-zinc-600"
-              >
-                <span className="font-mono">{d.protocolo}</span>
-                <span>{rotuloStatus(d.status)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {outrasDoPedido}
     </div>
   );
 }

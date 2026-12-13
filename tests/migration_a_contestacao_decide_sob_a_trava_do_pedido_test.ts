@@ -1071,6 +1071,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-loja-registra-a-devolucao-viva.cjs",
     // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve.
     "tests/banco/o-aviso-do-pago-fora-do-prazo-viva.cjs",
+    // 20261718000000: a loja desfaz o registro de devolucao que ela abriu; a da cliente nunca passa.
+    "tests/banco/a-loja-desfaz-o-registro-de-devolucao-viva.cjs",
     // 20261244000000: a loja escolhe como entrega na cidade e em quantos dias (v23, v24 e upsert_store_config; matriz das duas compras, trigger, rollbacks nos dois degraus e mutantes; e o portao 47a/47b).
     "tests/banco/a-loja-escolhe-como-entrega-viva.cjs",
     "tests/banco/a-loja-escolhe-como-entrega-portao-viva.cjs",

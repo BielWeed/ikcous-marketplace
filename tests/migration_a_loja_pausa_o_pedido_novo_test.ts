@@ -668,6 +668,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "268a-conferir-a-loja-registra-a-devolucao-aplicado",
     // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve (a 269).
     "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
+    // 20261718000000: a loja desfaz o registro de devolucao (a 270).
+    "270a-conferir-a-loja-desfaz-o-registro-de-devolucao-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

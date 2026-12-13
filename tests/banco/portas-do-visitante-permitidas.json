@@ -1171,6 +1171,22 @@
       "porque": "Somente admin atual vê quais pedidos da tela têm desistência, sem contato nem motivo."
     },
     {
+      "funcao": "public.admin_devolucao_desfazer_registro(p_id uuid)",
+      "executa": ["authenticated"],
+      "tipo": "volatil",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Somente admin atual desfaz o registro de devolução que a própria loja abriu; a aberta pela cliente é recusada."
+    },
+    {
+      "funcao": "public.devolucoes_desfeitas_pela_loja(p_ids uuid[])",
+      "executa": ["authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "logado",
+      "porque": "Só diz, dos ids pedidos, quais a loja desfez: admin atual vê todos; a cliente, só os dos pedidos dela."
+    },
+    {
       "funcao": "public.admin_devolucao_registrar_na_loja(p_order_id uuid, p_itens jsonb, p_motivo text, p_detalhe text, p_resolucao text)",
       "executa": ["authenticated"],
       "tipo": "volatil",

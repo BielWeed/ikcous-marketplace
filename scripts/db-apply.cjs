@@ -168,6 +168,25 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261718000000: a loja desfaz o registro de devolucao que ela abriu. Corpo, atributos e ACL sao da consulta 270a; o
+  // comportamento (a da cliente nunca passa, o que andou nao se desfaz), da prova viva.
+  "20261718000000_a_loja_desfaz_o_registro_de_devolucao.sql": [
+    {
+      funcao: "admin_devolucao_desfazer_registro",
+      esperado: [
+        {
+          texto: "IF public.is_admin_atual() IS DISTINCT FROM true THEN",
+          vezes: 1,
+        },
+        { texto: "IF v_d.origem IS DISTINCT FROM 'loja' THEN", vezes: 1 },
+        { texto: "WHERE id = p_id FOR UPDATE;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "devolucoes_desfeitas_pela_loja",
+      esperado: [{ texto: "AND d.origem = 'loja'", vezes: 1 }],
+    },
+  ],
   // 20261714000000: duas portas SO DE LEITURA da desistencia sem conta (conferidas, paginadas; e a localizada em cada pedido
   // da tela). Corpo exato (md5), atributos e ACL sao da consulta 266a; o comportamento, da prova viva.
   "20261714000000_a_desistencia_continua_visivel_no_painel.sql": [

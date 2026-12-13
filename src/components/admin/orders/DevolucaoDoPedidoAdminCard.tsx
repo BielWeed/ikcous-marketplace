@@ -102,7 +102,10 @@ export function DevolucaoDoPedidoAdminCard({
                     <span className="font-mono text-xs font-black tracking-wide">
                       {d.protocolo}
                     </span>
-                    <SeloDoStatus status={d.status} />
+                    <SeloDoStatus
+                      status={d.status}
+                      desfeita={d.desfeita_pela_loja}
+                    />
                     <SeloDoTipo tipo={d.tipo} />
                   </div>
                   <p className="text-xs text-zinc-400">

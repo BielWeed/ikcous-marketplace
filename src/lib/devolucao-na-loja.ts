@@ -70,7 +70,7 @@ export function mensagemDaFalhaDoRegistroNaLoja(erro: unknown): string {
   }
   if (registroPodeTerAcontecido(erro)) return FRASE_REGISTRO_SEM_CONFIRMACAO;
   if (codigo === "23505") {
-    return "Já existe uma devolução em andamento para este pedido.";
+    return "Já existe uma devolução em andamento para este pedido. A cliente pode ter aberto pelo app: confira em Devoluções.";
   }
   if (codigo.startsWith("PGRST30")) {
     return "A sua sessão expirou. Saia e entre de novo na conta e tente de novo.";

@@ -166,6 +166,7 @@ async function montar() {
     concluir: vi.fn(),
     registrarReembolsoPorFora: vi.fn(),
     reprovar: vi.fn(),
+    desfazerRegistro: vi.fn(),
   };
   await act(async () => {
     raiz.render(

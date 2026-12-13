@@ -190,8 +190,9 @@ Deno.test("1717: db-apply, fichas, menu, rpc-ci, release, canais, nível e LEIA-
     1,
   );
   assert(ler("tests/banco/LEIA-ME.md").includes("20261717000000"));
-  assert.match(
-    ler("src/hospedagem/nivel-exigido.json"),
-    /"nivel": 20261717000000/,
+  // no mínimo: uma migration posterior sobe o nível sem deixar de exigir esta
+  assert(
+    JSON.parse(ler("src/hospedagem/nivel-exigido.json")).nivel >=
+      20261717000000,
   );
 });

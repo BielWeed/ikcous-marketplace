@@ -4225,6 +4225,8 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "268a-conferir-a-loja-registra-a-devolucao-aplicado",
     // 20261717000000: o aviso do pagamento fora do prazo diz que a loja devolve (a 269).
     "269a-conferir-o-aviso-do-pago-fora-do-prazo-aplicado",
+    // 20261718000000: a loja desfaz o registro de devolucao (a 270).
+    "270a-conferir-a-loja-desfaz-o-registro-de-devolucao-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);

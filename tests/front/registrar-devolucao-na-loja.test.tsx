@@ -422,7 +422,7 @@ describe("Registrar devolução na ficha do pedido", () => {
     await preencher();
     await clicar(confirmar());
     expect(folha()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "Já existe uma devolução em andamento para este pedido.",
+      "Já existe uma devolução em andamento para este pedido. A cliente pode ter aberto pelo app: confira em Devoluções.",
     );
   });
 

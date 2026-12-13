@@ -1310,3 +1310,7 @@ aplicação.
   rollback byte a byte e conferência final sabotada. Portão: `269a` / `269b` (3 linhas cada, só catálogo).
 - **o mesmo para a `20261717000000`**: quem mede o corpo da 1692 desfaz esta antes
   (`o-aviso-do-pago-fora-do-prazo-posterior.cjs`).
+- **`a-loja-desfaz-o-registro-de-devolucao-viva.cjs`** (20261718000000; dado de cliente): execute pelo
+  `node tests/banco/rodar-isolado.cjs tests/banco/a-loja-desfaz-o-registro-de-devolucao-viva.cjs`. A loja desfaz o registro que
+  ela abriu (um aviso neutro; pedido, estoque e dinheiro iguais); a aberta pela cliente nunca passa; o que andou não se desfaz;
+  corrida com a conclusão nas duas ordens; mutantes e rollback. Portão: `270a` (8 linhas) / `270b` (4 linhas).
