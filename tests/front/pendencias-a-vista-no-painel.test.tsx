@@ -381,7 +381,7 @@ describe("reembolso de devolução concluída que não saiu", () => {
     expect(avisos).toHaveLength(1);
     expect(avisos[0]).toMatchObject({
       tipo: "devolucao",
-      titulo: "Reembolso da devolução DEV-77 não foi concluído",
+      titulo: "Confira o reembolso da devolução DEV-77",
       destino: { view: "admin-devolucoes", id: DEVOLUCAO },
       contaNoCracha: true,
     });

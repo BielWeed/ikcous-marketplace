@@ -173,7 +173,7 @@ export async function buscarAvisosDeReembolsosParados(): Promise<AvisosDePendenc
     avisos: linhas.map((d) => ({
       id: `devolucao:reembolso:${d.id}`,
       tipo: "devolucao",
-      titulo: `Reembolso da devolução ${d.protocolo} não foi concluído`,
+      titulo: `Confira o reembolso da devolução ${d.protocolo}`,
       detalhe: `${nomeDe(d.marketplace_orders?.customer_name)} — ${formatCurrency(Number(d.valor_reembolso) || 0)}. Abra a devolução para conferir`,
       quando: d.concluida_em ?? "",
       destino: { view: "admin-devolucoes", id: d.id },
