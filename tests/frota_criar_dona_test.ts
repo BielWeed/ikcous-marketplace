@@ -77,8 +77,10 @@ const SECRETA_MASCARADA = ["sb", "secret", "CHAV••••••••••�
 const JWT_DE_SERVICO = "eyJSERVICE_ROLE_FALSA.corpo_FALSO_abc.assinatura_FALSA";
 const PUBLICAVEL = "sb_publishable_CHAVE_PUBLICA_FALSA_0123";
 const HOST_AUTH = `${REF}.supabase.co`;
-const TEXTO_DO_ZAP = (email, senha) =>
-  `Sua loja foi criada. Entre com o e-mail ${email} e a senha provisória ${senha} e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`;
+/** A primeira mensagem do WhatsApp: endereço, e-mail e o que fazer, SEM senha. */
+const MENSAGEM_1 = (email) =>
+  `Sua loja foi criada.\nEndereço da loja: https://${SLUG}.vercel.app\nE-mail: ${email}\nA senha provisória vai na próxima mensagem. Entre com ela e troque em Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.`;
+const ROTULO_DA_SENHA = "--- Mensagem 2 (só a senha) ---";
 
 const LOJAS_BRUTAS = {
   lojas: {
@@ -389,9 +391,10 @@ async function estadoDoPasso(a, passo) {
 
 /** A senha que o dono viu, tirada do texto da tela. */
 function senhaDaTela(a) {
-  const m = /senha provisória (\S+) e troque/.exec(a.tela.join("\n"));
-  assert(m, "a tela não trouxe a senha provisória");
-  return m[1];
+  const linhas = a.tela.join("\n").split("\n");
+  const i = linhas.indexOf(ROTULO_DA_SENHA);
+  assert(i >= 0 && linhas[i + 1], "a tela não trouxe a senha provisória");
+  return linhas[i + 1];
 }
 
 function ocorrencias(texto, trecho) {
@@ -766,7 +769,10 @@ Deno.test("criar-dona: cria a conta JÁ CONFIRMADA, mostra a senha UMA vez só n
 
   // a tela: o texto pronto do WhatsApp, e a senha UMA vez
   const tela = a.tela.join("\n");
-  assertStringIncludes(tela, TEXTO_DO_ZAP(EMAIL, senha));
+  assertStringIncludes(tela, MENSAGEM_1(EMAIL));
+  // a senha vai SOZINHA na segunda mensagem: a lojista segura o dedo, copia e
+  // cola, sem catar 29 caracteres no meio de um parágrafo
+  assertStringIncludes(tela, `\n${ROTULO_DA_SENHA}\n${senha}\n\n`);
   // a loja ainda não aceita pedidos: dizer "pronta" confundia a lojista ao ver
   // o painel com os passos por fazer (02/12/2026)
   assert(

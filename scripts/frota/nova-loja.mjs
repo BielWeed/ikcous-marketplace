@@ -2872,6 +2872,7 @@ async function passoCriarDona(pedido, d) {
     gestao,
     ref: pre.ref,
     slug,
+    endereco: `https://${dominioDaLoja(slug)}`,
     lerEntrada: (pergunta) => d.lerEntrada(pergunta),
     fetch: d.fetch,
     aleatorio: d.aleatorio,
@@ -4990,7 +4991,7 @@ async function ensaio(pedido, d) {
     if (pre.r) return pre.r;
     return resultado(
       INCERTO,
-      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, sozinha na segunda mensagem pronta do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
   if (passo === "primeira-admin") {
