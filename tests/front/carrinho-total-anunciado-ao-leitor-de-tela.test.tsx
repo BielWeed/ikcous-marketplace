@@ -333,6 +333,7 @@ describe("CartFooterSummary — a região viva é o valor do total, não o bloco
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={1}
           shipping={18.37}
           total={total}

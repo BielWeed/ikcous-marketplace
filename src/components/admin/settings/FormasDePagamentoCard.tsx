@@ -26,7 +26,7 @@ import {
   type FormaDePagamentoNaEntrega,
 } from "@/lib/formas-de-pagamento-na-entrega";
 import {
-  AINDA_NAO_APARECE_PARA_AS_CLIENTES,
+  PAGAMENTO_AINDA_NAO_APARECE_PARA_AS_CLIENTES,
   confirmacaoAoSalvarOPagamento,
 } from "@/lib/loja-pronta";
 import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
@@ -125,12 +125,37 @@ export function FormasDePagamentoSection({
   const [salvando, setSalvando] = useState<FormaDePagamentoNaEntrega | null>(
     null,
   );
+  const [confirmando, setConfirmando] = useState(false);
   // Trava síncrona contra cliques no mesmo tick em dois switches da entrega
   // (evita duas chamadas concorrentes com a mesma lista `formasNaEntrega` antiga).
   const salvandoRef = useRef(false);
 
   const ligada = (forma: FormaDePagamentoNaEntrega) =>
     formasNaEntrega.includes(forma);
+
+  async function confirmarPagamento() {
+    if (somenteLeitura || salvandoRef.current) return;
+    if (isOffline) {
+      toast.error("Você está offline");
+      return;
+    }
+    salvandoRef.current = true;
+    setConfirmando(true);
+    onDirtyMudou?.(true);
+    try {
+      haptic.light();
+      // Mesma ação exata do "Está certo" no Início (AdminDashboardView):
+      // grava só `{ pagamentoConfirmado: true }` pela porta única `updateConfig`.
+      await updateConfig({ pagamentoConfirmado: true });
+    } catch (err) {
+      console.error(err);
+      toast.error("Erro ao atualizar a configuração");
+    } finally {
+      salvandoRef.current = false;
+      setConfirmando(false);
+      onDirtyMudou?.(false);
+    }
+  }
 
   async function alternar(forma: FormaDePagamentoNaEntrega, ligar: boolean) {
     if (somenteLeitura || salvandoRef.current) return;
@@ -253,7 +278,7 @@ export function FormasDePagamentoSection({
             <h3 className="text-base font-bold">Na entrega ou retirada</h3>
             <p className="text-xs text-zinc-400">
               {aConfirmar
-                ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                ? PAGAMENTO_AINDA_NAO_APARECE_PARA_AS_CLIENTES
                 : `${formasNaEntrega.length} ${
                     formasNaEntrega.length === 1
                       ? "forma disponível"
@@ -301,13 +326,23 @@ export function FormasDePagamentoSection({
             <Switch
               id={`${formasNaEntregaId}-${forma}`}
               checked={ligada(forma)}
-              disabled={salvando !== null || somenteLeitura}
+              disabled={salvando !== null || confirmando || somenteLeitura}
               aria-label={ARIA_DA_FORMA.get(forma)}
               onCheckedChange={(checked) => alternar(forma, checked)}
               className={CHAVE_DO_PAINEL}
             />
           </label>
         ))}
+        {aConfirmar && (
+          <button
+            type="button"
+            disabled={salvando !== null || confirmando || somenteLeitura}
+            onClick={() => void confirmarPagamento()}
+            className="ajustes-primario min-h-11"
+          >
+            {confirmando ? "Confirmando…" : "Está certo"}
+          </button>
+        )}
         <p className="text-xs leading-relaxed text-zinc-400">
           Sem pagamento pelo app, mantenha ao menos uma forma na entrega ligada.
         </p>

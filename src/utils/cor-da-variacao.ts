@@ -84,3 +84,25 @@ export function coresDoNome(valor: string): string[] {
     .filter((hex): hex is string => Boolean(hex));
   return [...new Set(achadas)];
 }
+
+/** Só Cor/Cores/Color ganham amostra de cor (Estampa e outros ficam em texto). */
+export function nomeEhDeCor(nome: string): boolean {
+  return /^(cor|cores|color)$/i.test(nome.trim());
+}
+
+/** Uma cor vira fundo liso; duas ou mais, faixas iguais com paradas duras. */
+export function estiloDaAmostra(amostra: string[]): {
+  backgroundColor?: string;
+  backgroundImage?: string;
+} {
+  const [primeira] = amostra;
+  if (!primeira) return {};
+  if (amostra.length === 1) return { backgroundColor: primeira };
+  const fatia = 100 / amostra.length;
+  const paradas = amostra.map(
+    (cor, i) => `${cor} ${i * fatia}% ${(i + 1) * fatia}%`,
+  );
+  return {
+    backgroundImage: `linear-gradient(to bottom, ${paradas.join(", ")})`,
+  };
+}

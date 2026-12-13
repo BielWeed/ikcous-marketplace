@@ -1,10 +1,20 @@
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAvisosDoLojista } from "@/hooks/useAvisosDoLojista";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { pedirDevolucoesSolicitadas } from "@/lib/aviso-leva-a-devolucoes-solicitadas";
+import {
+  PASSOS_PARA_INSTALAR_NO_IOS,
+  ehAparelhoDaApple,
+  estaComoAppInstalado,
+  passosParaLiberarOsAvisos,
+  situacaoDosAvisos,
+} from "@/lib/avisos-do-aparelho";
 import { organizarAvisosNaTela } from "@/lib/avisos-na-tela";
 import { anoNoFusoDaLoja, dataNoFusoDaLoja } from "@/lib/data-da-loja";
+import { nomeDaLoja } from "@/lib/nome-da-loja";
 import {
   type Novidade,
   marcarNovidadeComoLida,
@@ -15,6 +25,8 @@ import type { View } from "@/types";
 import type { Aviso, TipoDeAviso } from "@/utils/avisos-do-lojista";
 import { limparGuardadosAoChegarPorAviso } from "@/utils/chegada-por-aviso";
 import {
+  BellOff,
+  BellRing,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -170,6 +182,258 @@ function formatarQuando(quando: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+const FALHA_AO_DESLIGAR_AVISOS =
+  "Não foi possível desligar os avisos agora. Tente de novo em instantes.";
+
+function passosDoAparelho(passos: readonly string[]) {
+  return (
+    <ol className="mt-2 list-inside list-decimal space-y-1.5 text-sm leading-relaxed text-foreground">
+      {passos.map((passo) => (
+        <li key={passo}>{passo}</li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * Cartão permanente de avisos de pedido NESTE aparelho.
+ *
+ * O cartão do Início tem "Agora não · ocultar por 7 dias" e some; aqui a
+ * lojista sempre vê o estado atual (ligado, desligado ou bloqueado pelo
+ * navegador, com o que fazer) e pode ligar pelo MESMO `subscribe()` do
+ * `usePushNotifications`. O ciclo de vida (religar/troca de inscrição) segue
+ * na `GuardaDosAvisosDoAparelho` do `AdminLayout` (`cuidaDoCicloDeVida: false`).
+ */
+function CartaoDeAvisosNoAparelho() {
+  const {
+    isSupported,
+    pushConfigurado = true,
+    permission,
+    subscription,
+    semConta,
+    sondado,
+    subscribe,
+    unsubscribe,
+  } = usePushNotifications({ cuidaDoCicloDeVida: false });
+  const isOffline = useOnlineStatus({ passivo: true });
+  const [ligando, setLigando] = useState(false);
+  const [erroDeLigar, setErroDeLigar] = useState<string | null>(null);
+  const [desligando, setDesligando] = useState(false);
+  const [erroDeDesligar, setErroDeDesligar] = useState<string | null>(null);
+  const emVoo = useRef(false);
+
+  if (semConta || !pushConfigurado) return null;
+
+  const ehApple = ehAparelhoDaApple();
+  const instalado = estaComoAppInstalado();
+  const situacao = situacaoDosAvisos({
+    sondado,
+    isSupported,
+    permission,
+    temInscricao: subscription !== null,
+    ehApple,
+    instalado,
+  });
+
+  const ligar = async () => {
+    if (emVoo.current) return;
+    if (isOffline) {
+      setErroDeLigar("Sem internet agora. Conecte-se e toque de novo.");
+      return;
+    }
+    emVoo.current = true;
+    setLigando(true);
+    setErroDeLigar(null);
+    setErroDeDesligar(null);
+    try {
+      const nova = await subscribe();
+      if (!nova) {
+        setErroDeLigar("Não foi possível ligar os avisos agora.");
+      }
+    } catch (erro) {
+      const traduzida =
+        erro instanceof Error &&
+        erro.name === "PushSubscribeError" &&
+        erro.message.trim() !== "";
+      setErroDeLigar(
+        traduzida
+          ? erro.message
+          : "Os avisos não foram ligados. Tente de novo em instantes.",
+      );
+    } finally {
+      emVoo.current = false;
+      setLigando(false);
+    }
+  };
+
+  const desligar = async () => {
+    if (emVoo.current || typeof unsubscribe !== "function") return;
+    if (isOffline) {
+      setErroDeDesligar("Sem internet agora. Conecte-se e toque de novo.");
+      return;
+    }
+    emVoo.current = true;
+    setDesligando(true);
+    setErroDeDesligar(null);
+    setErroDeLigar(null);
+    try {
+      const desligou = await unsubscribe();
+      if (!desligou) setErroDeDesligar(FALHA_AO_DESLIGAR_AVISOS);
+    } catch {
+      setErroDeDesligar(FALHA_AO_DESLIGAR_AVISOS);
+    } finally {
+      emVoo.current = false;
+      setDesligando(false);
+    }
+  };
+
+  let estadoRotulo: string;
+  let estadoCor: string;
+  let icone: ReactNode;
+  let corpo: ReactNode;
+
+  switch (situacao) {
+    case "sondando":
+      estadoRotulo = "Verificando";
+      estadoCor = "text-sky-300";
+      icone = <RefreshCw aria-hidden="true" className="size-4 animate-spin" />;
+      corpo = (
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          Conferindo se este aparelho está recebendo avisos de pedido novo.
+        </p>
+      );
+      break;
+    case "ligados":
+      estadoRotulo = "Ligado";
+      estadoCor = "text-emerald-400";
+      icone = <BellRing aria-hidden="true" className="size-4" />;
+      corpo = (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Você recebe um aviso neste aparelho quando chegar pedido novo, mesmo
+            com o painel fechado.
+          </p>
+          {typeof unsubscribe === "function" && (
+            <button
+              type="button"
+              onClick={() => void desligar()}
+              disabled={desligando}
+              aria-busy={desligando}
+              className={`${SECUNDARIO} mt-3 w-full disabled:opacity-60`}
+            >
+              {desligando ? "Desligando..." : "Desligar avisos neste aparelho"}
+            </button>
+          )}
+          {erroDeDesligar && (
+            <p role="alert" className="mt-3 text-xs text-red-400">
+              {erroDeDesligar}
+            </p>
+          )}
+        </>
+      );
+      break;
+    case "bloqueado":
+      estadoRotulo = "Bloqueado pelo navegador";
+      estadoCor = "text-amber-400";
+      icone = <BellOff aria-hidden="true" className="size-4" />;
+      corpo = (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Os avisos estão bloqueados neste aparelho, então o pedido novo só
+            aparece quando você abrir o painel. Para liberar:
+          </p>
+          {passosDoAparelho(
+            passosParaLiberarOsAvisos({ instalado, ehApple }, nomeDaLoja()),
+          )}
+        </>
+      );
+      break;
+    case "instalar-no-ios":
+      estadoRotulo = "Instalar na Tela de Início";
+      estadoCor = "text-amber-400";
+      icone = <BellOff aria-hidden="true" className="size-4" />;
+      corpo = (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            No iPhone e no iPad, o aviso de pedido novo só chega com o app
+            instalado na Tela de Início. Para ativar:
+          </p>
+          {passosDoAparelho(PASSOS_PARA_INSTALAR_NO_IOS)}
+        </>
+      );
+      break;
+    case "ios-antigo":
+      estadoRotulo = "Sistema antigo";
+      estadoCor = "text-amber-400";
+      icone = <BellOff aria-hidden="true" className="size-4" />;
+      corpo = (
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          Este iPhone ou iPad está com o sistema antigo demais para receber
+          avisos. Atualize para o iOS (ou iPadOS) 16.4 ou mais novo em Ajustes →
+          Geral → Atualização de Software e abra o app de novo.
+        </p>
+      );
+      break;
+    case "sem-suporte":
+      estadoRotulo = "Indisponível neste navegador";
+      estadoCor = "text-amber-400";
+      icone = <BellOff aria-hidden="true" className="size-4" />;
+      corpo = (
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          Este navegador não consegue receber avisos de pedido novo. Abra o
+          painel num navegador atualizado, como o Chrome, para ligar.
+        </p>
+      );
+      break;
+    case "ligar":
+      estadoRotulo = "Desligado";
+      estadoCor = "text-amber-400";
+      icone = <BellOff aria-hidden="true" className="size-4" />;
+      corpo = (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Sem isso, você só vê o pedido novo quando abrir o painel. Toque
+            abaixo para ligar os avisos neste aparelho.
+          </p>
+          <button
+            type="button"
+            onClick={() => void ligar()}
+            disabled={ligando}
+            aria-busy={ligando}
+            className={`mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-foreground px-4 py-2.5 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-60 ${FOCO}`}
+          >
+            {ligando ? "Ligando..." : "Ligar avisos neste aparelho"}
+          </button>
+          {erroDeLigar && (
+            <p role="alert" className="mt-3 text-xs text-red-400">
+              {erroDeLigar}
+            </p>
+          )}
+        </>
+      );
+      break;
+  }
+
+  return (
+    <aside
+      data-avisos-aparelho=""
+      aria-label="Avisos de pedido neste aparelho"
+      className="break-words rounded-[18px] border border-solid border-border bg-muted/30 p-4"
+    >
+      <div className="mb-2 flex items-center gap-2">
+        <span className={`${ROTULO_DO_CARTAO} ${estadoCor}`}>
+          {icone}
+          {estadoRotulo}
+        </span>
+      </div>
+      <h2 className="text-[18px] font-bold leading-snug tracking-tight text-foreground">
+        Avisos de pedido neste aparelho
+      </h2>
+      {corpo}
+    </aside>
+  );
 }
 
 function CartaoDeNovidade({
@@ -811,6 +1075,8 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
             </p>
           </div>
         )}
+
+        <CartaoDeAvisosNoAparelho />
 
         <NovidadesDoApp
           novidades={novidades}

@@ -20,7 +20,7 @@ vi.mock("@/lib/supabase", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const FRASE =
-  'Ainda não aparece para as clientes. Toque em "Está certo" no Início para ligar.';
+  'Ainda não aparece para as clientes. Toque em "Está certo" abaixo para ligar.';
 
 describe("FormasDePagamentoSection — loja nova que ainda não confirmou", () => {
   let raiz: Root;

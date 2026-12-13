@@ -42,13 +42,19 @@ describe("passos recomendados — e-mail da loja", () => {
     const p = passo("email", { email: "nao_configurado" });
     expect(p?.estado).toBe("pendente");
     expect(p?.destino).toBe("admin-settings");
+    expect(p?.destinoId).toBe("email");
     expect(p?.explicacaoPendente).toMatch(/não recebem e-mail do pedido/);
+    expect(p?.explicacaoPendente).toMatch(/confirmam cadastro/);
+    expect(p?.explicacaoPendente).toMatch(/recuperam senha/);
   });
 
   it("e-mail com problema no último envio: pendente, pedindo para corrigir", () => {
     const p = passo("email", { email: "com_problema" });
     expect(p?.estado).toBe("pendente");
+    expect(p?.destinoId).toBe("email");
     expect(p?.rotuloPendente).toMatch(/Corrigir/);
+    expect(p?.explicacaoPendente).toMatch(/confirmar cadastro/);
+    expect(p?.explicacaoPendente).toMatch(/recuperar senha/);
   });
 
   it("e-mail configurado (painel ou servidor): feito", () => {

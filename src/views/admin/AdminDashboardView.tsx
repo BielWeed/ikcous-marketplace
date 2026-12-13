@@ -78,6 +78,7 @@ function SecaoLojaProntaEEstoqueBaixo({
   onTentarDeNovo,
   somenteBoasVindas,
   recomendadosLidos,
+  abrirListaGatilho,
 }: Readonly<{
   estoqueBaixo: number | null;
   estoqueCarregando: boolean;
@@ -85,6 +86,7 @@ function SecaoLojaProntaEEstoqueBaixo({
   onTentarDeNovo: () => void;
   somenteBoasVindas?: boolean;
   recomendadosLidos?: RecomendadosLidos;
+  abrirListaGatilho?: number;
 }>) {
   const {
     config,
@@ -136,6 +138,7 @@ function SecaoLojaProntaEEstoqueBaixo({
       onNavigate={onNavigate}
       onTentarDeNovo={onTentarDeNovo}
       somenteBoasVindas={somenteBoasVindas}
+      abrirListaGatilho={abrirListaGatilho}
       // "Está certo" do que veio de fábrica (20261652000000): grava a confirmação
       // pela mesma porta das telas de Frete e Pagamentos; o passo vira feito com a
       // config que o updateConfig devolve.
@@ -339,7 +342,88 @@ export const AdminDashboardView = memo(function AdminDashboardView({
     }
   }, [viewRef]);
 
+  // "Confirmar agora" da faixa do topo: abre os seis passos do cartão Sua loja.
+  const [seisPassosGatilho, setSeisPassosGatilho] = useState(0);
+  const verSeisPassos = useCallback(
+    () => setSeisPassosGatilho((n) => n + 1),
+    [],
+  );
+
   const semNumeros = carregando && !painel;
+  const semVendas = Boolean(painel && lojaSemVendasAinda(painel));
+  // Irmã das colunas nas duas posições, com `key`: quando `semVendas` vira
+  // (leitura do painel, primeira venda) o React só move a seção, sem remontar —
+  // a lista aberta, os avisos em voo e o endereço copiado continuam.
+  const secaoSuaLoja = (
+    <section
+      key="inicio-sua-loja"
+      aria-labelledby="inicio-sua-loja-titulo"
+      data-sem-vendas={semVendas ? "true" : undefined}
+      className="inicio-sua-loja min-w-0"
+    >
+      <TituloDoInicio id="inicio-sua-loja-titulo">Sua loja</TituloDoInicio>
+      <div
+        className={`inicio-loja-conteudo ${CARTAO_LISTA_INICIO} divide-y divide-admin-border`}
+      >
+        <div className="inicio-loja-perfil">
+          <LocalErrorBoundary
+            fallback={
+              <PerfilDaLoja
+                nome={nomeDaLoja(null)}
+                logoUrl={null}
+                cidade={null}
+                uf={null}
+                responsavel={responsavel}
+              />
+            }
+          >
+            <PerfilDaLojaComDados responsavel={responsavel} />
+          </LocalErrorBoundary>
+        </div>
+        <div className="inicio-loja-servicos divide-y divide-admin-border">
+          <LocalErrorBoundary
+            fallback={
+              <CartaoDaAssinatura
+                assinatura={assinatura}
+                situacaoDasVendas={situacaoDasVendas}
+                lida={assinaturaLida}
+                carregando={carregando}
+                erro={erroAssinatura}
+                onTentarDeNovo={() => void atualizar()}
+              />
+            }
+          >
+            <CartaoDaAssinaturaDaLoja
+              assinatura={assinatura}
+              situacaoDasVendas={situacaoDasVendas}
+              lida={assinaturaLida}
+              carregando={carregando}
+              erro={erroAssinatura}
+              onTentarDeNovo={() => void atualizar()}
+            />
+          </LocalErrorBoundary>
+          {/* Montar só à vista preserva a releitura da permissão do aparelho. */}
+          {ativo ? (
+            <LocalErrorBoundary>
+              <CartaoDeAvisosDoAparelho aoFechar={focarNoTitulo} />
+            </LocalErrorBoundary>
+          ) : null}
+        </div>
+        <div className="inicio-loja-preparo divide-y divide-admin-border">
+          <LocalErrorBoundary>
+            <SecaoLojaProntaEEstoqueBaixo
+              estoqueBaixo={painel?.pendencias.estoqueBaixo ?? null}
+              estoqueCarregando={semNumeros}
+              onNavigate={irPara}
+              onTentarDeNovo={() => void atualizar()}
+              recomendadosLidos={recomendadosLidos}
+              abrirListaGatilho={seisPassosGatilho}
+            />
+          </LocalErrorBoundary>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -412,6 +496,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         <LocalErrorBoundary>
           <FaixaLojaNaoAceitaPedidos
             transportadoraLigada={transportadoraLigada}
+            onNavigate={irPara}
+            onVerPassos={verSeisPassos}
           />
         </LocalErrorBoundary>
         {erro && !carregando ? (
@@ -443,6 +529,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
             </button>
           </div>
         ) : null}
+
+        {semVendas ? secaoSuaLoja : null}
 
         {/* Uma árvore só: as pilhas continuam no celular; a grade local organiza o desktop. */}
         <div className="inicio-colunas space-y-6">
@@ -516,75 +604,9 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 />
               </LocalErrorBoundary>
             </div>
-            <section
-              aria-labelledby="inicio-sua-loja-titulo"
-              className="inicio-sua-loja min-w-0"
-            >
-              <TituloDoInicio id="inicio-sua-loja-titulo">
-                Sua loja
-              </TituloDoInicio>
-              <div
-                className={`inicio-loja-conteudo ${CARTAO_LISTA_INICIO} divide-y divide-admin-border`}
-              >
-                <div className="inicio-loja-perfil">
-                  <LocalErrorBoundary
-                    fallback={
-                      <PerfilDaLoja
-                        nome={nomeDaLoja(null)}
-                        logoUrl={null}
-                        cidade={null}
-                        uf={null}
-                        responsavel={responsavel}
-                      />
-                    }
-                  >
-                    <PerfilDaLojaComDados responsavel={responsavel} />
-                  </LocalErrorBoundary>
-                </div>
-                <div className="inicio-loja-servicos divide-y divide-admin-border">
-                  <LocalErrorBoundary
-                    fallback={
-                      <CartaoDaAssinatura
-                        assinatura={assinatura}
-                        situacaoDasVendas={situacaoDasVendas}
-                        lida={assinaturaLida}
-                        carregando={carregando}
-                        erro={erroAssinatura}
-                        onTentarDeNovo={() => void atualizar()}
-                      />
-                    }
-                  >
-                    <CartaoDaAssinaturaDaLoja
-                      assinatura={assinatura}
-                      situacaoDasVendas={situacaoDasVendas}
-                      lida={assinaturaLida}
-                      carregando={carregando}
-                      erro={erroAssinatura}
-                      onTentarDeNovo={() => void atualizar()}
-                    />
-                  </LocalErrorBoundary>
-                  {/* Montar só à vista preserva a releitura da permissão do aparelho. */}
-                  {ativo ? (
-                    <LocalErrorBoundary>
-                      <CartaoDeAvisosDoAparelho aoFechar={focarNoTitulo} />
-                    </LocalErrorBoundary>
-                  ) : null}
-                </div>
-                <div className="inicio-loja-preparo divide-y divide-admin-border">
-                  <LocalErrorBoundary>
-                    <SecaoLojaProntaEEstoqueBaixo
-                      estoqueBaixo={painel?.pendencias.estoqueBaixo ?? null}
-                      estoqueCarregando={semNumeros}
-                      onNavigate={irPara}
-                      onTentarDeNovo={() => void atualizar()}
-                      recomendadosLidos={recomendadosLidos}
-                    />
-                  </LocalErrorBoundary>
-                </div>
-              </div>
-            </section>
           </div>
         </div>
+        {!semVendas ? secaoSuaLoja : null}
       </div>
       <AdminHelpModal
         fecharAoVoltar

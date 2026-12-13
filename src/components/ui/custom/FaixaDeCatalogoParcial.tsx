@@ -13,6 +13,13 @@ import { RotateCw } from "lucide-react";
 export const TEXTO_DA_FAIXA_DE_CATALOGO_PARCIAL =
   "Estamos mostrando só parte da loja. Toque para tentar de novo.";
 
+/**
+ * Mesma faixa, outro caso (12/12/2026): a tela mostra o catálogo guardado no
+ * aparelho e a loja não respondeu — preço e estoque podem ser de outra visita.
+ */
+export const TEXTO_DA_FAIXA_DE_COPIA_SEM_CONFERENCIA =
+  "Preços e estoque podem estar desatualizados. Toque para tentar de novo.";
+
 /** Linha curta sob a ordenação por preço enquanto a lista é parcial. */
 export const TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL =
   "Ordenado só entre os produtos já carregados";
@@ -21,17 +28,17 @@ export function FaixaDeCatalogoParcial({
   tentando,
   onTentarDeNovo,
   className,
+  texto = TEXTO_DA_FAIXA_DE_CATALOGO_PARCIAL,
+  testId = "faixa-catalogo-parcial",
 }: Readonly<{
   tentando: boolean;
   onTentarDeNovo: () => void;
   className?: string;
+  texto?: string;
+  testId?: string;
 }>) {
   return (
-    <div
-      data-testid="faixa-catalogo-parcial"
-      role="status"
-      className={className}
-    >
+    <div data-testid={testId} role="status" className={className}>
       <button
         type="button"
         onClick={onTentarDeNovo}
@@ -47,9 +54,7 @@ export function FaixaDeCatalogoParcial({
           aria-hidden="true"
           className={cn("size-4 shrink-0", tentando && "animate-spin")}
         />
-        <span>
-          {tentando ? "Tentando de novo…" : TEXTO_DA_FAIXA_DE_CATALOGO_PARCIAL}
-        </span>
+        <span>{tentando ? "Tentando de novo…" : texto}</span>
       </button>
     </div>
   );

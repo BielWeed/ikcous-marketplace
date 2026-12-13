@@ -33,7 +33,7 @@ import {
   Truck,
   Wallet,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   BOTAO_INICIO,
   CARTAO_INICIO,
@@ -97,6 +97,11 @@ interface LojaProntaEEstoqueBaixoProps {
   readonly onConfirmar?: (
     chave: Extract<ChaveDosSeisPassos, "recebe" | "entrega">,
   ) => Promise<boolean>;
+  /**
+   * A faixa do topo do Início pediu os seis passos: cada número novo (> 0) abre
+   * a lista e leva a tela até ela.
+   */
+  readonly abrirListaGatilho?: number;
 }
 
 /** Ícone de cada passo — a função pura não conhece React. */
@@ -140,6 +145,7 @@ export function LojaProntaEEstoqueBaixo({
   onTentarDeNovo,
   somenteBoasVindas = false,
   onConfirmar,
+  abrirListaGatilho = 0,
 }: LojaProntaEEstoqueBaixoProps) {
   const abrirPasso = (passo: PassoDaLoja) =>
     passo.chave === "recebe"
@@ -147,6 +153,13 @@ export function LojaProntaEEstoqueBaixo({
       : onNavigate(passo.destino);
   const idDaLista = useId();
   const [listaAberta, setListaAberta] = useState(false);
+  const titulo = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (abrirListaGatilho === 0) return;
+    setListaAberta(true);
+    titulo.current?.focus({ preventScroll: true });
+    titulo.current?.scrollIntoView?.({ block: "start" });
+  }, [abrirListaGatilho]);
   // O passo cuja confirmação está indo ao banco: "Está certo" fica travado até
   // a resposta (dois toques não mandam duas gravações).
   const [confirmando, setConfirmando] = useState<ChaveDosSeisPassos | null>(
@@ -275,7 +288,9 @@ export function LojaProntaEEstoqueBaixo({
           <div className="min-w-0 flex-1">
             <h3
               id="inicio-checklist-titulo"
-              className="text-base font-semibold leading-snug text-white"
+              ref={titulo}
+              tabIndex={-1}
+              className="scroll-mt-4 text-base font-semibold leading-snug text-white"
             >
               Loja pronta
             </h3>

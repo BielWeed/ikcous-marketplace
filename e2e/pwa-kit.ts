@@ -418,5 +418,76 @@ export async function lerBoots(page: Page): Promise<number> {
   });
 }
 
+/**
+ * Retrato do Cache Storage depois de uma atualização. Desde a 1.5.311 (PR
+ * #2572) ficam DOIS caches do app: o da versão nova e, por UMA geração, o da
+ * anterior, só com arquivos de `/assets/` — a aba que ainda roda o app velho
+ * consegue abrir uma parte que não tinha aberto, e nenhuma página guardada
+ * sobra para esconder a versão nova. Comparar com `cachesDepoisDaTroca`.
+ */
+export async function lerCachesDoApp(
+  page: Page,
+  anterior: string,
+  atual: string,
+) {
+  return page.evaluate(
+    async ({ anterior, atual }) => {
+      const nomes = (await caches.keys())
+        .filter((nome) => nome.startsWith("app-cache-"))
+        .sort();
+      const anteriorForaDeAssets: string[] = [];
+      let anteriorGuardaJs = false;
+      // `caches.open` criaria o cache que falta: só abre o que existe.
+      if (nomes.includes(anterior)) {
+        const cache = await caches.open(anterior);
+        for (const pedido of await cache.keys()) {
+          const url = new URL(pedido.url);
+          const guardada = await cache.match(pedido, { ignoreVary: true });
+          const tipo = guardada?.headers.get("content-type") ?? "";
+          if (
+            url.origin !== location.origin ||
+            !url.pathname.startsWith("/assets/") ||
+            tipo.includes("text/html")
+          ) {
+            anteriorForaDeAssets.push(url.pathname);
+          } else if (url.pathname.endsWith(".js")) {
+            anteriorGuardaJs = true;
+          }
+        }
+      }
+      const pagina = await caches.match("/index.html", {
+        cacheName: atual,
+        ignoreSearch: true,
+        ignoreVary: true,
+      });
+      // Gravado pelo SW no FIM da ativação: é ele que diz quem assumiu.
+      const marcador = await caches.match("/__ikcous/cache-ativo.json", {
+        cacheName: "ikcous-identidade",
+      });
+      const marcado = marcador
+        ? ((await marcador.json()) as { cacheName: string }).cacheName
+        : null;
+      return {
+        caches: nomes,
+        marcadoComoAtivo: marcado,
+        anteriorGuardaJs,
+        anteriorForaDeAssets,
+        atualTemPaginaDoApp: pagina !== undefined,
+      };
+    },
+    { anterior, atual },
+  );
+}
+
+export function cachesDepoisDaTroca(anterior: string, atual: string) {
+  return {
+    caches: [anterior, atual].sort(),
+    marcadoComoAtivo: atual,
+    anteriorGuardaJs: true,
+    anteriorForaDeAssets: [] as string[],
+    atualTemPaginaDoApp: true,
+  };
+}
+
 export const PRODUTO_ROUPAS = "Camiseta do Teste PWA";
 export const PRODUTO_ACESSORIOS = "Boné do Teste PWA";

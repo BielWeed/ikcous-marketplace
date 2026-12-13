@@ -10,14 +10,17 @@ import { createPortal } from "react-dom";
 interface CartFooterSummaryProps {
   cartCount: number;
   /** `null` = frete indefinido (cotação real ainda não escolhida): a barra
-   *  mostra "A calcular" em vez de um valor chutado (laudo caça-bugs 30/08). */
+   *  diz "entra depois" em vez de um valor chutado (laudo caça-bugs 30/08). */
   shipping: number | null;
   /** Retirada na loja escolhida: o rodapé diz "Retirada na loja" em vez de
    *  "GRÁTIS" (a retirada chega a R$ 0 por natureza, não é frete grátis). */
   retiradaNaLoja?: boolean;
-  /** `null` = total ainda não fecha (frete "A calcular"): o rodapé diz "A
-   *  calcular" no lugar do número, na MESMA linha — a altura da barra não
-   *  muda quando o frete fica pronto. */
+  /** Valor das peças: é o que aparece, rotulado "Subtotal", enquanto o total
+   *  não fecha. */
+  subtotal: number;
+  /** `null` = total ainda não fecha (frete sem valor): o rodapé mostra o
+   *  subtotal no lugar, na MESMA linha — a altura da barra não muda quando o
+   *  frete fica pronto. Nunca chamar o subtotal de "Total". */
   total: number | null;
   conferindoCarrinho?: boolean;
   lojaSePreparando?: boolean;
@@ -30,6 +33,7 @@ export function CartFooterSummary({
   cartCount,
   shipping,
   retiradaNaLoja = false,
+  subtotal,
   total,
   conferindoCarrinho = false,
   lojaSePreparando = false,
@@ -108,7 +112,7 @@ export function CartFooterSummary({
           {/* Total & Frete */}
           <div className="flex min-w-0 flex-col">
             <span className="font-mono text-[11px] uppercase leading-none tracking-[0.12em] text-muted-foreground">
-              Total
+              {total === null ? "Subtotal" : "Total"}
             </span>
             {/* Região viva SÓ no valor: o leitor de tela lê o total novo
                 inteiro quando a quantidade muda, sem repetir o rótulo nem o
@@ -118,7 +122,16 @@ export function CartFooterSummary({
               aria-atomic="true"
               className="mt-1.5 text-2xl font-bold leading-none tracking-tight text-foreground"
             >
-              {total === null ? "A calcular" : formatCurrency(total)}
+              {total === null ? (
+                <>
+                  {/* A região viva lê só o valor: sem isto o leitor de tela
+                      ouviria o subtotal como se fosse o total. */}
+                  <span className="sr-only">Subtotal sem o frete: </span>
+                  {formatCurrency(subtotal)}
+                </>
+              ) : (
+                formatCurrency(total)
+              )}
             </p>
             <p
               className={cn(
@@ -144,7 +157,7 @@ export function CartFooterSummary({
                   : shipping === 0
                     ? "GRÁTIS"
                     : shipping === null
-                      ? "A calcular"
+                      ? "entra depois"
                       : formatCurrency(shipping)}
               </span>
             </p>

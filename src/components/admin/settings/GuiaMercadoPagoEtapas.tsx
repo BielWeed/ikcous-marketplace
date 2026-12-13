@@ -35,6 +35,7 @@ function AbrirMercadoPago() {
 export function GuiaMercadoPagoEtapas({
   endereco,
   ajuda,
+  ajudaAntes = false,
   chaves,
   senhaDosAvisos,
   conferencia,
@@ -42,6 +43,7 @@ export function GuiaMercadoPagoEtapas({
 }: {
   readonly endereco: string | null | undefined;
   readonly ajuda?: ReactNode;
+  readonly ajudaAntes?: boolean;
   readonly chaves: ReactNode;
   readonly senhaDosAvisos: ReactNode;
   readonly conferencia: ReactNode;
@@ -88,8 +90,21 @@ export function GuiaMercadoPagoEtapas({
                   campos abaixo.
                 </li>
               </ol>
-              {chaves}
-              {ajuda}
+              <p>
+                Ainda não precisa salvar: o botão “Salvar chaves” está no passo
+                3, o último.
+              </p>
+              {ajudaAntes ? (
+                <>
+                  {ajuda}
+                  {chaves}
+                </>
+              ) : (
+                <>
+                  {chaves}
+                  {ajuda}
+                </>
+              )}
             </>
           ),
         },
@@ -131,12 +146,16 @@ export function GuiaMercadoPagoEtapas({
                 </p>
               )}
               <p>
-                Marque <strong>Pagamentos</strong> e <strong>Pedidos</strong>,
-                se disponível, e salve no Mercado Pago. Copie a{" "}
+                Marque <strong>Order (Mercado Pago)</strong> e, se aparecer,{" "}
+                <strong>Pagamentos</strong>, e salve no Mercado Pago. Copie a{" "}
                 <strong>senha dos avisos</strong> (lá aparece como “
                 {SENHA_DOS_AVISOS_LA}”) e cole abaixo.
               </p>
               {senhaDosAvisos}
+              <p>
+                Para salvar, toque em “Já fiz, próximo passo” e depois em
+                “Salvar chaves”.
+              </p>
             </>
           ),
         },

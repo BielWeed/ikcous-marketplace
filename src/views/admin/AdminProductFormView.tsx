@@ -6687,12 +6687,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                                     meta.status !== "loading" &&
                                     meta.status !== "erro" && (
                                       <p
-                                        className={`mt-2 text-xs ${meta.status === "warning_aspect" || meta.status === "warning_res" ? "text-orange-300" : "text-zinc-400"}`}
+                                        className={`mt-2 text-xs ${meta.status === "warning_res" ? "text-orange-300" : "text-zinc-400"}`}
                                       >
                                         {meta.status === "excellent"
                                           ? "Excelente!"
                                           : meta.status === "warning_aspect"
-                                            ? "Ajuste para 4:5."
+                                            ? "Pronta para publicar. Se quiser enquadrar melhor, use Ajustar e Cortar."
                                             : meta.status === "warning_res"
                                               ? "Resolução baixa."
                                               : "Boa qualidade."}

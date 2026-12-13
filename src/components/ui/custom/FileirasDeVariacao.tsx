@@ -1,20 +1,12 @@
 import { cn } from "@/lib/utils";
-import { coresDoNome } from "@/utils/cor-da-variacao";
+import {
+  coresDoNome,
+  estiloDaAmostra,
+  nomeEhDeCor,
+} from "@/utils/cor-da-variacao";
 import type { FileiraDeVariacao } from "@/utils/fileiras-de-variacao";
 import { Check } from "lucide-react";
-import { type CSSProperties, useId } from "react";
-
-/** Uma cor vira fundo liso; duas ou mais, faixas iguais com paradas duras. */
-function estiloDaAmostra(cores: string[]): CSSProperties {
-  if (cores.length === 1) return { backgroundColor: cores[0] };
-  const fatia = 100 / cores.length;
-  const paradas = cores.map(
-    (cor, i) => `${cor} ${i * fatia}% ${(i + 1) * fatia}%`,
-  );
-  return {
-    backgroundImage: `linear-gradient(to bottom, ${paradas.join(", ")})`,
-  };
-}
+import { useId } from "react";
 
 export function FileirasDeVariacao({
   fileiras,
@@ -48,7 +40,7 @@ export function FileirasDeVariacao({
       className="mb-4 space-y-5"
     >
       {fileiras.map(({ nome, valores }, indice) => {
-        const fileiraDeCor = /^(cor|cores|color)$/i.test(nome.trim());
+        const fileiraDeCor = nomeEhDeCor(nome);
         const selecionada = selecionadas.get(nome);
         const idNome = `${idBase}-${indice}`;
         const idEscolha = `${idBase}-escolha-${indice}`;

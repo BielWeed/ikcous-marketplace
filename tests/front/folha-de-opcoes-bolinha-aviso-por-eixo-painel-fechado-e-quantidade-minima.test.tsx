@@ -158,7 +158,7 @@ describe("FolhaDeOpcoes — bolinha da cor", () => {
     const cores = bolinhas(painel(eixoCor.chave)).map(
       (b) => b.style.backgroundColor,
     );
-    expect(cores).toEqual(["rgb(37, 99, 235)", "rgb(22, 163, 74)"]);
+    expect(cores).toEqual(["rgb(37, 99, 235)", "rgb(21, 128, 61)"]);
 
     expect(bolinhas(cabecalho(eixoTamanho.chave))).toHaveLength(0);
     expect(bolinhas(painel(eixoTamanho.chave))).toHaveLength(0);

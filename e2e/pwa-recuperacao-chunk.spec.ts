@@ -7,9 +7,11 @@ import {
   PRODUTO_ROUPAS,
   URL_DO_SERVIDOR,
   abrirLojaPwa,
+  cachesDepoisDaTroca,
   contarBoots,
   esperarBootLimpo,
   lerBoots,
+  lerCachesDoApp,
 } from "./pwa-kit";
 
 /**
@@ -60,6 +62,10 @@ test("aba velha com chunk sumido se recupera sozinha pelo ciclo do service worke
   });
   const arquivosV2 = await request.get(`${URL_DO_SERVIDOR}/__pwa__/arquivos`);
   const listaV2 = (await arquivosV2.json()).arquivos as string[];
+  const respostaV2 = await request.get(`${URL_DO_SERVIDOR}/version.json`);
+  const { version: versaoV2 } = (await respostaV2.json()) as {
+    version: string;
+  };
   const alvo = lista.find(
     (arquivo) =>
       /^\/assets\/Admin.*\.js$/.test(arquivo) && !listaV2.includes(arquivo),
@@ -170,13 +176,14 @@ test("aba velha com chunk sumido se recupera sozinha pelo ciclo do service worke
   // controllerchange pode anteceder o fim do activate (claim e purga são
   // concorrentes). Aguarda o ativo concluir antes de conferir a limpeza.
   await esperarServiceWorkerControlando(page, expect);
-  // Quem assumiu foi o SW NOVO: o activate dele purga o cache velho — só
-  // sobra UM cache app-cache-*, e ele NÃO é o da v1 (app rodando sobre v2).
-  const cachesFim = await page.evaluate(async () =>
-    (await caches.keys()).filter((n) => n.startsWith("app-cache-")),
-  );
-  expect(cachesFim).toHaveLength(1);
-  expect(cachesFim[0]).not.toBe(nomeCacheV1);
+  // Quem assumiu foi o SW NOVO (app rodando sobre v2): o activate dele se
+  // marca como ativo e poda o cache da v1 para `/assets/`.
+  const nomeCacheV2 = `app-cache-${versaoV2}`;
+  await expect
+    .poll(() => lerCachesDoApp(page, nomeCacheV1, nomeCacheV2), {
+      timeout: 30_000,
+    })
+    .toEqual(cachesDepoisDaTroca(nomeCacheV1, nomeCacheV2));
 
   // E o que a escada promete NÃO apagar sobreviveu (aceite 7 da issue #92):
   // a ficha da loja em cache está de pé para o fallback offline.

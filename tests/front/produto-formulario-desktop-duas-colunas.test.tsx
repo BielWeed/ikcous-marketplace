@@ -301,7 +301,10 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "size-6",
   "produto-foto-selo text-[11px] font-bold",
   "mt-2 text-xs text-zinc-400",
-  "warning_aspect",
+  // 12/12/2026: foto fora da proporção 4:5/1:1 passou a mostrar texto neutro
+  // (`text-zinc-400`), não alerta laranja (`text-orange-300`). O literal
+  // `"warning_aspect"` saiu da expressão de className (só `warning_res` segue
+  // laranja); nenhuma classe de layout do celular mudou.
   "warning_res",
   "text-orange-300",
   "text-zinc-400",
@@ -605,8 +608,12 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
 // LOTE-783 (29/11): recalculada pelo método deste teste (`literaisDoBloco`),
 // depois de conferir que ele reproduz o bee74195… da base (LOTE-768): só
 // mudaram "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
+// 12/12/2026: removido o literal `"warning_aspect"` da expressão de className
+// (proporção da foto agora usa texto neutro `text-zinc-400`, não alerta
+// laranja; nenhuma classe de layout mudou). Hash anterior:
+// 1cde8227ea9c159f3b6750e6c321bfb1a4f4a717e42a22c7f908d78e208d8289.
 const SHA256_CLASSES_CELULAR_BASE =
-  "1cde8227ea9c159f3b6750e6c321bfb1a4f4a717e42a22c7f908d78e208d8289";
+  "a76c7628807490f4b07b8f469eeaff76cfb7500cffec3399966abc23e22738e3";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",

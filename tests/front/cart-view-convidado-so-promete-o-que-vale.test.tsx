@@ -17,6 +17,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CartItem } from "@/types";
 
+// O texto do convidado sem forma de pagar pelo app.
+const PAGA_AO_RECEBER = "Sem conta, você paga na hora de receber.";
+
 const itemNoCarrinho: CartItem = {
   product: {
     id: "prod-1",
@@ -35,12 +38,17 @@ const itemNoCarrinho: CartItem = {
   quantity: 1,
 };
 
+// Quantas unidades e qual entrega estão no carrinho do caso da vez.
+let quantidade = 1;
+let opcaoEscolhida: { id: string; name: string; price: number } | null = null;
+
 // A fábrica roda no momento do import (dentro de cada `it`), e `useStore` é
 // chamada no render — o valor corrente de `configDaLoja` é o da vez.
 let configDaLoja: {
   shippingFee: number;
   freeShippingMin: number;
   formasPagamentoEntrega: ("pix" | "card" | "cash")[];
+  pagamentoOnline?: boolean;
   pagamentoNaEntregaLiberado?: boolean;
   entregaLocalLiberada?: boolean;
   shippingCoverage?: string;
@@ -67,11 +75,11 @@ vi.mock("@/hooks/useProducts", () => ({
 
 vi.mock("@/hooks/useCart", () => ({
   useCart: () => ({
-    cart: [itemNoCarrinho],
+    cart: [{ ...itemNoCarrinho, quantity: quantidade }],
     shippingFee: 10,
     updateQuantity: vi.fn(),
     removeFromCart: vi.fn(),
-    selectedShippingOption: null,
+    selectedShippingOption: opcaoEscolhida,
     setSelectedShippingOption: vi.fn(),
     setShippingCep: vi.fn(),
   }),
@@ -118,6 +126,8 @@ describe("CartView — o convidado só lê promessa que vale", () => {
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
+    quantidade = 1;
+    opcaoEscolhida = null;
     pagamentoOnline = false;
     configDaLoja = {
       shippingFee: 10,
@@ -147,7 +157,7 @@ describe("CartView — o convidado só lê promessa que vale", () => {
     return hospedeiro.textContent ?? "";
   }
 
-  it("loja com pagamento na entrega: não jura 'sem cadastro'; diz que muitas compras dispensam conta e que avisa antes de finalizar", async () => {
+  it("loja sem pagamento pelo app: diz direto que sem conta se paga ao receber, sem 'em muitos casos'", async () => {
     const texto = await renderizarCarrinho();
 
     // Âncora: o bloco montou.
@@ -155,8 +165,84 @@ describe("CartView — o convidado só lê promessa que vale", () => {
 
     expect(texto).not.toContain("sem precisar criar senha");
     expect(texto).not.toContain("instantaneamente");
-    expect(texto).toContain("Você pode comprar como visitante em muitos casos");
-    expect(texto).toContain("avisamos antes de finalizar");
+    expect(texto).not.toContain("em muitos casos");
+    expect(texto).not.toContain("avisamos antes de finalizar");
+    expect(texto).toContain(PAGA_AO_RECEBER);
+    // Sem pagamento pelo app, entrar na conta não abre forma nenhuma.
+    expect(texto).not.toContain("pelo app");
+    expect(texto).not.toContain("fora da cidade");
+  });
+
+  it("com o pagamento pelo app ligado: diz o que a conta libera (pagar pelo app e receber fora da cidade)", async () => {
+    pagamentoOnline = true;
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(
+      `${PAGA_AO_RECEBER} Para pagar agora pelo app ou receber fora da cidade, entre na conta.`,
+    );
+    expect(texto).toContain("Continuar como Convidado");
+  });
+
+  it("loja que só entrega na região: não promete que a conta leva o pedido para fora da cidade", async () => {
+    pagamentoOnline = true;
+    configDaLoja = {
+      shippingFee: 10,
+      freeShippingMin: 0,
+      formasPagamentoEntrega: ["pix", "card", "cash"],
+      shippingCoverage: "local",
+    };
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(
+      `${PAGA_AO_RECEBER} Para pagar agora pelo app, entre na conta.`,
+    );
+    expect(texto).not.toContain("fora da cidade");
+  });
+
+  it("entrega por transportadora escolhida: sem conta não dá — diz isso, no título e no botão", async () => {
+    pagamentoOnline = true;
+    opcaoEscolhida = { id: "melhorenvio-pac", name: "PAC", price: 20 };
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(
+      "Com a entrega escolhida, o pagamento é feito pelo app: entre na sua conta para finalizar.",
+    );
+    expect(texto).toContain("Entre para finalizar");
+    expect(texto).toContain("Ver o pedido antes de entrar");
+    expect(texto).not.toContain("Continuar como Convidado");
+    expect(texto).not.toContain(PAGA_AO_RECEBER);
+  });
+
+  it.each(["local-delivery", "store-pickup"])(
+    "CONTROLE — entrega escolhida %s: o visitante segue podendo comprar",
+    async (id) => {
+      pagamentoOnline = true;
+      opcaoEscolhida = { id, name: "Da loja", price: 0 };
+      const texto = await renderizarCarrinho();
+
+      expect(texto).toContain(PAGA_AO_RECEBER);
+      expect(texto).toContain("Continuar como Convidado");
+    },
+  );
+
+  it("mais de 10 unidades: diz o teto do visitante em vez de convidar a comprar", async () => {
+    quantidade = 11;
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(
+      "Sem entrar na conta, o pedido aceita até 10 unidades. Entre na conta para comprar mais.",
+    );
+    expect(texto).toContain("Entre para finalizar");
+    expect(texto).not.toContain("Continuar como Convidado");
+    expect(texto).not.toContain(PAGA_AO_RECEBER);
+  });
+
+  it("CONTROLE — exatamente 10 unidades ainda passa sem conta", async () => {
+    quantidade = 10;
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(PAGA_AO_RECEBER);
+    expect(texto).toContain("Continuar como Convidado");
   });
 
   it("loja que só recebe pelo app (nenhuma forma na entrega): diz a verdade — é preciso entrar na conta", async () => {
@@ -177,12 +263,12 @@ describe("CartView — o convidado só lê promessa que vale", () => {
     expect(texto).not.toContain("Continuar como Convidado");
 
     expect(texto).not.toContain("sem precisar criar senha");
-    expect(texto).not.toContain("em muitos casos");
+    expect(texto).not.toContain(PAGA_AO_RECEBER);
     expect(texto).toContain("o pagamento é feito pelo app");
     expect(texto).toContain("entrar na sua conta");
   });
 
-  it("loja com só UMA forma na entrega ligada: ainda é a frase de 'muitos casos', não a de só-app", async () => {
+  it("loja com só UMA forma na entrega ligada: ainda é a frase de quem paga ao receber, não a de só-app", async () => {
     configDaLoja = {
       shippingFee: 10,
       freeShippingMin: 0,
@@ -190,12 +276,39 @@ describe("CartView — o convidado só lê promessa que vale", () => {
     };
     const texto = await renderizarCarrinho();
 
-    expect(texto).toContain("Você pode comprar como visitante em muitos casos");
+    expect(texto).toContain(PAGA_AO_RECEBER);
     expect(texto).not.toContain("o pagamento é feito pelo app");
     // Controle do item acima: aqui o convidado pode comprar, título e botão ficam.
     expect(texto).toContain("Comprar como Convidado");
     expect(texto).toContain("Continuar como Convidado");
     expect(texto).not.toContain("Entre para finalizar");
+  });
+
+  // A lojista só recebia pelo app e o pausou com a sessão aberta: não sobra
+  // forma nenhuma, então não há "paga ao receber" para prometer.
+  it("sem forma na entrega e sem pagamento pelo app: não promete pagar ao receber", async () => {
+    configDaLoja = {
+      shippingFee: 10,
+      freeShippingMin: 0,
+      formasPagamentoEntrega: [],
+    };
+    const texto = await renderizarCarrinho();
+
+    // Âncora: o bloco de compra montou.
+    expect(texto).toContain("Entrar na conta");
+    expect(texto).not.toContain("você paga na hora de receber");
+    expect(texto).not.toContain("Comprar como Convidado");
+  });
+
+  // Transportadora só se paga antes, pelo app. Sem o app, o checkout recusa o
+  // pagamento na entrega: não há "paga ao receber" nem com essa escolha.
+  it("transportadora escolhida e sem pagamento pelo app: não promete pagar ao receber", async () => {
+    opcaoEscolhida = { id: "melhorenvio-pac", name: "PAC", price: 20 };
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain("Entrar na conta");
+    expect(texto).not.toContain("você paga na hora de receber");
+    expect(texto).not.toContain("Comprar como Convidado");
   });
 
   // Lote 746: a loja nova nasce com o pagamento pelo app desligado e sem o

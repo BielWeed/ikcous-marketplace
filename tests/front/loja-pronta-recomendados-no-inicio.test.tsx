@@ -117,7 +117,7 @@ describe("Loja pronta — recomendados no Início", () => {
         new MouseEvent("click", { bubbles: true }),
       );
     });
-    expect(onNavigate).toHaveBeenLastCalledWith("admin-settings");
+    expect(onNavigate).toHaveBeenLastCalledWith("admin-settings", "email");
     await act(async () => {
       botaoComTexto("Ligar uma transportadora")!.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),

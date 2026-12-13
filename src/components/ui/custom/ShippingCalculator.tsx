@@ -1223,6 +1223,9 @@ export function ShippingCalculator({
 
   function selosDoCartao(id: string): string[] {
     const selos: string[] = [];
+    // Selo é comparação: com uma entrega só (a retirada não disputa) a opção
+    // ganharia de si mesma, e isso não informa nada.
+    if (destaques.mesmaOferta && destaques.outras.length === 0) return selos;
     if (destaques.maisBarata?.id === id) selos.push("Mais barata");
     if (destaques.maisRapida?.id === id) selos.push("Mais rápida");
     return selos;

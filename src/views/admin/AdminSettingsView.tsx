@@ -399,6 +399,7 @@ const ConnectionDiagnosticsSection = memo(
  * seções de consulta podem omitir).
  */
 function SecaoColapsavel({
+  id,
   titulo,
   subtitulo,
   icone: Icone,
@@ -407,6 +408,7 @@ function SecaoColapsavel({
   aoAbrir,
   children,
 }: {
+  readonly id?: string;
   readonly titulo: string;
   readonly subtitulo?: string;
   readonly icone: ComponentType<Pick<LucideProps, "className" | "strokeWidth">>;
@@ -435,7 +437,10 @@ function SecaoColapsavel({
   }, [abrirGatilho]);
 
   return (
-    <div className="ajustes-secao min-w-0 rounded-2xl border border-admin-border bg-admin-surface p-3">
+    <div
+      id={id}
+      className="ajustes-secao min-w-0 scroll-mt-4 rounded-2xl border border-admin-border bg-admin-surface p-3"
+    >
       <button
         type="button"
         onClick={() => {
@@ -857,16 +862,31 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // Pagamentos" de Ferramentas abre a seção sem ele.
   const [abrirChavesGatilho, setAbrirChavesGatilho] = useState(0);
   const [abrirPagamentosGatilho, setAbrirPagamentosGatilho] = useState(0);
+  const [abrirMinhaLojaGatilho, setAbrirMinhaLojaGatilho] = useState(0);
+  const [abrirEmailGatilho, setAbrirEmailGatilho] = useState(0);
   useEffect(() => {
-    if (active === false || !isLoaded || grupoInicial !== "pagamentos") return;
-    setGrupoSelecionado("pagamentos");
-    setAbrirPagamentosGatilho((n) => n + 1);
-    const timer = setTimeout(() => {
-      document
-        .getElementById("grupo-de-ajustes-pagamentos")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 0);
-    return () => clearTimeout(timer);
+    if (active === false || !isLoaded) return;
+    if (grupoInicial === "pagamentos") {
+      setGrupoSelecionado("pagamentos");
+      setAbrirPagamentosGatilho((n) => n + 1);
+      const timer = setTimeout(() => {
+        document
+          .getElementById("grupo-de-ajustes-pagamentos")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    if (grupoInicial === "email") {
+      setGrupoSelecionado("minha-loja");
+      setAbrirMinhaLojaGatilho((n) => n + 1);
+      setAbrirEmailGatilho((n) => n + 1);
+      const timer = setTimeout(() => {
+        document
+          .getElementById("secao-email-da-loja")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
   }, [active, grupoInicial, isLoaded]);
   const [relerCartaoGatilho, setRelerCartaoGatilho] = useState(0);
   const relerCartao = useCallback(
@@ -1269,6 +1289,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                       selecionada={grupoSelecionado === "minha-loja"}
                       chave="minha-loja"
                       comPendencia={emailPendente || privacidadePendente}
+                      abrirGatilho={abrirMinhaLojaGatilho}
                       onNavigate={onNavigate}
                       subtitulos={subtitulosCom(cartaoConfirmado)}
                     >
@@ -1276,10 +1297,12 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                   pedido e o código de login. Nascida FECHADA como as demais;
                   com algo digitado e não salvo, o cabeçalho não fecha. */}
                       <SecaoColapsavel
+                        id="secao-email-da-loja"
                         titulo="E-mail da loja"
                         subtitulo="O Gmail que envia os e-mails do pedido aos seus clientes"
                         icone={Mail}
                         comPendencia={emailPendente}
+                        abrirGatilho={abrirEmailGatilho}
                       >
                         <LimiteDePedaco pedacos={[EmailDaLojaSection]}>
                           <Suspense

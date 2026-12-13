@@ -45,6 +45,7 @@ describe("CartFooterSummary — frete indefinido é 'A calcular', nunca chute", 
           cartCount={1}
           shipping={shipping}
           retiradaNaLoja={retiradaNaLoja}
+          subtotal={100}
           total={total}
           onNavigate={vi.fn()}
         />,
@@ -52,11 +53,15 @@ describe("CartFooterSummary — frete indefinido é 'A calcular', nunca chute", 
     });
   }
 
-  /** O elemento que está embaixo do rótulo "Total" (o portal mora no body). */
-  function elementoDoTotal(): Element | null | undefined {
-    const rotulo = Array.from(document.body.querySelectorAll("span")).find(
-      (s) => s.textContent?.trim() === "Total",
+  function rotuloDaLinha(texto: string): Element | undefined {
+    return Array.from(document.body.querySelectorAll("span")).find(
+      (s) => s.textContent?.trim() === texto,
     );
+  }
+
+  /** O elemento embaixo do rótulo "Total" (ou "Subtotal", sem frete). */
+  function elementoDoTotal(): Element | null | undefined {
+    const rotulo = rotuloDaLinha("Total") ?? rotuloDaLinha("Subtotal");
     expect(rotulo).toBeTruthy();
     return rotulo?.nextElementSibling;
   }
@@ -67,19 +72,30 @@ describe("CartFooterSummary — frete indefinido é 'A calcular', nunca chute", 
       .trim();
   }
 
-  it("frete null (total null): o Total diz 'A calcular' — nada de número fechado — e a linha do Frete também", async () => {
+  it("frete null (total null): mostra o SUBTOTAL das peças, diz que o frete entra depois e não chama nada de 'Total'", async () => {
     await montar(null, null);
 
     // O componente renderiza via createPortal no document.body — o
     // hospedeiro fica vazio; o texto real mora no body.
     const texto = (document.body.textContent ?? "").replace(/\u00A0/g, " ");
-    expect(valorDoTotal()).toBe("A calcular");
-    expect(texto).toContain("Frete A calcular");
-    expect(texto).not.toMatch(/R\$\s?\d/);
+    expect(rotuloDaLinha("Subtotal")).toBeTruthy();
+    expect(rotuloDaLinha("Total")).toBeUndefined();
+    // O leitor de tela ouve só esta região: ela diz o que o número é.
+    expect(valorDoTotal()).toBe("Subtotal sem o frete: R$ 100,00");
+    expect(texto).toContain("Frete entra depois");
+    expect(texto).not.toContain("A calcular");
     expect(texto).not.toContain("GRÁTIS");
   });
 
-  it("a linha do Total NÃO some com 'A calcular': mesmo elemento e mesmas classes que com o frete pronto (a barra não pula)", async () => {
+  it("com o frete pronto o rótulo volta a ser 'Total'", async () => {
+    await montar(18.37, 118.37);
+
+    expect(rotuloDaLinha("Total")).toBeTruthy();
+    expect(rotuloDaLinha("Subtotal")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("entra depois");
+  });
+
+  it("a linha do valor NÃO some sem frete: mesmo elemento e mesmas classes que com o frete pronto (a barra não pula)", async () => {
     await montar(null, null);
     const semFrete = elementoDoTotal();
     expect(semFrete?.tagName).toBe("P");

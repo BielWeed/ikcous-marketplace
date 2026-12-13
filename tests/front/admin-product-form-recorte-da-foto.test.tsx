@@ -261,16 +261,20 @@ describe("AdminProductFormView — recortar a foto do produto", () => {
       expect(cartaoDaFoto()).toContain("Excelente!");
     });
 
-    it("foto de proporção errada (1000 x 500, 'Ajuste para 4:5'): o recorte corrige a proporção, então o aviso de proporção sai", async () => {
+    it("foto de proporção fora de 4:5 (1000 x 500): antes mostra texto neutro de enquadramento e, depois do recorte, vira 'Excelente'", async () => {
       await montar([1000, 500]);
-      expect(cartaoDaFoto()).toContain("Ajuste para 4:5.");
+      expect(cartaoDaFoto()).toContain(
+        "Pronta para publicar. Se quiser enquadrar melhor, use Ajustar e Cortar.",
+      );
 
       await abrirOAjuste();
       await act(async () => botaoConfirmar().click());
       await esperar();
 
       expect(cartaoDaFoto()).toContain("1000 × 1250 px");
-      expect(cartaoDaFoto()).not.toContain("Ajuste para 4:5.");
+      expect(cartaoDaFoto()).not.toContain(
+        "Pronta para publicar. Se quiser enquadrar melhor, use Ajustar e Cortar.",
+      );
       expect(cartaoDaFoto()).toContain("Excelente!");
     });
   });

@@ -181,6 +181,50 @@ describe("HomeView — rede falhando não parece loja vazia", () => {
     ).not.toBeNull();
   });
 
+  const faixaDaCopia = () =>
+    hospedeiro.querySelector<HTMLButtonElement>(
+      '[data-testid="faixa-copia-sem-conferencia"] button',
+    );
+
+  it("cópia salva e loja sem responder (com internet): avisa sem tirar os produtos, e tocar consulta de novo", async () => {
+    loja.catalogoErro = true;
+    await montar({ products: [produto] });
+
+    expect(faixaDaCopia()?.textContent).toContain(
+      "Preços e estoque podem estar desatualizados",
+    );
+    expect(
+      hospedeiro.querySelector('[data-testid="product-list"]'),
+    ).not.toBeNull();
+
+    await act(async () => {
+      faixaDaCopia()?.click();
+    });
+    expect(loja.fetchProducts).toHaveBeenCalledTimes(1);
+  });
+
+  it("catálogo atualizado: nenhum aviso sobre preço velho", async () => {
+    await montar({ products: [produto] });
+
+    expect(faixaDaCopia()).toBeNull();
+  });
+
+  it("sem internet quem avisa é o cabeçalho: não soma uma segunda faixa", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    loja.catalogoErro = true;
+    await montar({ products: [produto] });
+
+    expect(faixaDaCopia()).toBeNull();
+  });
+
+  it("quando o bloco de erro do catálogo já está na tela, não repete o aviso", async () => {
+    loja.catalogoErro = true;
+    await montar({ products: [produto], selectedCategory: "Bolsas" });
+
+    expect(faixaDaCopia()).toBeNull();
+    expect(botaoTentar()).toBeDefined();
+  });
+
   it("enquanto ainda carrega, não mostra erro nem diz que a loja está vazia", async () => {
     loja.catalogoErro = true;
     await montar({ isLoading: true });

@@ -25,6 +25,18 @@ vi.mock("@/hooks/useAvisosDoLojista", () => ({
   }),
 }));
 
+vi.mock("@/hooks/usePushNotifications", () => ({
+  usePushNotifications: () => ({
+    isSupported: false,
+    permission: "default",
+    subscription: null,
+    semConta: true,
+    sondado: true,
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+  }),
+}));
+
 // @ts-expect-error flag interna do React, sem tipo publico.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -1,6 +1,12 @@
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { primeiraLetra } from "@/lib/primeira-letra";
-import { CheckCircle2, MapPin, Share2, UserRound } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  MapPin,
+  Share2,
+  UserRound,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -27,7 +33,11 @@ export function PerfilDaLoja({
   responsavel: string | null;
 }>) {
   const [logoFalhou, setLogoFalhou] = useState(false);
-  const [linkCopiado, setLinkCopiado] = useState(false);
+  // Sem o menu do aparelho: o endereço fica na tela, copiado ou não.
+  const [semMenu, setSemMenu] = useState<{
+    url: string;
+    copiou: boolean;
+  } | null>(null);
   const inicial = primeiraLetra(nome, 1, "L");
   const local = [cidade, uf].filter(Boolean).join(" / ");
 
@@ -35,16 +45,17 @@ export function PerfilDaLoja({
   // DEU CERTO). É o caminho de quem não tem menu de compartilhar e também o
   // de quem tem, mas o menu falhou.
   async function copiarOLink(url: string) {
-    if (await copiarParaClipboard(url)) {
+    const copiou = await copiarParaClipboard(url);
+    if (copiou) {
       toast.success("Link da loja copiado");
-      setLinkCopiado(true);
     } else {
       toast.error("Não foi possível compartilhar agora");
     }
+    setSemMenu({ url, copiou });
   }
 
   async function compartilharLoja() {
-    setLinkCopiado(false);
+    setSemMenu(null);
     const url = `${window.location.origin}/`;
     if (navigator.share) {
       try {
@@ -68,44 +79,49 @@ export function PerfilDaLoja({
 
   return (
     <div className="min-w-0 py-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-admin-border bg-admin-raised text-zinc-300">
-          {logoUrl && !logoFalhou ? (
-            <img
-              src={logoUrl}
-              alt={`Logo da ${nome}`}
-              className="size-full object-cover"
-              onError={() => setLogoFalhou(true)}
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="text-xl font-bold text-zinc-300"
-            >
-              {inicial}
-            </span>
-          )}
-        </div>
+      {/* Em 320px ou com a fonte ampliada o botão desce de linha. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-admin-border bg-admin-raised text-zinc-300">
+            {logoUrl && !logoFalhou ? (
+              <img
+                src={logoUrl}
+                alt={`Logo da ${nome}`}
+                className="size-full object-cover"
+                onError={() => setLogoFalhou(true)}
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="text-xl font-bold text-zinc-300"
+              >
+                {inicial}
+              </span>
+            )}
+          </div>
 
-        <div className="relative min-w-0 flex-1">
-          <h3 className="break-words text-base font-bold leading-snug text-white [overflow-wrap:anywhere]">
-            {nome}
-          </h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-400">
-            {local ? (
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
-                {local}
-              </span>
-            ) : null}
-            {responsavel ? (
-              <span className="inline-flex min-w-0 items-center gap-1">
-                <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="break-words [overflow-wrap:anywhere]">
-                  {responsavel}
+          <div className="relative min-w-0 flex-1">
+            <h3 className="break-words text-base font-bold leading-snug text-white [overflow-wrap:anywhere]">
+              {nome}
+            </h3>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-400">
+              {local ? (
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="break-words [overflow-wrap:anywhere]">
+                    {local}
+                  </span>
                 </span>
-              </span>
-            ) : null}
+              ) : null}
+              {responsavel ? (
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="break-words [overflow-wrap:anywhere]">
+                    {responsavel}
+                  </span>
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -113,26 +129,41 @@ export function PerfilDaLoja({
           type="button"
           onClick={() => void compartilharLoja()}
           aria-label="Compartilhar o link da loja"
-          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-solid border-admin-border bg-admin-raised text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+          className="ml-auto flex min-h-11 min-w-11 max-w-full items-center justify-center gap-1.5 rounded-full border border-solid border-admin-border bg-admin-raised px-3 text-sm font-semibold text-zinc-200 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
         >
-          <Share2 className="size-5" aria-hidden="true" />
-          <span className="sr-only" aria-hidden="true">
+          <Share2 className="size-4 shrink-0" aria-hidden="true" />
+          <span aria-hidden="true" className="min-w-0 [overflow-wrap:anywhere]">
             Compartilhar
           </span>
         </button>
       </div>
-      {linkCopiado ? (
+      {semMenu ? (
         <div
           role="status"
           className="mt-3 space-y-2 border-t border-admin-border pt-3"
         >
-          <p className="flex items-center gap-2 text-sm font-semibold text-emerald-400">
-            <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
-            Endereço da loja copiado
+          <p
+            className={`flex items-center gap-2 text-sm font-semibold ${semMenu.copiou ? "text-emerald-400" : "text-amber-400"}`}
+          >
+            {semMenu.copiou ? (
+              <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
+            )}
+            {semMenu.copiou
+              ? "Endereço da loja copiado"
+              : "Não deu para copiar sozinho"}
           </p>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Compartilhamento indisponível neste aparelho. Cole o endereço na
-            conversa.
+            {semMenu.copiou
+              ? "O menu de compartilhar não abriu, então copiamos o endereço. Cole no WhatsApp ou na bio do Instagram."
+              : "Toque e segure o endereço abaixo para copiar."}
+          </p>
+          <p
+            data-endereco-da-loja=""
+            className="select-all break-all rounded-lg border border-admin-border bg-admin-raised px-3 py-2 text-sm text-white"
+          >
+            {semMenu.url}
           </p>
         </div>
       ) : null}

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { GuiaMercadoPagoEtapas } from "@/components/admin/settings/GuiaMercadoPagoEtapas";
+import { PROMPT_PARA_AGENTE_MP } from "@/components/admin/settings/mercado-pago-conteudo";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -49,6 +50,74 @@ it("mantém os campos e as ações dentro da etapa em que são usados", () => {
     expect(etapa?.textContent).toContain("Falta salvar");
     expect(etapa?.textContent).toContain("Falta preencher");
     expect(etapa?.querySelector("button")?.textContent).toBe("Salvar chaves");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("os passos 1 e 2 dizem onde fica o botão de salvar, que só existe no passo 3", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <GuiaMercadoPagoEtapas
+          endereco="https://exemplo.invalid/notificacoes"
+          chaves={null}
+          senhaDosAvisos={null}
+          conferencia={<button type="button">Salvar chaves</button>}
+        />,
+      ),
+    );
+    const visivel = () =>
+      host.querySelector("[data-etapa-guia]:not([hidden])")?.textContent ?? "";
+    const avancar = () =>
+      act(() =>
+        [...host.querySelectorAll("button")]
+          .find((el) => el.textContent?.trim() === "Já fiz, próximo passo")!
+          .click(),
+      );
+    expect(visivel()).toContain(
+      "Ainda não precisa salvar: o botão “Salvar chaves” está no passo 3, o último.",
+    );
+    avancar();
+    expect(visivel()).toContain(
+      "Para salvar, toque em “Já fiz, próximo passo” e depois em “Salvar chaves”.",
+    );
+    avancar();
+    expect(visivel()).not.toContain("Ainda não precisa salvar");
+    expect(visivel()).not.toContain("Para salvar, toque em");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+// Os nomes são os do painel do Mercado Pago: a cobrança da loja nasce na Orders
+// API, e o webhook ainda atende o tópico `payment` dos pagamentos clássicos.
+it("o guia e o prompt chamam os avisos pelo nome que o painel usa", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <GuiaMercadoPagoEtapas
+          endereco="https://exemplo.invalid/notificacoes"
+          chaves={null}
+          senhaDosAvisos={null}
+          conferencia={null}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain(
+      "Marque Order (Mercado Pago) e, se aparecer, Pagamentos, e salve no Mercado Pago.",
+    );
+    expect(PROMPT_PARA_AGENTE_MP).toContain(
+      'marcar os eventos de pagamento ("Order (Mercado Pago)" e, se aparecer, "Pagamentos")',
+    );
   } finally {
     act(() => root.unmount());
     host.remove();

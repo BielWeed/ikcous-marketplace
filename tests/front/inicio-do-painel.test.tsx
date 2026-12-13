@@ -1045,6 +1045,87 @@ describe("Início do painel", () => {
     raiz = createRoot(hospedeiro);
   });
 
+  it("loja sem vendas mostra 'Sua loja' antes dos blocos de números zerados", async () => {
+    h.respostas.set("painel_inicio", {
+      data: {
+        ...PAINEL,
+        hoje: { ...PAINEL.hoje, pedidos: 0, receita: 0 },
+        mes: {
+          ...PAINEL.mes,
+          pedidos: 0,
+          receita: 0,
+          receita_mes_anterior: 0,
+        },
+        pendencias: { ...PAINEL.pendencias, pedidos_para_preparar: 0 },
+        serie_14d: [],
+      },
+      error: null,
+    });
+    await montar();
+
+    const ids = Array.from(
+      hospedeiro.querySelectorAll('section[aria-labelledby^="inicio-"]'),
+    ).map((secao) => secao.getAttribute("aria-labelledby"));
+    const indiceSuaLoja = ids.indexOf("inicio-sua-loja-titulo");
+    expect(indiceSuaLoja).toBeGreaterThan(-1);
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-hoje-titulo"));
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-mes-titulo"));
+    expect(indiceSuaLoja).toBeLessThan(ids.indexOf("inicio-contas-titulo"));
+
+    const loja = hospedeiro.querySelector<HTMLElement>(".inicio-sua-loja")!;
+    const estilo = aplicarCssDoInicio(1280);
+    expect(getComputedStyle(loja).order).toBe("1");
+    estilo.remove();
+  });
+
+  it("'Sua loja' não é desmontada quando a loja passa de sem vendas para com vendas e de volta", async () => {
+    const semVendas = {
+      ...PAINEL,
+      hoje: { ...PAINEL.hoje, pedidos: 0, receita: 0 },
+      mes: {
+        ...PAINEL.mes,
+        pedidos: 0,
+        receita: 0,
+        receita_mes_anterior: 0,
+      },
+      pendencias: { ...PAINEL.pendencias, pedidos_para_preparar: 0 },
+      serie_14d: [],
+    };
+    h.respostas.set("painel_inicio", { data: PAINEL, error: null });
+    await montar();
+    await esperarAte(() => texto(hospedeiro).includes("pendências"));
+
+    const loja = () =>
+      hospedeiro.querySelector<HTMLElement>(".inicio-sua-loja")!;
+    const antes = loja();
+    const colunas = hospedeiro.querySelector(".inicio-colunas")!;
+    // Estado de dentro da seção: a lista dos seis passos aberta.
+    await act(async () => botaoPorTexto(antes, "Ver os seis passos").click());
+    const aOrdem = () =>
+      loja().compareDocumentPosition(colunas) & Node.DOCUMENT_POSITION_FOLLOWING
+        ? "loja antes"
+        : "loja depois";
+    expect(aOrdem()).toBe("loja depois");
+
+    for (const [dados, ordem] of [
+      [semVendas, "loja antes"],
+      [PAINEL, "loja depois"],
+    ] as const) {
+      h.respostas.set("painel_inicio", { data: dados, error: null });
+      await act(async () =>
+        hospedeiro
+          .querySelector<HTMLButtonElement>(
+            '[aria-label="Sincronizar os números do Início"]',
+          )!
+          .click(),
+      );
+      await esperarAte(() => aOrdem() === ordem);
+      expect(loja()).toBe(antes);
+      expect(texto(loja())).toContain("Esconder os seis passos");
+      expect(hospedeiro.querySelector(".inicio-colunas")).toBe(colunas);
+    }
+  });
+
   it("tela inativa (atrás de outra aba) não chama o banco nem abre canal", async () => {
     const { AdminDashboardView } = await import(
       "@/views/admin/AdminDashboardView"

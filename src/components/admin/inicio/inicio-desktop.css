@@ -434,6 +434,10 @@
     order: 4;
   }
 
+  .inicio-desktop .inicio-sua-loja[data-sem-vendas="true"] {
+    order: 1;
+  }
+
   .inicio-desktop .inicio-loja-conteudo {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);

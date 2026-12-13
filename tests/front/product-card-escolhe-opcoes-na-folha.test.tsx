@@ -1118,7 +1118,8 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     await act(async () => chip("Preto").click());
     expect(linha("Tamanho").getAttribute("aria-expanded")).toBe("true");
     expect(chip("M").disabled).toBe(false);
-    expect(chip("M").className).toContain("line-through");
+    expect(chip("M").className).not.toContain("line-through");
+    expect(chip("M").className).toContain("border-dashed");
     expect(folha()!.textContent).toContain("M não tem em Preto.");
     expect(ctaDaFolha().textContent).toContain("Escolha: Tamanho");
   });
@@ -1252,7 +1253,7 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
-  it("compacta: com a Cor escolhida primeiro, o tamanho incompatível fica riscado mas permite trocar", async () => {
+  it("compacta: com a Cor escolhida primeiro, o tamanho incompatível fica tracejado sem risco e permite trocar", async () => {
     await renderizarCard(
       criarProduto({
         variants: [
@@ -1271,14 +1272,17 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
       { onAddToCartWithVariants: vi.fn() },
     );
     await abrirFolha();
-    // Sem cor escolhida nenhum tamanho está riscado.
+    // Sem cor escolhida nenhum tamanho está tracejado ou riscado.
     expect(chip("M").className).not.toContain("line-through");
+    expect(chip("M").className).not.toContain("border-dashed");
     await act(async () => linha("Cor").click());
     await act(async () => chip("Azul").click());
     expect(chip("M").disabled).toBe(false);
-    expect(chip("M").className).toContain("line-through");
+    expect(chip("M").className).not.toContain("line-through");
+    expect(chip("M").className).toContain("border-dashed");
     expect(chip("PP").disabled).toBe(false);
     expect(chip("PP").className).not.toContain("line-through");
+    expect(chip("PP").className).not.toContain("border-dashed");
   });
 
   it("compacta: sem foto mantém o quadrado com ícone, sem imagem vazia", async () => {
@@ -1351,7 +1355,8 @@ describe("ProductCard — escolher opções na FOLHA (direção B)", () => {
         if (valor === primeira.at(indice)) continue;
         await act(async () => linha(eixos.at(indice)!).click());
         expect(chip(valor).disabled).toBe(false);
-        expect(chip(valor).className).toContain("line-through");
+        expect(chip(valor).className).not.toContain("line-through");
+        expect(chip(valor).className).toContain("border-dashed");
       }
       const linhaDaTroca = linha(eixos.at(pivo)!);
       if (linhaDaTroca.getAttribute("aria-expanded") !== "true") {

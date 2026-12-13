@@ -466,11 +466,22 @@ describe("StoreContext -- catálogo com mais de 200 produtos", () => {
     expect(retrato.loadingProducts).toBe(false);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(25_000);
     });
-    // Com cópia na tela não há laço de tentativas, e o cofre segue intacto.
+    // Com cópia na tela não há rajada de tentativas, e o cofre segue intacto.
     expect(controle.replaceAll).not.toHaveBeenCalled();
     expect(idsNaTela()).toEqual(["salvo-1"]);
+
+    // A releitura única da cópia (30 s), já com a rede de volta: só o
+    // catálogo INTEIRO troca a tela e o cofre.
+    controle.paginasQueFalham = new Set();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await assentar();
+    expect(idsNaTela()).toHaveLength(450);
+    expect(controle.replaceAll).toHaveBeenCalledTimes(1);
+    expect(retrato.catalogoErro).toBe(false);
   });
 
   // 01/12/2026 (1ª visita de loja grande): a 1ª página aparece logo, como

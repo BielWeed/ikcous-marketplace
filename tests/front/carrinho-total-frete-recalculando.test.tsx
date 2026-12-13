@@ -229,6 +229,12 @@ describe("CartView — Total não soma o frete da quantidade anterior enquanto r
     return semEspacoDuro(valor?.textContent).trim();
   }
 
+  function valorDoSubtotalNoCelular() {
+    const linha = linhaDoRotulo(rodapeDoCelular(), "Subtotal");
+    const valor = linha.querySelector('[role="status"]');
+    return semEspacoDuro(valor?.textContent).trim();
+  }
+
   it("frete de R$ 20 cotado para 1 unidade; a cliente põe 2 e a cotação nova não voltou: frete e Total 'A calcular', nos dois resumos", async () => {
     await renderizarCarrinho();
     await calculadoraDiz("pronto");
@@ -237,9 +243,11 @@ describe("CartView — Total não soma o frete da quantidade anterior enquanto r
     await mudarQuantidadePara(2);
     await calculadoraDiz("cotando");
 
+    expect(valorDoTotal(resumoDoComputador())).toBe("A calcular");
+    expect(valorDoFrete(resumoDoComputador())).toBe("A calcular");
+    expect(valorDoSubtotalNoCelular()).toBe("Subtotal sem o frete: R$ 200,00");
+    expect(valorDoFrete(rodapeDoCelular())).toBe("entra depois");
     for (const resumo of [resumoDoComputador(), rodapeDoCelular()]) {
-      expect(valorDoTotal(resumo)).toBe("A calcular");
-      expect(valorDoFrete(resumo)).toBe("A calcular");
       // O frete velho somado ao subtotal novo (200 + 20) nunca aparece.
       expect(semEspacoDuro(resumo?.textContent)).not.toContain("R$ 220,00");
       expect(semEspacoDuro(resumo?.textContent)).not.toContain("R$ 20,00");
@@ -256,9 +264,11 @@ describe("CartView — Total não soma o frete da quantidade anterior enquanto r
     await mudarQuantidadePara(1);
     await calculadoraDiz("cotando");
 
+    expect(valorDoTotal(resumoDoComputador())).toBe("A calcular");
+    expect(valorDoFrete(resumoDoComputador())).toBe("A calcular");
+    expect(valorDoSubtotalNoCelular()).toBe("Subtotal sem o frete: R$ 100,00");
+    expect(valorDoFrete(rodapeDoCelular())).toBe("entra depois");
     for (const resumo of [resumoDoComputador(), rodapeDoCelular()]) {
-      expect(valorDoTotal(resumo)).toBe("A calcular");
-      expect(valorDoFrete(resumo)).toBe("A calcular");
       expect(resumo?.textContent ?? "").not.toContain("GRÁTIS");
       expect(resumo?.textContent ?? "").not.toContain("Frete grátis aplicado");
     }

@@ -350,6 +350,14 @@ export const AINDA_NAO_APARECE_PARA_AS_CLIENTES =
 export const ENTREGA_AINDA_NAO_APARECE_PARA_AS_CLIENTES =
   "Ainda não aparece para as clientes. Confirme a entrega nesta tela para ligar.";
 
+/**
+ * A frase do cartão "Na entrega ou retirada" enquanto o pagamento na entrega
+ * ainda não foi confirmado (`pagamentoConfirmado === false`): a confirmação
+ * existe dentro do próprio cartão, sem mandar voltar ao Início.
+ */
+export const PAGAMENTO_AINDA_NAO_APARECE_PARA_AS_CLIENTES =
+  'Ainda não aparece para as clientes. Toque em "Está certo" abaixo para ligar.';
+
 /** Só o que os seis passos leem da config da loja. */
 export interface ConfigDosSeisPassos {
   readonly storeName?: string | null;

@@ -217,7 +217,7 @@ não existe e o run falha na leitura prévia, sem gravar nada).
 
 | entrada | o que é |
 |---|---|
-| `projeto` | `ikcous-publicada` (a CAF) ou `savy` — só as duas lojas reais; nunca Almeida, Brand Meliz, Space, `loja` nem `sandbox` |
+| `projeto` | a chave de uma loja **assinante** de [`scripts/frota/lojas.json`](../../scripts/frota/lojas.json): `ikcous-publicada` (a CAF), `savy` ou uma `vitrine-*`. Loja fora do cadastro e os alvos legados `loja` e `sandbox` são recusados antes de qualquer segredo |
 | `hash` | só o hash, 64 hex **minúsculos** (maiúscula, espaço ou quebra de linha são recusados antes de qualquer rede; o valor, certo ou errado, é mascarado no log antes da validação e a mensagem de recusa não o repete) |
 | `substituir` | desmarcado (padrão): recusa se já há chave. Marcado: **rotação** (troca a chave que já existe) |
 | `expected_sha` | o SHA completo (40 hex) do commit do run, como nos outros workflows de loja real |
@@ -255,8 +255,9 @@ pedido foi de substituição. Sem essa linha o run falhou — leia a mensagem.
   hash. Se o objetivo é trocar a chave, rode de novo com `substituir=true`; se não, não
   faça nada (nada foi alterado).
 - **"sem acesso legítimo … bloqueio concreto"** (401/403): o segredo da loja
-  (`SUPABASE_ACCESS_TOKEN_IKCOUS` ou `SUPABASE_ACCESS_TOKEN_SAVY`) não vale ou falta;
-  o run para sem tentar outro. Nada foi gravado.
+  (o que o cadastro nomeia em `segredoDoToken`: `SUPABASE_ACCESS_TOKEN_IKCOUS`,
+  `SUPABASE_ACCESS_TOKEN_SAVY` ou, nas `vitrine-*`, `SUPABASE_ACCESS_TOKEN_LOJAS`) não vale
+  ou falta; o run para sem tentar outro. Nada foi gravado.
 - **"ESTADO DESCONHECIDO"** (rede, timeout, 5xx na gravação, ou a conferência não
   pôde ser lida): o banco pode ter gravado. Repetir com `substituir=true` é seguro
   (a mesma gravação; só `criada_em` é renovada). Não repita sem `substituir`: se a

@@ -65,6 +65,25 @@ describe("PerfilDaLoja — Compartilhar no lugar de Ver loja", () => {
     expect(botao.getAttribute("aria-label")).toBe(
       "Compartilhar o link da loja",
     );
+    const rotulo = botao.querySelector("span");
+    expect(rotulo?.textContent?.trim()).toBe("Compartilhar");
+    expect(rotulo?.classList.contains("sr-only")).toBe(false);
+  });
+
+  // jsdom não mede geometria: trava as classes que deixam a linha quebrar em
+  // tela de 320px ou com a fonte ampliada (a medida foi feita no navegador).
+  it("a linha quebra em tela estreita e o botão pode encolher até a largura do cartão", () => {
+    const tela = montar(<PerfilDaLoja {...props} />);
+    const botao = tela.querySelector("button")!;
+    const linha = botao.parentElement!;
+    expect(linha.classList.contains("flex-wrap")).toBe(true);
+    expect(botao.classList.contains("shrink-0")).toBe(false);
+    expect(botao.classList.contains("max-w-full")).toBe(true);
+    const nome = tela.querySelector("h3")!;
+    // Logo e nome andam juntos: quem desce de linha é o botão.
+    const grupo = nome.parentElement!.parentElement!;
+    expect(grupo.parentElement).toBe(linha);
+    expect(grupo.classList.contains("basis-40")).toBe(true);
   });
 
   it("com navigator.share, compartilha o nome e a URL de origem da loja", async () => {
@@ -111,7 +130,13 @@ describe("PerfilDaLoja — Compartilhar no lugar de Ver loja", () => {
     expect(tela.querySelector('[role="status"]')?.textContent).toContain(
       "Endereço da loja copiado",
     );
-    expect(tela.textContent).toContain("Cole o endereço na conversa.");
+    expect(tela.textContent).toContain(
+      "O menu de compartilhar não abriu, então copiamos o endereço. Cole no WhatsApp ou na bio do Instagram.",
+    );
+    expect(tela.querySelector("[data-endereco-da-loja]")?.textContent).toBe(
+      `${window.location.origin}/`,
+    );
+    expect(tela.textContent).not.toContain("indisponível");
     expect(toast.error).not.toHaveBeenCalled();
   });
 
@@ -172,7 +197,7 @@ describe("PerfilDaLoja — Compartilhar no lugar de Ver loja", () => {
 
   // Controle do caso acima: se a cópia TAMBÉM falha, o aviso de erro aparece
   // (só comemora quando DEU CERTO).
-  it("share falha e a cópia também falha: mostra o toast de erro", async () => {
+  it("share falha e a cópia também falha: mostra o toast de erro e o endereço para copiar à mão", async () => {
     const share = vi
       .fn()
       .mockRejectedValue(new DOMException("sem permissão", "NotAllowedError"));
@@ -198,7 +223,15 @@ describe("PerfilDaLoja — Compartilhar no lugar de Ver loja", () => {
       "Não foi possível compartilhar agora",
     );
     expect(toast.success).not.toHaveBeenCalled();
-    expect(tela.querySelector('[role="status"]')).toBeNull();
+    const aviso = tela.querySelector('[role="status"]');
+    expect(aviso?.textContent).toContain("Não deu para copiar sozinho");
+    expect(aviso?.textContent).toContain(
+      "Toque e segure o endereço abaixo para copiar.",
+    );
+    expect(aviso?.textContent).not.toContain("Endereço da loja copiado");
+    expect(tela.querySelector("[data-endereco-da-loja]")?.textContent).toBe(
+      `${window.location.origin}/`,
+    );
   });
 
   it("cancelamento do share (AbortError) não tenta copiar", async () => {

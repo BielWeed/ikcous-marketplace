@@ -5,11 +5,13 @@ import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CategoryFilter } from "@/components/ui/custom/CategoryFilter";
 import {
   FaixaDeCatalogoParcial,
+  TEXTO_DA_FAIXA_DE_COPIA_SEM_CONFERENCIA,
   TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL,
 } from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { useStore } from "@/contexts/StoreContext";
 import { useBanners } from "@/hooks/useBanners";
 import { useCategories } from "@/hooks/useCategories";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
   pontuadorDaBusca,
@@ -146,6 +148,9 @@ export const HomeView = React.memo(function HomeView({
   // Parcial E uma página seguinte falhou: a cliente precisa saber que vê só
   // parte da loja (baixando sem falha, a lista completa sozinha, sem aviso).
   const listaIncompleta = listaParcial && catalogoErro;
+  // Sem internet quem avisa é o cabeçalho; o caso sem aviso nenhum era o
+  // aparelho "com internet" e a loja sem responder.
+  const semInternet = useOnlineStatus({ passivo: true });
   const [showSortMenu, setShowSortMenu] = useState(false);
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
@@ -672,6 +677,20 @@ export const HomeView = React.memo(function HomeView({
           className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
         />
       )}
+      {/* Cópia do aparelho sem resposta da loja (12/12/2026). Com o catálogo
+          filtrado vazio, o bloco de erro lá embaixo já avisa. */}
+      {catalogoErro &&
+        !listaParcial &&
+        !semInternet &&
+        filteredProducts.length > 0 && (
+          <FaixaDeCatalogoParcial
+            testId="faixa-copia-sem-conferencia"
+            texto={TEXTO_DA_FAIXA_DE_COPIA_SEM_CONFERENCIA}
+            tentando={tentandoCatalogo || isLoading}
+            onTentarDeNovo={tentarCatalogoDeNovo}
+            className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
+          />
+        )}
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
         (topBanners.length === 0 && (!bannersLoaded || topBannerPendente) ? (

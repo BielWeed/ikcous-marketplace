@@ -59,6 +59,7 @@ describe("FormasDePagamentoSection — mexer nas formas confirma o pagamento da 
     formas: readonly FormaDePagamentoNaEntrega[],
     pagamentoConfirmado: boolean | undefined,
     pixLigado = true,
+    isOffline = false,
   ) {
     await act(async () => {
       raiz.render(
@@ -67,7 +68,7 @@ describe("FormasDePagamentoSection — mexer nas formas confirma o pagamento da 
           formasNaEntrega={formas}
           pixLigado={pixLigado}
           pixChaveOk={pixLigado}
-          isOffline={false}
+          isOffline={isOffline}
           updateConfig={updateConfig}
           pagamentoConfirmado={pagamentoConfirmado}
           onAbrirMercadoPago={() => {}}
@@ -117,5 +118,42 @@ describe("FormasDePagamentoSection — mexer nas formas confirma o pagamento da 
     await montar(["pix"], false, false);
     await tocar("Pix na entrega ou retirada");
     expect(updateConfig).not.toHaveBeenCalled();
+  });
+
+  it("botão 'Está certo' no próprio cartão confirma com a mesma ação do Início", async () => {
+    await montar(["pix", "card", "cash"], false);
+    const botao = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Está certo",
+    );
+    expect(botao).toBeDefined();
+    await act(async () => {
+      botao?.click();
+    });
+    expect(updateConfig).toHaveBeenCalledExactlyOnceWith({
+      pagamentoConfirmado: true,
+    });
+  });
+
+  it("botão 'Está certo' não aparece quando já está confirmado ou sem a coluna", async () => {
+    for (const estado of [true, undefined] as const) {
+      await montar(["pix", "card", "cash"], estado);
+      const botao = [...hospedeiro.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Está certo",
+      );
+      expect(botao).toBeUndefined();
+    }
+  });
+
+  it("botão 'Está certo' offline não chama updateConfig e avisa", async () => {
+    await montar(["pix", "card", "cash"], false, false, true);
+    const botao = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Está certo",
+    );
+    expect(botao).toBeDefined();
+    await act(async () => {
+      botao?.click();
+    });
+    expect(updateConfig).not.toHaveBeenCalled();
+    expect(toastErro).toHaveBeenCalledWith("Você está offline");
   });
 });
