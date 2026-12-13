@@ -230,7 +230,10 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // dados incompletos ganhou `min-h-11 py-2` (alvo de toque de 44 px) e a
         // tela do pedido que não vale mais ganhou o literal "w-full rounded-xl";
         // nenhuma outra classe mudou.
-        "936f43a5d6ae1b9de41a14eec2d23e067f8356eb1525c5d65773f900942e7ade",
+        // 13/12/2026 (1.5.319): o botão "Ver meus pedidos" do erro de pagamento pausado
+        // ganhou `min-h-11` (alvo de toque de 44 px); nenhuma outra classe mudou (a mesma
+        // regra aplicada ao arquivo sem o `min-h-11` devolve 936f43a5…).
+        "e4966182f5fc0ff67ce052b3e80e26188752d3ba98c6016d93a844255eaf65e3",
       ],
       [
         caminhos.favoritos,

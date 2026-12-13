@@ -57,6 +57,18 @@ const linha = async (c, sql, params = []) =>
   (await c.query(sql, params)).rows[0];
 const logar = (c, id) =>
   c.query("SELECT set_config('app.rpc.user_id', $1, true)", [id ?? ""]);
+// Admin rebaixado de verdade: o token antigo ainda diz admin (is_admin() passa), o banco já não (is_admin_atual() nega).
+// Sem o token, o primeiro portão recusa antes e a guarda do admin atual não é exercitada.
+const tokenAntigoDeAdmin = (c, id) =>
+  c.query("SELECT set_config('request.jwt.claims', $1, true)", [
+    id
+      ? JSON.stringify({
+          sub: id,
+          role: "authenticated",
+          app_metadata: { role: "admin" },
+        })
+      : "",
+  ]);
 const existe = (c, f) =>
   valor(c, "SELECT to_regprocedure($1) IS NOT NULL", [f]);
 
@@ -456,6 +468,11 @@ prova(
     for (const quem of [U_CLIENTE, U_OUTRA, U_REBAIXADO]) {
       await recusa(c, () => desfazer(c, id, { quem }), { codigo: "42501" });
     }
+    await tokenAntigoDeAdmin(c, U_REBAIXADO);
+    await recusa(c, () => desfazer(c, id, { quem: U_REBAIXADO }), {
+      codigo: "42501",
+    });
+    await tokenAntigoDeAdmin(c, null);
     await recusa(c, () => desfazer(c, id, { quem: null, papel: "anon" }), {
       codigo: "42501",
       mensagem: /permission denied/,
@@ -523,6 +540,7 @@ prova(
       "IF public.is_admin_atual() IS DISTINCT FROM true THEN",
       "IF false THEN",
     );
+    await tokenAntigoDeAdmin(c, U_REBAIXADO);
     assert.equal(
       (await desfazer(c, id, { quem: U_REBAIXADO })).status,
       "cancelada",
