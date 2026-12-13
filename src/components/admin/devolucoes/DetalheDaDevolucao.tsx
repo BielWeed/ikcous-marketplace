@@ -26,7 +26,7 @@ import {
   pedidoDentroDoPrazo,
   rotuloAtor,
   rotuloCondicao,
-  rotuloMetodo,
+  rotuloMetodoNaLoja,
   rotuloModalidade,
   rotuloMotivoNaLoja,
   rotuloResolucao,
@@ -323,7 +323,7 @@ export function DetalheDaDevolucao({
                   {rotuloResolucao(detalhe.resolucao_desejada)}
                 </Linha>
                 <Linha rotulo="Devolve por">
-                  {rotuloMetodo(detalhe.metodo_retorno)} ·{" "}
+                  {rotuloMetodoNaLoja(detalhe.metodo_retorno)} ·{" "}
                   {rotuloModalidade(detalhe.modalidade)}
                 </Linha>
                 <Linha rotulo="Pedido em">

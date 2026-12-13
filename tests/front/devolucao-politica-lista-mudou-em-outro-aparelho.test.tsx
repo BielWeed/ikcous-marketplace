@@ -257,7 +257,7 @@ describe("política de trocas — a lista mudou em outro aparelho", () => {
       error: null,
     });
     await digitar("politica-troca", "20");
-    await tocar(interruptor("Eu mesmo envio"));
+    await tocar(interruptor("Envio pelo cliente"));
     await salvar();
     expect(pedidos()[0]).toEqual({
       prazo_troca_dias: 20,
@@ -270,7 +270,7 @@ describe("política de trocas — a lista mudou em outro aparelho", () => {
       interruptor(rotulo)?.getAttribute("aria-checked");
     // Os dois desligaram um nacional cada: nenhum fica.
     expect(ligado("Código de postagem dos Correios")).toBe("false");
-    expect(ligado("Eu mesmo envio")).toBe("false");
+    expect(ligado("Envio pelo cliente")).toBe("false");
     // Local ela não mexeu: segue o banco.
     expect(ligado("Entregar na loja")).toBe("false");
     expect(ligado("Coleta no endereço do pedido")).toBe("true");

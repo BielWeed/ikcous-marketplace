@@ -254,6 +254,20 @@ const EXPLICACAO_METODO = new Map<MetodoDevolucao, string>([
   ],
 ]);
 
+// Mesma regra para a forma de devolver: no painel, o "eu" e o "você" do texto
+// da cliente passariam a ser a lojista. O que já fala "a loja" vale para os dois.
+const ROTULO_METODO_NA_LOJA = new Map<MetodoDevolucao, string>([
+  ["envio_proprio", "Envio pelo cliente"],
+]);
+
+const EXPLICACAO_METODO_NA_LOJA = new Map<MetodoDevolucao, string>([
+  ["entrega_na_loja", "O cliente leva o produto até a loja."],
+  [
+    "envio_proprio",
+    "O cliente posta e informa o código de rastreio. O frete de volta não é devolvido sozinho: o cliente guarda o comprovante e combina com você.",
+  ],
+]);
+
 const ROTULO_CONDICAO = new Map<CondicaoItemDevolvido, string>([
   ["nova", "Nova, sem uso"],
   ["usada", "Usada"],
@@ -288,6 +302,10 @@ export const explicacaoResolucao = (r: ResolucaoDevolucao) =>
 export const rotuloMetodo = (m: MetodoDevolucao) => ROTULO_METODO.get(m) ?? m;
 export const explicacaoMetodo = (m: MetodoDevolucao) =>
   EXPLICACAO_METODO.get(m) ?? "";
+export const rotuloMetodoNaLoja = (m: MetodoDevolucao) =>
+  ROTULO_METODO_NA_LOJA.get(m) ?? rotuloMetodo(m);
+export const explicacaoMetodoNaLoja = (m: MetodoDevolucao) =>
+  EXPLICACAO_METODO_NA_LOJA.get(m) ?? explicacaoMetodo(m);
 export const rotuloCondicao = (c: CondicaoItemDevolvido) =>
   ROTULO_CONDICAO.get(c) ?? c;
 export const rotuloModalidade = (m: ModalidadeDevolucao) =>
