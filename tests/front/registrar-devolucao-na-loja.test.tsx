@@ -569,6 +569,15 @@ describe("Registrar devolução na ficha do pedido", () => {
     });
   });
 
+  it("só o chip escolhido fica destacado", async () => {
+    await abrir();
+    await preencher("defeito", "reembolso");
+    const destacados = [
+      ...(folha()?.querySelectorAll("label.border-admin-gold input") ?? []),
+    ].map((r) => r.getAttribute("value"));
+    expect(destacados).toEqual(["defeito", "reembolso"]);
+  });
+
   it("os motivos aparecem na voz da loja, com os mesmos valores gravados", async () => {
     await abrir();
     const motivos = Object.fromEntries(

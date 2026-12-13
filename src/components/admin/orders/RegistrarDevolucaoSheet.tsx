@@ -47,7 +47,10 @@ const botaoPrincipal =
   "min-h-11 flex-1 rounded-xl border-0 bg-admin-gold px-4 text-sm font-bold text-zinc-950 disabled:opacity-40";
 const tituloDaParte = "mb-2 text-sm font-semibold text-zinc-200";
 const chip =
-  "flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-solid border-admin-border px-3 text-sm text-zinc-200 has-[:checked]:border-admin-gold has-[:checked]:bg-admin-gold/10 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40";
+  "flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-solid border-admin-border px-3 text-sm text-zinc-200 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40";
+// Marcado pelo estado, não por `has-[:checked]`: estas duas classes têm regra
+// nos temas claros do painel.
+const chipMarcado = "border-admin-gold bg-admin-gold/10";
 
 // Quem preenche aqui é a lojista: os motivos ficam na voz da loja. Os valores
 // gravados são os mesmos, e a folha da cliente segue com `rotuloMotivo`.
@@ -428,7 +431,10 @@ function RegistrarDevolucaoSheet({
               className="flex flex-wrap gap-2"
             >
               {GRUPOS_DE_MOTIVO.flatMap((g) => g.motivos).map((m) => (
-                <label key={m} className={chip}>
+                <label
+                  key={m}
+                  className={cn(chip, motivo === m && chipMarcado)}
+                >
                   <input
                     type="radio"
                     name="motivo"
@@ -478,7 +484,10 @@ function RegistrarDevolucaoSheet({
                 className="flex flex-wrap gap-2"
               >
                 {permitidas.map((r) => (
-                  <label key={r} className={chip}>
+                  <label
+                    key={r}
+                    className={cn(chip, escolhida === r && chipMarcado)}
+                  >
                     <input
                       type="radio"
                       name="resolucao"

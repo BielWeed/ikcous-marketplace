@@ -3497,16 +3497,6 @@ export const OrderDetail = memo(function OrderDetail({
             onAbrirDevolucoes={onAbrirDevolucoes}
           />
         )}
-        {/* A lojista registra a devolução do que foi pago na mão. */}
-        <RegistrarDevolucaoNaLoja
-          key={`registrar-devolucao-${order.id}`}
-          order={order}
-          devolucoes={leituraDeDevolucoes.devolucoes}
-          recarregarDevolucoes={leituraDeDevolucoes.recarregar}
-          isOffline={isOffline}
-          active={active}
-          variacoes={variacoesEmDia}
-        />
         {/* T6 do plano de estorno pelo app (08/09/2026): só cobrança
             pelo site passa pelo Mercado Pago — dinheiro/cartão na
             entrega não tem estorno pelo app, e a tela nem oferece. Na
@@ -3533,6 +3523,18 @@ export const OrderDetail = memo(function OrderDetail({
           onCopyAddress={handleCopyAddress}
           onWhatsAppDirect={handleWhatsAppDirect}
           whatsappUrl={whatsappUrl}
+        />
+        {/* A lojista registra a devolução do que foi pago na mão. Fica DEPOIS
+            da entrega: entre ela e o pagamento, desfazia o lado a lado dos dois
+            no computador. */}
+        <RegistrarDevolucaoNaLoja
+          key={`registrar-devolucao-${order.id}`}
+          order={order}
+          devolucoes={leituraDeDevolucoes.devolucoes}
+          recarregarDevolucoes={leituraDeDevolucoes.recarregar}
+          isOffline={isOffline}
+          active={active}
+          variacoes={variacoesEmDia}
         />
         <OrderItemsCard
           order={order}
