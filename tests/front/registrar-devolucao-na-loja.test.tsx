@@ -555,7 +555,7 @@ describe("Registrar devolução na ficha do pedido", () => {
     // o envio acabou sem registrar: o que foi preenchido segue ali e pergunta
     await voltarDoAparelho();
     expect(pergunta()).not.toBeNull();
-    await clicar(botao("Descartar", folha() as HTMLElement));
+    await descartar();
     expect(confirmar()).toBeNull();
     // a entrada reposta pelo Voltar recusado é devolvida uma vez
     expect(voltar).toHaveBeenCalledTimes(1);
@@ -639,6 +639,14 @@ describe("Registrar devolução na ficha do pedido", () => {
     );
   const x = () =>
     folha()?.querySelector<HTMLElement>('[aria-label="Fechar"]') ?? null;
+  const cancelar = () => botao("Cancelar", folha() as HTMLElement);
+  const botaoDescartar = () => botao("Descartar", folha() as HTMLElement);
+
+  /** O relógio passa da carência do "Descartar" antes do toque. */
+  async function descartar() {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    await clicar(botaoDescartar());
+  }
 
   async function apertarEsc() {
     await act(async () => {
@@ -720,13 +728,49 @@ describe("Registrar devolução na ficha do pedido", () => {
     await abrir();
     await preencher();
     await clicar(x());
-    await clicar(botao("Descartar", folha() as HTMLElement));
+    await descartar();
     expect(confirmar()).toBeNull();
     expect(voltar).toHaveBeenCalledTimes(1);
     expect(chamadas(PORTA)).toHaveLength(0);
     await clicar(botao("Registrar devolução", hospedeiro));
     expect(pergunta()).toBeNull();
     expect(quantidadeMarcada()).toBe("0");
+  });
+
+  // Medido em 360 a 430 px: "Descartar" nascia em cima do "Cancelar" do rodapé.
+  it('na pergunta, "Descartar" vem em cima e o foco fica em "Continuar preenchendo"', async () => {
+    await abrir();
+    await preencher();
+    await clicar(cancelar());
+    expect(
+      [...(pergunta()?.querySelectorAll("button") ?? [])].map(
+        (b) => b.textContent,
+      ),
+    ).toEqual(["Descartar", "Continuar preenchendo"]);
+    expect(document.activeElement?.textContent).toBe("Continuar preenchendo");
+  });
+
+  it('o "Descartar" ignora o toque nos primeiros 400 ms de cada pergunta', async () => {
+    const relogio = vi.spyOn(Date, "now").mockReturnValue(5_000_000);
+    await abrir();
+    await preencher();
+    await clicar(cancelar());
+    for (const passados of [0, 399]) {
+      relogio.mockReturnValue(5_000_000 + passados);
+      await clicar(botaoDescartar());
+      expect(pergunta()).not.toBeNull();
+      expect(quantidadeMarcada()).toBe("1");
+    }
+    // a carência recomeça quando a pergunta reabre
+    await clicar(botao("Continuar preenchendo", folha() as HTMLElement));
+    relogio.mockReturnValue(5_010_000);
+    await clicar(cancelar());
+    await clicar(botaoDescartar());
+    expect(pergunta()).not.toBeNull();
+    relogio.mockReturnValue(5_010_400);
+    await clicar(botaoDescartar());
+    expect(confirmar()).toBeNull();
+    expect(chamadas(PORTA)).toHaveLength(0);
   });
 
   it("com a pergunta na tela, o fundo não recebe toque", async () => {

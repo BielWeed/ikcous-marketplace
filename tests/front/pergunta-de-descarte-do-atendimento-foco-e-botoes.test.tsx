@@ -112,6 +112,19 @@ describe("PerguntaDeDescarte — foco e botões", () => {
     raiz = createRoot(hospedeiro);
   });
 
+  // A ordem invertida e a carência são só de quem pede `contraToqueDuplo`.
+  it("sem pedir proteção, 'Continuar' vem em cima e 'Descartar' vale na hora", () => {
+    const descartar = vi.fn();
+    abrir({ aoDescartar: descartar });
+    expect(
+      [...hospedeiro.querySelectorAll("button")].map((b) => b.textContent),
+    ).toEqual(["Continuar editando", "Descartar"]);
+    act(() => {
+      botao("Descartar")?.click();
+    });
+    expect(descartar).toHaveBeenCalledTimes(1);
+  });
+
   it("cada botão chama só a sua ação, uma vez", () => {
     const continuar = vi.fn();
     const descartar = vi.fn();

@@ -300,6 +300,7 @@ function RegistrarDevolucaoSheet({
             titulo="Descartar o que foi preenchido?"
             rotuloDeContinuar="Continuar preenchendo"
             classeDeContinuar={cn(botaoPrincipal, "min-h-12 flex-none")}
+            contraToqueDuplo
             aoContinuar={() => setPerguntando(false)}
             aoDescartar={aoFechar}
           />
