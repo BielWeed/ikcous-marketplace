@@ -295,7 +295,14 @@ PROVAS.push({
       path.join(RAIZ, "src", "utils", "avisos-do-lojista.ts"),
       "utf8",
     );
-    assert.ok(avisos.includes("export const LIMIAR_PADRAO_DE_ESTOQUE = 5;"));
+    // Desde a 1.5.312 o número mora em lib/limiar-de-estoque e o módulo de
+    // avisos o repassa: os dois têm de continuar assim.
+    const limiar = fs.readFileSync(
+      path.join(RAIZ, "src", "lib", "limiar-de-estoque.ts"),
+      "utf8",
+    );
+    assert.ok(limiar.includes("export const LIMIAR_PADRAO_DE_ESTOQUE = 5;"));
+    assert.ok(avisos.includes("export { LIMIAR_PADRAO_DE_ESTOQUE };"));
     assert.ok(
       avisos.includes(
         "return estoque <= (estoqueMinimo ?? LIMIAR_PADRAO_DE_ESTOQUE);",
