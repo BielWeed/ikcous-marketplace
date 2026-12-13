@@ -2394,7 +2394,9 @@ export function OrderDetailsView({
             >
               <DevolucaoDoPedidoCard
                 atual={devolucaoDoProduto.atual}
-                anteriores={devolucaoDoProduto.devolucoes.slice(1)}
+                anteriores={devolucaoDoProduto.devolucoes.filter(
+                  (d) => d.id !== devolucaoDoProduto.atual?.id,
+                )}
                 enderecoVivo={enderecoParaDevolver(
                   devolucaoDoProduto.elegibilidade.politica,
                   config.storeAddress,
