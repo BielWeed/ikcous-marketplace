@@ -42,14 +42,19 @@ function criarOrdersCountBuilder() {
   // saem em paralelo, e uma conta compartilhada seria pisada pelas outras.
   let contagemDesteBuilder = CONTAGEM_ANTIGA_SO_PENDING;
   let ehConsultaDeStatus = false;
+  // Pendências de pedido cancelado (`@/lib/pendencias-do-painel`): nenhuma.
+  let ehCancelado = false;
   const builder: any = {};
   builder.select = vi.fn(() => builder);
+  builder.is = vi.fn(() => builder);
   builder.eq = vi.fn((_coluna: string, _valor: string) => {
+    if (_valor === "cancelled") ehCancelado = true;
     // Simula o banco: filtrar só por "pending" devolve a conta antiga.
     contagemDesteBuilder = CONTAGEM_ANTIGA_SO_PENDING;
     return builder;
   });
   builder.in = vi.fn((coluna: string, valores: readonly string[]) => {
+    if (coluna !== "status") return builder;
     // Simula o banco: a lista ampla sem filtro de pagamento ainda conta o
     // PIX que espera a cliente.
     argumentosDoIn = [coluna, [...valores]];
@@ -75,10 +80,10 @@ function criarOrdersCountBuilder() {
   // usa, que é pior que o aviso da regra.
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase, ver acima
   builder.then = (resolve: any, reject?: any) =>
-    Promise.resolve({ count: contagemDesteBuilder, error: null }).then(
-      resolve,
-      reject,
-    );
+    Promise.resolve({
+      count: ehCancelado ? 0 : contagemDesteBuilder,
+      error: null,
+    }).then(resolve, reject);
   return builder;
 }
 

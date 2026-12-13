@@ -8,6 +8,7 @@
 // folha da cliente já usa (`src/lib/devolucao`), e o valor mostrado é o que o
 // banco gravou. Quem decide, sempre, é o banco.
 
+import { PerguntaDeDescarte } from "@/components/admin/atendimento/PerguntaDeDescarte";
 import { FolhaInferior } from "@/components/admin/vitrines/FolhaInferior";
 import { useRegistrarDevolucaoNaLoja } from "@/hooks/useRegistrarDevolucaoNaLoja";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
@@ -78,15 +79,14 @@ export function RegistrarDevolucaoNaLoja(props: Props) {
     paymentMethod: order.paymentMethod,
     gatewayPaymentId: order.gatewayPaymentId,
   });
-  // Voltar do celular fecha a folha; com o envio no ar ela fica. O hook mora
-  // aqui, em quem continua montado: só assim fechar pelo botão devolve a
-  // entrada do histórico (a folha desmontada não devolveria).
+  // O `fechar` da folha; `false` = ela fica (envio no ar ou pergunta).
+  const sairDaFolha = useRef<() => boolean>(() => true);
+  // Voltar do celular faz o mesmo que o X. O hook mora aqui, em quem continua
+  // montado: só assim fechar pelo botão devolve a entrada do histórico (a folha
+  // desmontada não devolveria).
   useVoltarFechaAFolha(
     active && aberta && pode,
-    () => {
-      if (emVoo.current) return false;
-      setAberta(false);
-    },
+    () => sairDaFolha.current(),
     true,
   );
   if (!pode) return null;
@@ -114,6 +114,7 @@ export function RegistrarDevolucaoNaLoja(props: Props) {
         <RegistrarDevolucaoSheet
           {...props}
           emVoo={emVoo}
+          sairDaFolha={sairDaFolha}
           aoFechar={() => setAberta(false)}
         />
       )}
@@ -129,10 +130,12 @@ function RegistrarDevolucaoSheet({
   active = true,
   variacoes,
   emVoo,
+  sairDaFolha,
   aoFechar,
 }: Props & {
   /** Envio no ar: mora em quem continua montado, junto do Voltar. */
   readonly emVoo: { current: boolean };
+  readonly sairDaFolha: { current: () => boolean };
   readonly aoFechar: () => void;
 }) {
   const { conferirPedido, registrar } = useRegistrarDevolucaoNaLoja();
@@ -176,9 +179,22 @@ function RegistrarDevolucaoSheet({
     return marcarOperacaoSensivel("devolucao-registrada-na-loja");
   }, [preenchido]);
 
-  function fechar(): void {
-    if (!emVoo.current) aoFechar();
+  const [perguntando, setPerguntando] = useState(false);
+  function fechar(): boolean {
+    if (emVoo.current) return false;
+    // Com a pergunta já na tela, Esc/véu/Voltar = "continuar preenchendo".
+    // Preenchido, pergunta antes: um toque que escapa do "+" para o X ou o véu
+    // não leva o que foi digitado.
+    if (perguntando || preenchido) {
+      setPerguntando(!perguntando);
+      return false;
+    }
+    aoFechar();
+    return true;
   }
+  useEffect(() => {
+    sairDaFolha.current = fechar;
+  });
 
   const janelas = pedidoNoBanco?.janelas;
   const politica = pedidoNoBanco?.politica;
@@ -278,6 +294,18 @@ function RegistrarDevolucaoSheet({
       sobretitulo={null}
       descricao="Use quando a peça já voltou para a loja."
       aoFechar={fechar}
+      pergunta={
+        perguntando && (
+          <PerguntaDeDescarte
+            titulo="Descartar o que foi preenchido?"
+            rotuloDeContinuar="Continuar preenchendo"
+            classeDeContinuar={cn(botaoPrincipal, "min-h-12 flex-none")}
+            contraToqueDuplo
+            aoContinuar={() => setPerguntando(false)}
+            aoDescartar={aoFechar}
+          />
+        )
+      }
       aviso={
         erro && (
           <p role="alert" className="text-sm text-red-400">

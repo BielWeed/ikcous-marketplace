@@ -291,6 +291,31 @@ describe("Devolução — toque duplo em Confirmar", () => {
     ).toHaveLength(1);
   });
 
+  it("toque duplo em Continuar: o segundo toque não confirma a revisão que acabou de aparecer", async () => {
+    // "Confirmar devolução" nasce no lugar do "Continuar", sob o dedo.
+    let agora = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => agora);
+    enviarFoto.mockResolvedValue({ ok: true, valor: CAMINHO });
+    solicitar.mockResolvedValue({ ok: true, valor: RESULTADO });
+    await ateARevisaoComFoto();
+    const tocar = () =>
+      act(async () => {
+        confirmar()?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, detail: 1 }),
+        );
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+
+    agora += 250;
+    await tocar();
+    expect(enviarFoto).not.toHaveBeenCalled();
+    expect(solicitar).not.toHaveBeenCalled();
+
+    agora += 300;
+    await tocar();
+    expect(solicitar).toHaveBeenCalledTimes(1);
+  });
+
   it("CONTROLE: antes do primeiro toque o botão está habilitado e UM toque envia uma vez", async () => {
     enviarFoto.mockResolvedValue({ ok: true, valor: CAMINHO });
     solicitar.mockResolvedValue({ ok: true, valor: RESULTADO });

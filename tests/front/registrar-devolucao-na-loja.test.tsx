@@ -201,6 +201,11 @@ describe("Registrar devolução na ficha do pedido", () => {
 
   async function clicar(el: HTMLElement | null | undefined) {
     expect(el).toBeTruthy();
+    // Um toque de verdade começa por um pointerdown, que desarma o guardião do
+    // clique pós-fecho deixado pelo toque no véu.
+    await act(async () => {
+      el?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
     await act(async () => {
       el?.click();
     });
@@ -547,9 +552,13 @@ describe("Registrar devolução na ficha do pedido", () => {
     await act(async () => {
       responder({ data: null, error: { code: "23505", message: "x" } });
     });
+    // o envio acabou sem registrar: o que foi preenchido segue ali e pergunta
     await voltarDoAparelho();
+    expect(pergunta()).not.toBeNull();
+    await descartar();
     expect(confirmar()).toBeNull();
-    expect(voltar).not.toHaveBeenCalled();
+    // a entrada reposta pelo Voltar recusado é devolvida uma vez
+    expect(voltar).toHaveBeenCalledTimes(1);
   });
 
   async function escrever(texto: string) {
@@ -617,5 +626,188 @@ describe("Registrar devolução na ficha do pedido", () => {
       diferente_do_anuncio: "Diferente do anúncio",
       outro: "Outro motivo",
     });
+  });
+
+  const pergunta = () =>
+    folha()?.querySelector<HTMLElement>('[role="alertdialog"]') ?? null;
+  const quantidadeMarcada = () =>
+    folha()?.querySelector('button[aria-label^="Devolver mais uma"]')
+      ?.previousElementSibling?.textContent;
+  const maisUma = () =>
+    folha()?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Devolver mais uma: Camiseta (Tamanho M)"]',
+    );
+  const x = () =>
+    folha()?.querySelector<HTMLElement>('[aria-label="Fechar"]') ?? null;
+  const cancelar = () => botao("Cancelar", folha() as HTMLElement);
+  const botaoDescartar = () => botao("Descartar", folha() as HTMLElement);
+
+  /** O relógio passa da carência do "Descartar" antes do toque. */
+  async function descartar() {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    await clicar(botaoDescartar());
+  }
+
+  async function apertarEsc() {
+    await act(async () => {
+      folha()?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+  }
+
+  async function tocarNoVeu() {
+    // o Radix liga o "toque fora" num setTimeout depois de a folha abrir
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      document
+        .querySelector('[data-slot="sheet-overlay"]')
+        ?.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+    });
+  }
+
+  const SAIDAS = [
+    ["o X", () => clicar(x())],
+    ["Cancelar", () => clicar(botao("Cancelar", folha() as HTMLElement))],
+    ["o Esc", () => apertarEsc()],
+    ["o toque no véu", () => tocarNoVeu()],
+    ["o Voltar do aparelho", () => voltarDoAparelho()],
+  ] as const;
+
+  it.each(SAIDAS)(
+    "com algo preenchido, %s pergunta e nada se perde",
+    async (_nome, sair) => {
+      const voltar = vigiarHistorico();
+      await abrir();
+      await preencher();
+      await escrever("veio rasgada");
+      await sair();
+      expect(pergunta()?.textContent).toContain(
+        "Descartar o que foi preenchido?",
+      );
+      expect(voltar).not.toHaveBeenCalled();
+      // o foco cai na saída que não apaga nada
+      expect(document.activeElement?.textContent).toBe("Continuar preenchendo");
+      await clicar(botao("Continuar preenchendo", folha() as HTMLElement));
+      expect(pergunta()).toBeNull();
+      expect(quantidadeMarcada()).toBe("1");
+      expect(radio("motivo", "defeito")?.checked).toBe(true);
+      expect(folha()?.querySelector("textarea")?.value).toBe("veio rasgada");
+      expect(confirmar()?.disabled).toBe(false);
+    },
+  );
+
+  it.each(SAIDAS)(
+    "sem nada preenchido, %s fecha direto, sem perguntar",
+    async (_nome, sair) => {
+      vigiarHistorico();
+      await abrir();
+      await sair();
+      expect(pergunta()).toBeNull();
+      expect(confirmar()).toBeNull();
+    },
+  );
+
+  it.each([
+    ["só uma peça", () => clicar(maisUma())],
+    ["só o motivo", () => clicar(radio("motivo", "defeito"))],
+    ["só o detalhe", () => escrever("voltou")],
+  ])("%s já conta como preenchido", async (_nome, mexer) => {
+    await abrir();
+    await mexer();
+    await clicar(x());
+    expect(pergunta()).not.toBeNull();
+  });
+
+  it("descartar fecha, devolve a entrada do histórico e reabre em branco", async () => {
+    const voltar = vigiarHistorico();
+    await abrir();
+    await preencher();
+    await clicar(x());
+    await descartar();
+    expect(confirmar()).toBeNull();
+    expect(voltar).toHaveBeenCalledTimes(1);
+    expect(chamadas(PORTA)).toHaveLength(0);
+    await clicar(botao("Registrar devolução", hospedeiro));
+    expect(pergunta()).toBeNull();
+    expect(quantidadeMarcada()).toBe("0");
+  });
+
+  // Medido em 360 a 430 px: "Descartar" nascia em cima do "Cancelar" do rodapé.
+  it('na pergunta, "Descartar" vem em cima e o foco fica em "Continuar preenchendo"', async () => {
+    await abrir();
+    await preencher();
+    await clicar(cancelar());
+    expect(
+      [...(pergunta()?.querySelectorAll("button") ?? [])].map(
+        (b) => b.textContent,
+      ),
+    ).toEqual(["Descartar", "Continuar preenchendo"]);
+    expect(document.activeElement?.textContent).toBe("Continuar preenchendo");
+  });
+
+  it('o "Descartar" ignora o toque nos primeiros 400 ms de cada pergunta', async () => {
+    const relogio = vi.spyOn(Date, "now").mockReturnValue(5_000_000);
+    await abrir();
+    await preencher();
+    await clicar(cancelar());
+    for (const passados of [0, 399]) {
+      relogio.mockReturnValue(5_000_000 + passados);
+      await clicar(botaoDescartar());
+      expect(pergunta()).not.toBeNull();
+      expect(quantidadeMarcada()).toBe("1");
+    }
+    // a carência recomeça quando a pergunta reabre
+    await clicar(botao("Continuar preenchendo", folha() as HTMLElement));
+    relogio.mockReturnValue(5_010_000);
+    await clicar(cancelar());
+    await clicar(botaoDescartar());
+    expect(pergunta()).not.toBeNull();
+    relogio.mockReturnValue(5_010_400);
+    await clicar(botaoDescartar());
+    expect(confirmar()).toBeNull();
+    expect(chamadas(PORTA)).toHaveLength(0);
+  });
+
+  it("com a pergunta na tela, o fundo não recebe toque", async () => {
+    await abrir();
+    await preencher();
+    await clicar(x());
+    expect(maisUma()?.closest("[inert]")).not.toBeNull();
+    expect(confirmar()?.closest("[inert]")).not.toBeNull();
+    expect(x()?.closest("[inert]")).not.toBeNull();
+    expect(pergunta()?.closest("[inert]")).toBeNull();
+  });
+
+  it.each([
+    ["o Esc", () => apertarEsc()],
+    ["o toque no véu", () => tocarNoVeu()],
+    ["o Voltar do aparelho", () => voltarDoAparelho()],
+  ])(
+    "com a pergunta na tela, %s é continuar preenchendo",
+    async (_nome, sair) => {
+      await abrir();
+      await preencher();
+      await clicar(x());
+      await sair();
+      expect(pergunta()).toBeNull();
+      expect(quantidadeMarcada()).toBe("1");
+      // e o gesto seguinte volta a perguntar, sem tirar da tela
+      await sair();
+      expect(pergunta()).not.toBeNull();
+    },
+  );
+
+  it("depois de registrar, o X fecha direto", async () => {
+    await abrir();
+    await preencher();
+    await clicar(confirmar());
+    await clicar(x());
+    expect(pergunta()).toBeNull();
+    expect(folha()).toBeNull();
   });
 });

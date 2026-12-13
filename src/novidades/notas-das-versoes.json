@@ -1,4 +1,15 @@
 {
+  "1.5.322": {
+    "titulo": "Pendências à vista e nada confirmado sem querer",
+    "novidades": [],
+    "correcoes": [
+      "O sino, os Avisos e o \"Para fazer\" agora mostram pendências que ficavam escondidas: reembolso de devolução que falhou, pedido cancelado esperando o produto voltar, dinheiro de pedido cancelado e devolução ou coleta por concluir. As antigas que ainda estão abertas podem aparecer todas de uma vez.",
+      "Dois toques rápidos no mesmo lugar não confirmam mais devolução de dinheiro, cancelamento de pedido, recebimento ou exclusão antes de dar tempo de ler.",
+      "Ao registrar uma devolução, o painel pergunta antes de descartar o que já foi preenchido.",
+      "Com a letra do celular aumentada, a barra de salvar do produto deixa de cobrir o formulário."
+    ],
+    "melhorias": []
+  },
   "1.5.321": {
     "titulo": "Celular deitado e letra grande",
     "novidades": [],

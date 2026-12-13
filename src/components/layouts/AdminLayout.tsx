@@ -25,7 +25,6 @@ import {
 } from "@/hooks/useViewTransition";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
-import { contarCancelamentosNaEntregaPendentes } from "@/lib/cancelamentos-do-cliente";
 import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
@@ -41,6 +40,12 @@ import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
 } from "@/lib/pedidos-para-preparar";
+import {
+  contarDevolucoesAFazer,
+  contarDinheiroADevolver,
+  contarProdutosParaVoltar,
+  contarReembolsosParados,
+} from "@/lib/pendencias-do-painel";
 import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -262,10 +267,11 @@ export function AdminLayout({
   // dinheiro a devolver, e a varredura que cancelou não deixa histórico.
   const [pagosDepoisDoCancelamentoCount, setPagosDepoisDoCancelamentoCount] =
     React.useState(0);
-  // Cancelamento pela cliente de pedido pagar na entrega já saído: o estoque
-  // fica preso até a lojista confirmar "O produto voltou".
-  const [cancelamentosNaEntregaCount, setCancelamentosNaEntregaCount] =
-    React.useState(0);
+  // Pendências sem prazo de validade (`@/lib/pendencias-do-painel`): reembolso
+  // parado, devolução a fazer, produto por voltar e dinheiro a devolver.
+  const [pendenciasSemPrazo, setPendenciasSemPrazo] = React.useState<
+    Record<string, number>
+  >({});
   // Defeito medido em 25/08/2026: quando uma das consultas abaixo
   // falhava, a contagem dela ficava parada em 0 e o sino apagava — a mesma
   // tela de "nada pendente". Este estado guarda o terceiro caso, que nao e'
@@ -372,8 +378,8 @@ export function AdminLayout({
       // aviso de falha da rodada anterior.
       let falhouAlgumaConsulta = false;
       try {
-        // As sete fontes são independentes: saem JUNTAS (no 3G a fila somava
-        // seis idas e voltas). Cada uma trata o próprio erro e só marca
+        // As fontes são independentes: saem JUNTAS (no 3G a fila somava uma ida
+        // e volta por fonte). Cada uma trata o próprio erro e só marca
         // `falhouAlgumaConsulta`; uma que lança não apaga as outras.
         const fontes: Array<() => Promise<void>> = [
           // Pedidos para preparar — a regra de `painel_inicio`: status aberto
@@ -503,20 +509,22 @@ export function AdminLayout({
             }
           },
 
-          // Cancelamento pela cliente de pedido pagar na entrega já saído: a
-          // MESMA regra da lista (`@/lib/cancelamentos-do-cliente`). Some ao
-          // confirmar "O produto voltou".
-          async () => {
-            const cancelamentosNaEntrega =
-              await contarCancelamentosNaEntregaPendentes();
+          // Pendências que só somem quando resolvidas: as MESMAS leituras da
+          // lista e do "Para fazer" (`@/lib/pendencias-do-painel`).
+          ...(
+            [
+              ["reembolsos_parados", contarReembolsosParados],
+              ["devolucoes_a_fazer", contarDevolucoesAFazer],
+              ["produtos_a_voltar", contarProdutosParaVoltar],
+              ["dinheiro_a_devolver", contarDinheiroADevolver],
+            ] as const
+          ).map(([fonte, contar]) => async () => {
+            const total = await contar();
             if (podeGravar()) {
-              setCancelamentosNaEntregaCount(cancelamentosNaEntrega);
-              anotarContagem(
-                "cancelamentos_na_entrega",
-                cancelamentosNaEntrega,
-              );
+              setPendenciasSemPrazo((antes) => ({ ...antes, [fonte]: total }));
+              anotarContagem(fonte, total);
             }
-          },
+          }),
         ];
 
         // Prazo por consulta: rede "pendurada" conecta e nao responde, e sem
@@ -962,7 +970,7 @@ export function AdminLayout({
     privacidadeAbertosCount > 0 ||
     recebimentosPorMarcarCount > 0 ||
     pagosDepoisDoCancelamentoCount > 0 ||
-    cancelamentosNaEntregaCount > 0;
+    Object.values(pendenciasSemPrazo).some((total) => total > 0);
 
   // A bolinha é `aria-hidden`: sem isto o leitor de tela ouve "Notificações"
   // igual com pedido esperando e com nada. Só avisos CONFIRMADOS entram no

@@ -40,6 +40,7 @@ export function FolhaInferior({
   children,
   rodape,
   aviso,
+  pergunta,
   sobretitulo = "Vitrine da loja",
 }: {
   readonly titulo: string;
@@ -58,6 +59,9 @@ export function FolhaInferior({
    * rola: no fim dele, nasce abaixo do visível e o botão parece não fazer
    * nada. */
   readonly aviso?: ReactNode;
+  /** Pergunta por cima da folha (ex.: descartar o preenchido). Mora dentro dela,
+   * e com ela na tela o resto fica inerte. */
+  readonly pergunta?: ReactNode;
   /** Linha pequena acima do título (escondida no celular pelo CSS das telas de
    * vitrine). `null` em quem não carrega esse CSS: sem a linha. */
   readonly sobretitulo?: string | null;
@@ -132,7 +136,7 @@ export function FolhaInferior({
           rolaInteira && DEITADO_A_FOLHA_ROLA,
         )}
       >
-        <SheetHeader className="px-5 pb-1 pt-3 text-left">
+        <SheetHeader inert={!!pergunta} className="px-5 pb-1 pt-3 text-left">
           <AlcaDaFolha
             aoFechar={aoFechar}
             className="-mb-1"
@@ -161,6 +165,7 @@ export function FolhaInferior({
           </div>
         </SheetHeader>
         <div
+          inert={!!pergunta}
           data-ajuste-vitrine-corpo=""
           className={cn(
             "min-h-0 flex-1 overflow-y-auto px-5 pb-4",
@@ -169,10 +174,18 @@ export function FolhaInferior({
         >
           {children}
         </div>
-        {aviso && <div className="px-5 py-2 lg:px-6">{aviso}</div>}
-        <SheetFooter className="mt-0 flex-row items-center gap-2.5 border-t border-admin-border px-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-3">
+        {aviso && (
+          <div inert={!!pergunta} className="px-5 py-2 lg:px-6">
+            {aviso}
+          </div>
+        )}
+        <SheetFooter
+          inert={!!pergunta}
+          className="mt-0 flex-row items-center gap-2.5 border-t border-admin-border px-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-3"
+        >
           {rodape}
         </SheetFooter>
+        {pergunta}
       </SheetContent>
     </Sheet>
   );

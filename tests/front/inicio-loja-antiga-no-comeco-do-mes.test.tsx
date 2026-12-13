@@ -21,12 +21,29 @@ const h = vi.hoisted(() => ({
   rpc: vi.fn(),
 }));
 
+// Sem reembolso parado nem produto por voltar (as pendências sem prazo do
+// "Para fazer"): a consulta responde vazia, não falha.
+function semPendencias() {
+  const consulta: any = {};
+  for (const metodo of ["select", "eq", "in", "is", "order", "limit"]) {
+    Reflect.set(consulta, metodo, () => consulta);
+  }
+  // biome-ignore lint/suspicious/noThenProperty: dublê do query builder thenable do Supabase.
+  consulta.then = (ok: any, falha?: any) =>
+    Promise.resolve({ data: [], count: 0, error: null }).then(ok, falha);
+  return consulta;
+}
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    from: () => semPendencias(),
     rpc: (nome: string, args?: unknown) => {
       h.rpc(nome, args);
       return Promise.resolve(
-        h.respostas.get(nome) ?? { data: null, error: null },
+        h.respostas.get(nome) ??
+          (nome === "admin_desistencias_listar"
+            ? { data: { total: 0, itens: [] }, error: null }
+            : { data: null, error: null }),
       );
     },
     channel: () => {

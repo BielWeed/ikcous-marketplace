@@ -2,7 +2,6 @@ import { supabase } from "@/lib/supabase";
 import {
   JANELA_DE_CANCELAMENTO_HORAS,
   type LinhaDeCancelamento,
-  selecionarCancelamentosDoCliente,
 } from "@/utils/avisos-do-lojista";
 
 /**
@@ -82,31 +81,4 @@ export async function lerLinhasDeCancelamento(): Promise<{
       .map((perfil) => perfil.id),
   );
   return { linhas, admins, truncou };
-}
-
-/**
- * Quantos cancelamentos pela cliente de pedido pagar na entrega ja saido ainda
- * esperam "O produto voltou" (`situacao === "ja_saiu_sem_pagamento"`), para a
- * bolinha do sino: a MESMA leitura e a MESMA selecao da lista de Notificacoes.
- *
- * Primeiro uma contagem `head` barata no historico da janela: sem cancelamento
- * recente (caso mais comum), nada mais se le.
- */
-export async function contarCancelamentosNaEntregaPendentes(): Promise<number> {
-  const desde = inicioDaJanelaDeCancelamento();
-  const { count, error } = await supabase
-    .from("marketplace_order_history")
-    .select("id", { count: "exact", head: true })
-    .eq("new_status", "cancelled")
-    .gte("created_at", desde);
-  if (error) throw error;
-  if (typeof count !== "number") {
-    throw new Error("Contagem de cancelamentos na entrega indisponível");
-  }
-  if (count === 0) return 0;
-
-  const { linhas, admins } = await lerLinhasDeCancelamento();
-  return selecionarCancelamentosDoCliente(linhas, admins).filter(
-    (cancelamento) => cancelamento.situacao === "ja_saiu_sem_pagamento",
-  ).length;
 }

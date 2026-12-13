@@ -37,6 +37,7 @@ import {
 } from "@/hooks/useAcabouDeMexer";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
@@ -245,6 +246,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const botaoQueAbriuRef = useRef<HTMLButtonElement>(null);
   const cartaoRef = useRef<HTMLElement>(null);
   const acabouDeMexer = useAcabouDeMexer(cartaoRef);
+  // Os botões que confirmam trocam no lugar dentro da mesma janela.
+  const toqueCedoNaJanela = useCarenciaDeToque(painel);
   const grande = viewMode === "detailed";
   const itens = order.items ?? [];
   const unidades = itens.reduce((soma, item) => soma + (item.quantity || 1), 0);
@@ -1191,11 +1194,12 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               >
                 <button
                   type="button"
-                  onClick={() =>
-                    painelExibido === "entregar"
-                      ? confirmarAvanco(false)
-                      : setPainel(null)
-                  }
+                  onClick={(evento) => {
+                    // Só em "entregar" este botão confirma; nos outros painéis
+                    // é a desistência, que continua imediata.
+                    if (painelExibido !== "entregar") setPainel(null);
+                    else if (!toqueCedoNaJanela(evento)) confirmarAvanco(false);
+                  }}
                   className={SECUNDARIO}
                 >
                   {painelExibido === "cancelar"
@@ -1215,13 +1219,13 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                       ? true
                       : undefined
                   }
-                  onClick={() =>
-                    painelExibido === "cancelar"
-                      ? confirmarCancelamento()
-                      : painelExibido === "finalizar"
-                        ? confirmarFinalizacao()
-                        : confirmarAvanco(painelExibido === "entregar")
-                  }
+                  onClick={(evento) => {
+                    if (toqueCedoNaJanela(evento)) return;
+                    if (painelExibido === "cancelar") confirmarCancelamento();
+                    else if (painelExibido === "finalizar")
+                      confirmarFinalizacao();
+                    else confirmarAvanco(painelExibido === "entregar");
+                  }}
                   className={
                     painelExibido === "cancelar"
                       ? `${PERIGO} min-h-14`

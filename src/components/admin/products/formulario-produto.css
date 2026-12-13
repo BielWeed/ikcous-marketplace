@@ -673,6 +673,13 @@ body:has(.produto-formulario) [role="dialog"] h2 {
   scroll-margin-bottom: var(--admin-tab-pb, 6.25rem);
 }
 
+/* Barra solta com aviso urgente: é levada à vista entre o título fixo (64 a
+   88 px) e a navegação de baixo. */
+.admin-prateleira-solta > .admin-acoes-da-barra:has(> .produto-acoes) {
+  scroll-margin-top: calc(2rem + 32px);
+  scroll-margin-bottom: var(--admin-tab-pb, 6.25rem);
+}
+
 /* Chave de liga/desliga: a linha toda é o botão. O desenho da chave é o do
    painel (src/components/admin/chave-do-painel.css). */
 .produto-interruptor-botao {

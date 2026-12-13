@@ -2,6 +2,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import type * as React from "react";
 
 import { buttonVariants } from "@/components/ui/button";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { cn } from "@/lib/utils";
 
 function AlertDialog({
@@ -132,10 +133,17 @@ function AlertDialogDescription({
 
 function AlertDialogAction({
   className,
+  onClick,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
+  // Monta junto com a janela: o segundo toque do toque duplo que a abriu não
+  // confirma nem fecha. Desistir (`AlertDialogCancel`) continua imediato.
+  const toqueCedo = useCarenciaDeToque();
   return (
     <AlertDialogPrimitive.Action
+      onClick={(evento) => {
+        if (!toqueCedo(evento)) onClick?.(evento);
+      }}
       className={cn(
         buttonVariants(),
         "h-auto min-h-9 min-w-0 max-w-full whitespace-normal text-center [overflow-wrap:anywhere]",

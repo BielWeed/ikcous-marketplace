@@ -381,6 +381,28 @@ describe("Gerenciar categorias", () => {
     expect(document.body.textContent).toMatch(/Para apagar: mude os produtos/);
   });
 
+  it("toque duplo em Apagar não apaga: 'Apagar de vez' ignora o dedo logo após aparecer", async () => {
+    let agora = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => agora);
+    await abrir();
+    await act(async () => {
+      botao("Apagar Promoção antiga").click();
+    });
+    const tocar = () =>
+      act(async () => {
+        botao("Apagar de vez").dispatchEvent(
+          new MouseEvent("click", { bubbles: true, detail: 1 }),
+        );
+        await espera();
+      });
+    agora += 250;
+    await tocar();
+    expect(deleteCategory).not.toHaveBeenCalled();
+    agora += 300;
+    await tocar();
+    expect(deleteCategory).toHaveBeenCalledTimes(1);
+  });
+
   it("apagar pede confirmação ANTES de chamar o banco, e só então apaga", async () => {
     await abrir();
     await act(async () => {

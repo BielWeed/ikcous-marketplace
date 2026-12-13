@@ -402,6 +402,9 @@ export interface EntradaDeAvisos {
    * (`pago_apos_expirar`). Opcional: ausente = a fonte nao entrou nesta rodada.
    */
   pagosDepoisDoCancelamento?: PagoDepoisDoCancelamento[];
+  /** Avisos já montados pelo painel (`@/lib/pendencias-do-painel`): aqui só
+   * entram na ordem de urgência, para o texto não ir no pacote da vitrine. */
+  outros?: Aviso[];
 }
 
 /**
@@ -447,7 +450,7 @@ function formatarReais(valor: number | null): string {
 }
 
 export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
-  const avisos: Aviso[] = [];
+  const avisos: Aviso[] = [...(entrada.outros ?? [])];
 
   for (const pedido of entrada.pedidos) {
     const prazo = prazoDoPedidoDeVisitante(pedido);
@@ -514,11 +517,13 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,
       destino: { view: "admin-orders", id: cancelamento.order_id },
-      // Pedido na entrega que ja saiu sem pagamento online CONTA no cracha:
-      // o estoque fica preso ate a lojista tocar em "O produto voltou" (tem
-      // "feito" concreto que apaga a bolinha e remove o aviso). Os demais
-      // seguem fora do cracha.
-      contaNoCracha: jaSaiuSemPagamento,
+      // O pedido que ja saiu (ou a retirada pronta) CONTA no cracha: o estoque
+      // fica preso ate a lojista tocar em "O produto voltou" (tem "feito"
+      // concreto que apaga a bolinha). Os demais seguem fora do cracha.
+      contaNoCracha:
+        jaSaiuSemPagamento ||
+        cancelamento.situacao === "ja_saiu" ||
+        cancelamento.situacao === "retirada_pronta",
     });
   }
 

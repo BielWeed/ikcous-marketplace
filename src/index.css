@@ -1373,6 +1373,20 @@ body.admin-modal-open .active-scroll-container {
   position: relative;
   padding: 10px;
 }
+/* Celular deitado ou letra grande demais: a barra sai do pé e rola junto com a
+   tela (quem decide é o AcaoDaBarra). Sem área própria de rolagem. */
+.admin-prateleira-solta {
+  width: 100%;
+  max-width: 32rem;
+  margin-inline: auto;
+}
+/* Campo focado não para atrás da navegação de baixo. O formulário de produto
+   já reserva no próprio campo. */
+@media (width < 1024px) {
+  .admin-scroll-container:not(:has(.produto-formulario)) {
+    scroll-padding-bottom: var(--admin-tab-pb, 6.25rem);
+  }
+}
 /* Relatórios e Financeiro: empilham quando o nome não cabe ao lado, e o ícone
    (36 px) não cresce junto com a letra. */
 .admin-prateleira > [aria-label="Atalhos do painel"] {

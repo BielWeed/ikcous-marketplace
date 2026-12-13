@@ -25,6 +25,17 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    // Sem reembolso parado nem produto por voltar: a consulta responde vazia.
+    from: () => {
+      const consulta: any = {};
+      for (const metodo of ["select", "eq", "in", "is", "order", "limit"]) {
+        Reflect.set(consulta, metodo, () => consulta);
+      }
+      // biome-ignore lint/suspicious/noThenProperty: dublê do query builder thenable do Supabase.
+      consulta.then = (ok: any, falha?: any) =>
+        Promise.resolve({ data: [], count: 0, error: null }).then(ok, falha);
+      return consulta;
+    },
     rpc: (nome: string) => {
       h.rpc(nome);
       return Promise.resolve({
@@ -45,7 +56,9 @@ vi.mock("@/lib/supabase", () => ({
                 },
                 serie_14d: [],
               }
-            : null,
+            : nome === "admin_desistencias_listar"
+              ? { total: 0, itens: [] }
+              : null,
         error: null,
       });
     },
