@@ -8,6 +8,11 @@
 // frente da câmera por mais de 1,5 s voltava a ser aceito e somava uma unidade
 // que ela não pediu. Por isso o mesmo código só vale de novo DEPOIS DE SAIR DO
 // QUADRO (ver `JANELA_DE_SAIDA_DO_QUADRO_MS`), além da janela.
+//
+// "Sair do quadro" só se mede enquanto a câmera está de fato olhando: com ela
+// desligada, o app escondido ou o leitor ainda carregando, a etiqueta pode
+// continuar ali, e contar esse tempo somava outra unidade na volta. Quem lê
+// avisa cada quadro analisado por `quadroAnalisado()`.
 
 /** Plano, seção 5.3 item 1: "ignora o mesmo código por 1,5 s". */
 export const JANELA_DE_REPETICAO_MS = 1500;
@@ -16,6 +21,15 @@ export const JANELA_DE_REPETICAO_MS = 1500;
  * borrado ou perdido (a câmera decodifica a cada ~150 ms) não chega perto
  * disto; tirar a peça e trazer outra igual, sim. */
 export const JANELA_DE_SAIDA_DO_QUADRO_MS = 1000;
+
+/** Intervalo entre dois quadros analisados acima do qual a câmera estava sem
+ * ler (o normal é ~150 ms). */
+const INTERVALO_MAXIMO_ENTRE_QUADROS_MS = 500;
+
+/** Quanto um intervalo sem leitura ainda conta: um quadro normal. Não é zero
+ * para o aparelho lento, em que todo intervalo passa do máximo, continuar
+ * percebendo (mais devagar) que a peça saiu. */
+const CREDITO_DE_UM_QUADRO_MS = 150;
 
 const MAXIMO_DE_CODIGOS_LEMBRADOS_PADRAO = 50;
 
@@ -34,6 +48,9 @@ export interface DebounceDeLeitura {
   aceita(codigo: string): boolean;
   /** Sem argumento, esquece tudo. */
   esquecer(codigo?: string): void;
+  /** A câmera acabou de analisar um quadro (com ou sem código). Chamar antes
+   * do `aceita` das leituras desse quadro. */
+  quadroAnalisado(): void;
 }
 
 export function criarDebounceDeLeitura(
@@ -59,6 +76,19 @@ export function criarDebounceDeLeitura(
     string,
     { aceitoEm: number; vistoEm: number }
   >();
+  let ultimoQuadroEm: number | null = null;
+
+  function quadroAnalisado(): void {
+    const agoraEm = agora();
+    const intervalo = ultimoQuadroEm === null ? 0 : agoraEm - ultimoQuadroEm;
+    ultimoQuadroEm = agoraEm;
+    if (intervalo <= INTERVALO_MAXIMO_ENTRE_QUADROS_MS) return;
+    // Empurra a "última vista" pelo trecho cego: o que já tinha passado sem
+    // ver o código ANTES da parada continua valendo.
+    for (const instantes of instantesPorCodigo.values()) {
+      instantes.vistoEm += intervalo - CREDITO_DE_UM_QUADRO_MS;
+    }
+  }
 
   function aceita(codigo: string): boolean {
     const agoraEm = agora();
@@ -105,5 +135,5 @@ export function criarDebounceDeLeitura(
     instantesPorCodigo.delete(codigo);
   }
 
-  return { aceita, esquecer };
+  return { aceita, esquecer, quadroAnalisado };
 }

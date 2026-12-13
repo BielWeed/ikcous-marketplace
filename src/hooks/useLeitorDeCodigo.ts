@@ -667,6 +667,9 @@ export function useLeitorDeCodigo(
               let leituras: readonly Leitura[];
               try {
                 leituras = await decodificador.detectar(fonte);
+                // Só quadro de fato analisado conta como "câmera olhando"
+                // para a regra de a peça ter saído do quadro.
+                debounce.quadroAnalisado();
               } catch (erroBruto) {
                 if (!laçoAtivo || cancelado) return;
                 // O leitor (WASM) não baixou: sem ele a câmera ficaria
@@ -726,7 +729,7 @@ export function useLeitorDeCodigo(
       cancelado = true;
       pararTudo();
     };
-  }, [ativo, tentativa, processar]);
+  }, [ativo, tentativa, processar, debounce]);
 
   // ===== EFEITO DO TECLADO (leitor físico) =====
   // `[lerTeclado, processar]` — de propósito SEM `ativo`: um leitor
