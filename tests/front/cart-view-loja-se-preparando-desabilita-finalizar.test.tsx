@@ -392,6 +392,7 @@ describe("CartView — loja em preparo desabilita Finalizar no computador e no c
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={1}
           shipping={10}
           total={110}
@@ -413,6 +414,7 @@ describe("CartView — loja em preparo desabilita Finalizar no computador e no c
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={1}
           shipping={10}
           total={110}

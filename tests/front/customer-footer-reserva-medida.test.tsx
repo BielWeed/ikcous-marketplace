@@ -107,6 +107,7 @@ it("o próprio rodapé atualiza sua altura real e libera a reserva ao desmontar"
   act(() =>
     root.render(
       <CartFooterSummary
+        subtotal={100}
         cartCount={1}
         shipping={10}
         total={50}

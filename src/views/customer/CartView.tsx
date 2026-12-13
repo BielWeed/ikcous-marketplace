@@ -34,6 +34,10 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { usePagamentoPeloAppNaSessao } from "@/lib/pagamento-pelo-app-na-sessao";
 import { precoVendido } from "@/lib/preco-vendido";
 import {
+  FRASE_TETO_DE_UNIDADES_DO_VISITANTE,
+  LIMITE_DE_UNIDADES_DO_VISITANTE,
+} from "@/lib/recusaDoPedido";
+import {
   EVENTO_RETRATO_LIMPO,
   PRAZO_DO_RETRATO_MS,
   lerRetratoDoConvidado,
@@ -1058,6 +1062,27 @@ function ConteudoDoCarrinho({
     [cart],
   );
 
+  // SEM CONTA, o que vale para ESTE carrinho (regras do checkout): o motivo que
+  // já obriga a entrar; sem nenhum, paga na hora de receber e a frase diz o que
+  // só a conta libera. Só texto — quem barra é o checkout e o servidor.
+  const motivoDaConta = pedeContaParaPagarPeloApp
+    ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
+    : cartCount > LIMITE_DE_UNIDADES_DO_VISITANTE
+      ? FRASE_TETO_DE_UNIDADES_DO_VISITANTE
+      : onlineLigado &&
+          selectedShippingOption &&
+          !ehModalidadeDaLoja(selectedShippingOption.id)
+        ? "Com a entrega escolhida, o pagamento é feito pelo app: entre na sua conta para finalizar."
+        : null;
+  // Loja que só entrega na região não leva o pedido para fora nem com conta.
+  const oQueSoAContaLibera =
+    config.shippingCoverage === "local"
+      ? "pagar agora pelo app"
+      : "pagar agora pelo app ou receber fora da cidade";
+  const fraseSemConta = onlineLigado
+    ? `Sem conta, você paga na hora de receber. Para ${oQueSoAContaLibera}, entre na conta.`
+    : "Sem conta, você paga na hora de receber.";
+
   // T3 (23/09): a promessa que vale para a barra de progresso é a do CANAL
   // da modalidade ESCOLHIDA (local ou nacional) — nunca mais só a local.
   // Sem escolha, o resultado não é exibido (a `ShippingProgress` só monta
@@ -1394,6 +1419,12 @@ function ConteudoDoCarrinho({
       paymentMethod: primeiraFormaNaEntrega,
       pagamentoOnlineLigado: onlineLigado,
     });
+  // Sem app, o visitante não tem o que ouvir quando também não dá para pagar ao
+  // receber: nenhuma forma na entrega, ou uma entrega que exige o app.
+  const mostraConviteSemConta =
+    !lojaSePreparando &&
+    !(soPeloApp && !onlineLigado) &&
+    !freteIncompativelComPagamentoNaEntrega;
   return (
     <div
       ref={regiaoDoCarrinhoRef}
@@ -1915,25 +1946,20 @@ function ConteudoDoCarrinho({
                             </div>
                           </div>
 
-                          {!lojaSePreparando && (
+                          {mostraConviteSemConta && (
                             <div className="flex gap-3">
                               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
                                 <Sparkles className="size-4 text-foreground/70" />
                               </div>
                               <div className="min-w-0">
                                 <p className="text-[13px] font-semibold text-foreground">
-                                  {pedeContaParaPagarPeloApp
+                                  {motivoDaConta
                                     ? "Entre para finalizar"
                                     : "Comprar como Convidado"}
                                 </p>
                                 <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
-                                  {/* Só promete o que vale (caça 11-D #3): loja
-                                      sem forma na entrega só fecha pelo app, e
-                                      isso exige conta; fora da cidade também.
-                                      O checkout avisa os dois antes do envio. */}
-                                  {pedeContaParaPagarPeloApp
-                                    ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
-                                    : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
+                                  {/* Só promete o que vale (caça 11-D #3). */}
+                                  {motivoDaConta ?? fraseSemConta}
                                 </p>
                               </div>
                             </div>
@@ -1973,7 +1999,7 @@ function ConteudoDoCarrinho({
                                 }}
                                 className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
                               >
-                                {pedeContaParaPagarPeloApp
+                                {motivoDaConta
                                   ? "Ver o pedido antes de entrar"
                                   : "Continuar como Convidado"}
                               </button>
@@ -2504,6 +2530,7 @@ function ConteudoDoCarrinho({
               cartCount={cartCount}
               shipping={shipping}
               retiradaNaLoja={retiradaEscolhida}
+              subtotal={subtotal}
               total={total}
               conferindoCarrinho={
                 !lojaSePreparando && estadoDaReleitura !== "ociosa"

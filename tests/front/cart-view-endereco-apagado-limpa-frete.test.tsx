@@ -374,7 +374,7 @@ describe("CartView — lista confirmada vazia limpa o frete de entrega", () => {
     expect(textoResumo).toContain("A calcular");
     expect(textoResumo).not.toContain("R$ 120,00");
     expect(textoResumo).not.toContain("R$ 20,00");
-    expect(textoRodape).toContain("A calcular");
+    expect(textoRodape).toContain("entra depois");
     expect(textoRodape).not.toContain("R$ 120,00");
   });
 

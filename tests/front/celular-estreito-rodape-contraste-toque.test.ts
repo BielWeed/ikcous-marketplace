@@ -207,11 +207,15 @@ describe("rodape do carrinho: rotulos Total/Frete/Seu Carrinho", () => {
     expect(paragrafo).toMatch(/\btext-emerald-700\b/);
   });
 
-  for (const rotulo of ["Seu Carrinho", "Total"]) {
+  // O rotulo do valor alterna: "Subtotal" enquanto o frete nao tem valor.
+  for (const [rotulo, conteudo] of [
+    ["Seu Carrinho", "Seu Carrinho"],
+    ["Total", '\\{total === null \\? "Subtotal" : "Total"\\}'],
+  ]) {
     it(`rotulo ${rotulo} sem zinc-400, com o token secundario do tema`, () => {
       const m = RODAPE.match(
-        // eslint-disable-next-line security/detect-non-literal-regexp -- `rotulo` vem da lista fixa acima, nunca de entrada externa
-        new RegExp(`<span([^>]*)>\\s*${rotulo}\\s*</span>`),
+        // eslint-disable-next-line security/detect-non-literal-regexp -- `conteudo` vem da lista fixa acima, nunca de entrada externa
+        new RegExp(`<span([^>]*)>\\s*${conteudo}\\s*</span>`),
       );
       expect(m, `rotulo ${rotulo} nao achado`).not.toBeNull();
       const tag = m?.[1] as string;

@@ -238,6 +238,7 @@ describe("CartFooterSummary Tinta — total, frete e botão de tinta", () => {
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={2}
           shipping={shipping}
           total={total}
@@ -276,13 +277,13 @@ describe("CartFooterSummary Tinta — total, frete e botão de tinta", () => {
     expect(texto(document.body)).toContain("R$ 100,00");
   });
 
-  it("frete a calcular e frete cotado: sem ponto verde, texto cinza do tema", async () => {
+  it("frete por entrar e frete cotado: sem ponto verde, texto cinza do tema", async () => {
     await montarRodape(null, 100);
-    expect(texto(document.body)).toContain("A calcular");
+    expect(texto(document.body)).toContain("entra depois");
     expect(document.body.querySelector(".bg-emerald-500")).toBeNull();
     await montarRodape(18.37, 118.37);
     expect(texto(document.body)).toContain("R$ 18,37");
-    expect(texto(document.body)).not.toContain("A calcular");
+    expect(texto(document.body)).not.toContain("entra depois");
     expect(document.body.querySelector(".bg-emerald-500")).toBeNull();
   });
 

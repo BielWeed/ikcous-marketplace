@@ -247,6 +247,7 @@ describe("CartFooterSummary com frete grátis — a tag 'Bônus VIP' saiu, o 'GR
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={2}
           shipping={0}
           total={100}

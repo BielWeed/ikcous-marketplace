@@ -79,6 +79,7 @@ describe("CartFooterSummary — só some com o teclado de verdade", () => {
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={2}
           shipping={10}
           total={110}
@@ -239,6 +240,7 @@ describe("CartFooterSummary — texto e estilo do rodapé", () => {
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={1}
           shipping={10}
           total={110}

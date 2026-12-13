@@ -219,16 +219,22 @@ describe("CartView — Total não fecha enquanto o frete está 'A calcular'", ()
     expect(texto).not.toContain("GRÁTIS");
   });
 
-  it("A CALCULAR: o rodapé do celular NÃO mostra número no Total", async () => {
+  it("A CALCULAR: o rodapé do celular mostra o subtotal das peças, sem chamar de Total", async () => {
     await renderizarCarrinho();
     const rodape = rodapeDoCelular();
 
-    expect(valorDoTotal(rodape)).toBe("A calcular");
+    const linha = linhaDoRotulo(rodape, "Subtotal");
+    const valor = linha.querySelector('[role="status"]');
+    expect((valor?.textContent ?? "").replace(/\u00A0/g, " ")).toBe(
+      "Subtotal sem o frete: R$ 100,00",
+    );
     const texto = (rodape?.textContent ?? "").replace(/\u00A0/g, " ");
-    expect(texto).not.toContain("R$ 100,00");
+    expect(texto).not.toContain("Total");
     expect(texto).not.toContain("R$ 115,00");
     expect(texto).not.toContain("GRÁTIS");
-    conferirFreteACalcular(rodape);
+    expect(
+      linhaDoRotulo(rodape, "Frete").textContent?.replace("Frete", "").trim(),
+    ).toBe("entra depois");
   });
 
   it("controle, RETIRADA NA LOJA (frete zero conhecido): Total fechado, nos dois resumos", async () => {

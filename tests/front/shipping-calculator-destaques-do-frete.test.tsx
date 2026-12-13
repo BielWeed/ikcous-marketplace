@@ -272,6 +272,25 @@ describe("ShippingCalculator — destaques na tela (release 1.5.7)", () => {
     expect(botaoDe("Entrega expressa")).toBeDefined();
   });
 
+  it("UMA entrega ao lado da retirada grátis: sem selo — não há com o que comparar", async () => {
+    await montar([
+      PAC,
+      {
+        id: "store-pickup",
+        name: "Retirar na loja",
+        price: 0,
+        deliveryDays: 0,
+        provider: "pickup",
+      },
+    ]);
+
+    // Âncora: as duas opções continuam na tela.
+    expect(botaoDe("Entrega econômica")).toBeDefined();
+    expect(botaoDe("Retirar na loja")).toBeDefined();
+    expect(hospedeiro.textContent).not.toContain("Mais barata");
+    expect(hospedeiro.textContent).not.toContain("Mais rápida");
+  });
+
   it("prazo 0: 'Entrega no mesmo dia', nunca 'em até 0 dia útil'", async () => {
     await montar([NO_MESMO_DIA, SEDEX]);
     const cartao = botaoDe("Loggi Hoje");

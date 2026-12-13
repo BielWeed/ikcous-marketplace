@@ -343,6 +343,7 @@ describe("CartFooterSummary — o selo 'Bônus VIP' saiu (peça 04): frete grát
     await act(async () => {
       raiz.render(
         <CartFooterSummary
+          subtotal={100}
           cartCount={2}
           shipping={0}
           total={100}
