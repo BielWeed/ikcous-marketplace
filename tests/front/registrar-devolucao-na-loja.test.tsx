@@ -466,4 +466,130 @@ describe("Registrar devolução na ficha do pedido", () => {
     expect(folha()?.getAttribute("data-state") ?? "closed").toBe("closed");
     expect(chamadas(PORTA)).toHaveLength(0);
   });
+
+  // Fechar pelo botão tem de devolver a entrada do histórico: senão o Voltar
+  // seguinte do Android não faz nada.
+  const vigiarHistorico = () =>
+    vi.spyOn(history, "back").mockImplementation(() => {
+      globalThis.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+  async function voltarDoAparelho() {
+    await act(async () => {
+      globalThis.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  }
+
+  it.each([
+    ["Cancelar", () => botao("Cancelar", folha() as HTMLElement)],
+    ["o X", () => folha()?.querySelector<HTMLElement>('[aria-label="Fechar"]')],
+  ])("fechar por %s devolve a entrada do histórico", async (_nome, alvo) => {
+    const voltar = vigiarHistorico();
+    await abrir();
+    expect(voltar).not.toHaveBeenCalled();
+    await clicar(alvo());
+    expect(voltar).toHaveBeenCalledTimes(1);
+  });
+
+  it("fechar depois de registrar devolve a entrada do histórico", async () => {
+    const voltar = vigiarHistorico();
+    await abrir();
+    await preencher();
+    await clicar(confirmar());
+    await clicar(botao("Fechar", folha() as HTMLElement));
+    expect(voltar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a folha que some porque o pedido deixou de aceitar devolve a entrada", async () => {
+    const voltar = vigiarHistorico();
+    await abrir();
+    await renderizar(pedido({ status: "processing" }));
+    expect(voltar).toHaveBeenCalledTimes(1);
+  });
+
+  it("o Voltar do aparelho fecha a folha sem voltar duas vezes", async () => {
+    const voltar = vigiarHistorico();
+    await abrir();
+    await voltarDoAparelho();
+    expect(confirmar()).toBeNull();
+    expect(voltar).not.toHaveBeenCalled();
+  });
+
+  it("o Voltar do aparelho não fecha a folha com o envio no ar", async () => {
+    let responder: (v: unknown) => void = () => {};
+    banco.registrar = () =>
+      new Promise((resolve) => {
+        responder = resolve;
+      });
+    const voltar = vigiarHistorico();
+    await abrir();
+    await preencher();
+    await clicar(confirmar());
+    await voltarDoAparelho();
+    expect(confirmar()).not.toBeNull();
+    await act(async () => {
+      responder({ data: null, error: { code: "23505", message: "x" } });
+    });
+    await voltarDoAparelho();
+    expect(confirmar()).toBeNull();
+    expect(voltar).not.toHaveBeenCalled();
+  });
+
+  async function escrever(texto: string) {
+    const campo = folha()?.querySelector("textarea");
+    expect(campo).toBeTruthy();
+    const definir = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      definir?.call(campo, texto);
+      campo?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it('motivo "Outro" só registra com o porquê escrito', async () => {
+    const PEDIDO_DE_DETALHE =
+      "Escreva em poucas palavras por que a peça voltou.";
+    await abrir();
+    await preencher("outro", "troca");
+    expect(folha()?.textContent).toContain(PEDIDO_DE_DETALHE);
+    expect(confirmar()?.disabled).toBe(true);
+    // só espaços e caractere invisível não contam
+    await escrever("  \u200b  ");
+    expect(confirmar()?.disabled).toBe(true);
+    await clicar(confirmar());
+    expect(chamadas(PORTA)).toHaveLength(0);
+    await escrever("  veio buscar outra cor  ");
+    expect(folha()?.textContent).not.toContain(PEDIDO_DE_DETALHE);
+    await clicar(confirmar());
+    expect(chamadas(PORTA)[0]?.[1]).toMatchObject({
+      p_motivo: "outro",
+      p_detalhe: "veio buscar outra cor",
+    });
+  });
+
+  it("os motivos aparecem na voz da loja, com os mesmos valores gravados", async () => {
+    await abrir();
+    const motivos = Object.fromEntries(
+      [
+        ...(folha()?.querySelectorAll<HTMLInputElement>(
+          'input[name="motivo"]',
+        ) ?? []),
+      ].map((r) => [r.value, r.closest("label")?.textContent?.trim()]),
+    );
+    expect(motivos).toEqual({
+      tamanho_pequeno: "Ficou pequeno",
+      tamanho_grande: "Ficou grande",
+      nao_gostei: "Não agradou",
+      cor_diferente: "Cor diferente do esperado",
+      desisti: "Desistência da compra",
+      defeito: "Veio com defeito",
+      avariado_no_transporte: "Chegou danificado",
+      produto_errado: "Produto errado",
+      faltando_peca: "Falta peça ou item",
+      diferente_do_anuncio: "Diferente do anúncio",
+      outro: "Outro motivo",
+    });
+  });
 });

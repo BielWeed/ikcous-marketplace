@@ -19,7 +19,6 @@ import {
   formatarReais,
   porqueMotivoIndisponivel,
   resolucoesPermitidas,
-  rotuloMotivo,
   rotuloResolucao,
   tipoPrevisto,
 } from "@/lib/devolucao";
@@ -28,6 +27,7 @@ import {
   podeRegistrarDevolucaoNaLoja,
   registroPodeTerAcontecido,
 } from "@/lib/devolucao-na-loja";
+import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { rotuloDaVariacaoGuardada } from "@/lib/rotulo-da-variacao";
 import { cn } from "@/lib/utils";
 import type { Order } from "@/types";
@@ -49,6 +49,22 @@ const tituloDaParte = "mb-2 text-sm font-semibold text-zinc-200";
 const chip =
   "flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-solid border-admin-border px-3 text-sm text-zinc-200 has-[:checked]:border-admin-gold has-[:checked]:bg-admin-gold/10 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40";
 
+// Quem preenche aqui é a lojista: os motivos ficam na voz da loja. Os valores
+// gravados são os mesmos, e a folha da cliente segue com `rotuloMotivo`.
+const MOTIVO_NA_VOZ_DA_LOJA = new Map<MotivoDevolucao, string>([
+  ["tamanho_pequeno", "Ficou pequeno"],
+  ["tamanho_grande", "Ficou grande"],
+  ["nao_gostei", "Não agradou"],
+  ["cor_diferente", "Cor diferente do esperado"],
+  ["desisti", "Desistência da compra"],
+  ["defeito", "Veio com defeito"],
+  ["avariado_no_transporte", "Chegou danificado"],
+  ["produto_errado", "Produto errado"],
+  ["faltando_peca", "Falta peça ou item"],
+  ["diferente_do_anuncio", "Diferente do anúncio"],
+  ["outro", "Outro motivo"],
+]);
+
 interface Props {
   readonly order: Order;
   /** Devoluções já lidas pela ficha (`devolucoes_do_pedido`). */
@@ -63,18 +79,29 @@ interface Props {
 
 /** O botão e a folha. O pai monta com `key={order.id}`. */
 export function RegistrarDevolucaoNaLoja(props: Props) {
-  const { order, devolucoes, isOffline = false } = props;
+  const { order, devolucoes, isOffline = false, active = true } = props;
   const [aberta, setAberta] = useState(false);
-  if (
-    !podeRegistrarDevolucaoNaLoja({
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      paymentMethod: order.paymentMethod,
-      gatewayPaymentId: order.gatewayPaymentId,
-    })
-  ) {
-    return null;
-  }
+  // O estado `enviando` só vale no próximo render: dois toques rápidos
+  // passariam os dois. O ref fecha a porta no mesmo instante.
+  const emVoo = useRef(false);
+  const pode = podeRegistrarDevolucaoNaLoja({
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    paymentMethod: order.paymentMethod,
+    gatewayPaymentId: order.gatewayPaymentId,
+  });
+  // Voltar do celular fecha a folha; com o envio no ar ela fica. O hook mora
+  // aqui, em quem continua montado: só assim fechar pelo botão devolve a
+  // entrada do histórico (a folha desmontada não devolveria).
+  useVoltarFechaAFolha(
+    active && aberta && pode,
+    () => {
+      if (emVoo.current) return false;
+      setAberta(false);
+    },
+    true,
+  );
+  if (!pode) return null;
   // Com uma devolução em andamento o banco recusa outra: o card dela já está na
   // ficha. A folha aberta fica (é ela que mostra o "registrada").
   const emAndamento = devolucoes.some((d) => ehStatusAberto(d.status));
@@ -96,7 +123,11 @@ export function RegistrarDevolucaoNaLoja(props: Props) {
         </button>
       )}
       {aberta && (
-        <RegistrarDevolucaoSheet {...props} aoFechar={() => setAberta(false)} />
+        <RegistrarDevolucaoSheet
+          {...props}
+          emVoo={emVoo}
+          aoFechar={() => setAberta(false)}
+        />
       )}
     </>
   );
@@ -109,8 +140,13 @@ function RegistrarDevolucaoSheet({
   isOffline = false,
   active = true,
   variacoes,
+  emVoo,
   aoFechar,
-}: Props & { readonly aoFechar: () => void }) {
+}: Props & {
+  /** Envio no ar: mora em quem continua montado, junto do Voltar. */
+  readonly emVoo: { current: boolean };
+  readonly aoFechar: () => void;
+}) {
   const { conferirPedido, registrar } = useRegistrarDevolucaoNaLoja();
   const [pedidoNoBanco, setPedidoNoBanco] =
     useState<ElegibilidadeDevolucao | null>(null);
@@ -128,9 +164,6 @@ function RegistrarDevolucaoSheet({
   const [registrada, setRegistrada] = useState<ResultadoSolicitacao | null>(
     null,
   );
-  // O estado `enviando` só vale no próximo render: dois toques rápidos
-  // passariam os dois. O ref fecha a porta no mesmo instante.
-  const emVoo = useRef(false);
 
   const conferir = useCallback(async () => {
     setFalhaNaConferencia(null);
@@ -158,15 +191,6 @@ function RegistrarDevolucaoSheet({
   function fechar(): void {
     if (!emVoo.current) aoFechar();
   }
-  // Voltar do celular fecha a folha; com o envio no ar ela fica.
-  useVoltarFechaAFolha(
-    active,
-    () => {
-      if (emVoo.current) return false;
-      aoFechar();
-    },
-    true,
-  );
 
   const janelas = pedidoNoBanco?.janelas;
   const politica = pedidoNoBanco?.politica;
@@ -187,8 +211,14 @@ function RegistrarDevolucaoSheet({
       : [];
   });
   const formulario = !registrada && pedidoNoBanco?.pode === true;
+  // "Outro" sem explicação gravaria a devolução sem dizer o porquê.
+  const faltaDetalhe = motivo === "outro" && !nomeTemConteudoVisivel(detalhe);
   const pronto =
-    formulario && marcados.length > 0 && tipo !== null && escolhida !== null;
+    formulario &&
+    marcados.length > 0 &&
+    tipo !== null &&
+    escolhida !== null &&
+    !faltaDetalhe;
 
   async function confirmar(): Promise<void> {
     if (!pronto || !motivo || !escolhida || emVoo.current) return;
@@ -407,7 +437,7 @@ function RegistrarDevolucaoSheet({
                     disabled={!janelas || !tipoPrevisto(m, janelas)}
                     onChange={() => setMotivo(m)}
                   />
-                  {rotuloMotivo(m)}
+                  {MOTIVO_NA_VOZ_DA_LOJA.get(m) ?? m}
                 </label>
               ))}
             </div>
@@ -417,7 +447,9 @@ function RegistrarDevolucaoSheet({
               </p>
             ))}
             <label className="mt-3 block text-xs text-zinc-400">
-              Detalhe (se quiser)
+              {motivo === "outro"
+                ? "Detalhe (obrigatório)"
+                : "Detalhe (se quiser)"}
               <textarea
                 value={detalhe}
                 maxLength={1000}
@@ -426,6 +458,11 @@ function RegistrarDevolucaoSheet({
                 className="mt-1 block w-full rounded-xl border border-solid border-admin-border bg-zinc-900 p-3 text-base text-white"
               />
             </label>
+            {faltaDetalhe && (
+              <p className="mt-2 text-xs text-amber-300">
+                Escreva em poucas palavras por que a peça voltou.
+              </p>
+            )}
           </section>
 
           <section>
