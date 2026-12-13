@@ -1,4 +1,15 @@
 {
+  "1.5.318": {
+    "titulo": "Registrar devolução direto na ficha do pedido",
+    "novidades": [
+      "Pedido entregue e pago na mão, inclusive venda de balcão, ganhou o botão \"Registrar devolução\": você escolhe as peças e o motivo, e o estoque volta quando a devolução for concluída."
+    ],
+    "correcoes": [
+      "No balcão, ao começar uma venda nova, a peça que continua na frente da câmera é lida de novo.",
+      "Na loja que ainda não vendeu, o Início mostra primeiro o que há para preparar quando existe pedido esperando."
+    ],
+    "melhorias": []
+  },
   "1.5.317": {
     "titulo": "Desistências à vista e aviso de estoque",
     "novidades": [],
