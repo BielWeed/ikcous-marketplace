@@ -22,6 +22,8 @@ const { banco, rastreio, gravarNota, servidor } = vi.hoisted(() => ({
     linhas: [{ id: "A" }] as { id: string }[],
     releitura: (): Promise<unknown> =>
       Promise.resolve({ data: null, error: null }),
+    // Preenchida: a gravação fica sem resposta até o teste responder.
+    semResposta: null as null | ((resposta: unknown) => void) | "esperar",
   },
 }));
 const carimboDe = (nota: string) => `v-${nota}`;
@@ -78,6 +80,11 @@ vi.mock("@/lib/supabase", () => ({
           select: () => {
             if (tabela !== "marketplace_order_internal_notes") {
               rastreio(valores.tracking_code, filtros.get("tracking_code"));
+              if (servidor.semResposta) {
+                return new Promise((resolve) => {
+                  servidor.semResposta = resolve;
+                });
+              }
               return Promise.resolve({ data: servidor.linhas, error: null });
             }
             const id = filtros.get("order_id") as string;
@@ -87,6 +94,11 @@ vi.mock("@/lib/supabase", () => ({
               filtros.get("updated_at") === carimboDe(banco.get(id) ?? "");
             if (!bate) return Promise.resolve({ data: [], error: null });
             banco.set(id, valores.note as string);
+            if (servidor.semResposta) {
+              return new Promise((resolve) => {
+                servidor.semResposta = resolve;
+              });
+            }
             return Promise.resolve({
               data: [{ updated_at: carimboDe(valores.note as string) }],
               error: null,
@@ -113,6 +125,7 @@ vi.mock("@/components/admin/orders/DevolucaoDoPedidoAdminCard", () => ({
 }));
 
 import { OrderDetail } from "@/components/admin/orders/OrderDetail";
+import { PRAZO_DAS_ACOES_DO_PEDIDO_MS } from "@/lib/prazo-da-requisicao";
 import { toast } from "sonner";
 
 // @ts-expect-error flag interna do React, sem tipo público.
@@ -147,6 +160,7 @@ describe("ficha do pedido — o rascunho não salvo volta ao reabrir", () => {
     vi.clearAllMocks();
     limparCachesDeAdmin();
     servidor.linhas = [{ id: "A" }];
+    servidor.semResposta = null;
     servidor.releitura = () => Promise.resolve({ data: null, error: null });
     banco.clear();
     banco.set("A", "Interna de A");
@@ -371,4 +385,75 @@ describe("ficha do pedido — o rascunho não salvo volta ao reabrir", () => {
       expect(toast.info).not.toHaveBeenCalled();
     },
   );
+
+  // "Salvar" sem resposta: estoura o prazo, a ficha relê, e a resposta
+  // original se perde (erro de rede) depois de o banco ter gravado.
+  async function salvarSemResposta() {
+    servidor.semResposta = "esperar";
+    vi.useFakeTimers();
+    const salvar = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent === "Salvar",
+    );
+    await act(async () => salvar?.click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PRAZO_DAS_ACOES_DO_PEDIDO_MS);
+    });
+    vi.useRealTimers();
+    const responder = servidor.semResposta as unknown;
+    if (typeof responder !== "function") throw new Error("nada foi enviado");
+    await act(async () =>
+      responder({ data: null, error: new Error("rede caiu") }),
+    );
+    await assentar();
+  }
+
+  it("prazo estourado e o código relido é o enviado: o rascunho acaba e não volta depois de superado", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    servidor.releitura = () =>
+      Promise.resolve({
+        data: { tracking_code: "BR111111111BR" },
+        error: null,
+      });
+    await mostrar(pedido("A"));
+    await clicar("Editar Código");
+    digitar("#tracking-input", "BR111111111BR");
+    await salvarSemResposta();
+    await fechar();
+
+    await mostrar(pedido("A", "BR222222222BR"));
+
+    expect(campo("#tracking-input")).toBeNull();
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("prazo estourado e a anotação relida é a enviada: o rascunho acaba e não volta depois de superado", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mostrar(pedido("A"));
+    await clicar("Editar notas");
+    digitar("#notes-textarea", "Já chegou");
+    await salvarSemResposta();
+    await fechar();
+
+    banco.set("A", "Superada em outro aparelho");
+    await mostrar(pedido("A"));
+
+    expect(campo("#notes-textarea")).toBeNull();
+    expect(hospedeiro.textContent).toContain("Superada em outro aparelho");
+  });
+
+  it("conflito em que a anotação salva já é a enviada: o rascunho acaba e não volta depois de superado", async () => {
+    await mostrar(pedido("A"));
+    await clicar("Editar notas");
+    digitar("#notes-textarea", "Já chegou");
+    // Um envio anterior, de resposta perdida, já tinha gravado este texto.
+    banco.set("A", "Já chegou");
+    await clicar("Salvar");
+    await fechar();
+
+    banco.set("A", "Superada em outro aparelho");
+    await mostrar(pedido("A"));
+
+    expect(campo("#notes-textarea")).toBeNull();
+    expect(hospedeiro.textContent).toContain("Superada em outro aparelho");
+  });
 });

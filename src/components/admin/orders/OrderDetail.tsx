@@ -2986,6 +2986,12 @@ export const OrderDetail = memo(function OrderDetail({
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoRastreioRef.current === salvamento;
+    const esquecerRascunhoGravado = () => {
+      const guardado = rascunhosDoRastreio.get(pedidoId)?.texto;
+      if (normalizarCodigoDeRastreio(guardado ?? "") === codigo) {
+        rascunhosDoRastreio.delete(pedidoId);
+      }
+    };
     try {
       setIsSavingTracking(true);
       // Código novo que já está em outro pedido: pergunta antes de gravar
@@ -3020,12 +3026,6 @@ export const OrderDetail = memo(function OrderDetail({
 
       // Gravou: o rascunho igual ao gravado acaba aqui, mesmo que a ficha já
       // tenha fechado.
-      const esquecerRascunhoGravado = () => {
-        const guardado = rascunhosDoRastreio.get(pedidoId)?.texto;
-        if (normalizarCodigoDeRastreio(guardado ?? "") === codigo) {
-          rascunhosDoRastreio.delete(pedidoId);
-        }
-      };
       if (data?.length) esquecerRascunhoGravado();
       // Só o salvamento vigente pode alterar a ficha.
       if (!vigente()) return;
@@ -3123,6 +3123,10 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
+            const gravado = data?.tracking_code ?? "";
+            if (data && normalizarCodigoDeRastreio(gravado) === codigo) {
+              esquecerRascunhoGravado();
+            }
             if (vigente() && data) {
               const salvo = data.tracking_code ?? "";
               setLocalTrackingCode(salvo);
@@ -3201,15 +3205,17 @@ export const OrderDetail = memo(function OrderDetail({
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoNotasRef.current === salvamento;
+    // O rascunho igual ao que já está gravado acaba, com a ficha onde estiver.
+    const esquecerRascunhoGravado = () => {
+      if (rascunhosDaNota.get(pedidoId)?.texto.trim() === note) {
+        rascunhosDaNota.delete(pedidoId);
+      }
+    };
     try {
       setIsSavingNotes(true);
       const gravar = async () => {
         const gravada = await gravarNotaInterna(pedidoId, note);
-        // Vale mesmo com a ficha já fechada.
-        const guardado = rascunhosDaNota.get(pedidoId)?.texto.trim();
-        if (!gravada.error && !gravada.conflito && guardado === note) {
-          rascunhosDaNota.delete(pedidoId);
-        }
+        if (!gravada.error && !gravada.conflito) esquecerRascunhoGravado();
         return gravada;
       };
       const fila = filaNotas;
@@ -3261,6 +3267,7 @@ export const OrderDetail = memo(function OrderDetail({
             PRAZO_DAS_ACOES_DO_PEDIDO_MS,
             () => erroDeConsultaSemResposta(),
           );
+          if (atual.note === note) esquecerRascunhoGravado();
           if (vigente()) {
             versoesDasNotas.set(pedidoId, atual.updatedAt);
             setLocalNotes(atual.note);
@@ -3293,6 +3300,7 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
+            if (gravada.note === note) esquecerRascunhoGravado();
             if (vigente()) {
               setLocalNotes(gravada.note);
               if (gravada.note === note) {
