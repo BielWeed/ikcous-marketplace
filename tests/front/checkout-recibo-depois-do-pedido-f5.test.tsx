@@ -437,7 +437,7 @@ describe("CheckoutView — F5 depois do pedido diz 'Seu pedido já foi feito'", 
       await chegarNoPixAguardando();
       await pixMuda("pago_apos_expirar");
 
-      expect(textoDaTela()).toContain("prazo de reserva venceu");
+      expect(textoDaTela()).toContain("tinha sido cancelado ou expirado");
       expect(sessionStorage.getItem(CHAVE_DO_RECIBO)).toBeNull();
       expect(lerReciboDoCheckout("user-1")).toBeNull();
     });

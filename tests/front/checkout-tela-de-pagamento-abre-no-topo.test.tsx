@@ -433,7 +433,7 @@ describe("CheckoutView — a tela de pagamento abre no topo, não no scrollTop d
   it.each([
     ["recusado", "Este pagamento não foi concluído"],
     ["estornado", "Este pagamento não foi concluído"],
-    ["pago_apos_expirar", "prazo de reserva venceu"],
+    ["pago_apos_expirar", "tinha sido cancelado ou expirado"],
   ])(
     "do Pix para o estado final '%s' (realtime), a tela nova abre no topo",
     async (statusDoPedido, textoDaTelaNova) => {

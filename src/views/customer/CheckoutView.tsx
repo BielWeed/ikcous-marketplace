@@ -11753,7 +11753,7 @@ function PagamentoForaDoPrazoView({
     if (phone.length === 11 || phone.length === 10) {
       phone = `55${phone}`;
     }
-    const mensagem = `Olá! Paguei o pedido #${numeroDoPedido(orderId)}, mas o prazo de reserva venceu. Podem me ajudar?`;
+    const mensagem = `Olá! Paguei o pedido #${numeroDoPedido(orderId)}, mas o pedido tinha sido cancelado ou expirado. Podem me ajudar?`;
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     // Achado 2, rodada 5 (addendum): sem "noopener", a aba nova do wa.me
     // ganha `window.opener` apontando para esta tela — o destino (nem
@@ -11790,7 +11790,7 @@ function PagamentoForaDoPrazoView({
         />
         <div className="mx-auto max-w-[300px]">
           <p className="text-sm font-medium leading-relaxed text-zinc-500">
-            Recebemos seu pagamento, mas o prazo de reserva venceu, por isso o
+            Recebemos seu pagamento, mas o pedido tinha sido cancelado ou expirado, por isso o
             pedido não vai seguir. A loja vai entrar em contato para devolver o
             valor. Se ainda quiser a peça, pode fazer um pedido novo sem
             esperar: este valor volta para você do mesmo jeito.

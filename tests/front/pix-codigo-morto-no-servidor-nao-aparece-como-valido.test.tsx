@@ -102,7 +102,7 @@ describe("PagamentoOnline (PIX) — pedido morto no servidor", () => {
     expect(hospedeiro.querySelector("textarea")).toBeNull();
     expect(texto()).toContain(AVISO);
     // O texto da tela de "pago fora do prazo" é outra coisa.
-    expect(texto()).not.toContain("prazo de reserva venceu");
+    expect(texto()).not.toContain("tinha sido cancelado ou expirado");
   });
 
   it("o servidor grava o pedido como morto DEPOIS do QR aparecer: a tela troca na hora, sem nova chamada à edge", async () => {
