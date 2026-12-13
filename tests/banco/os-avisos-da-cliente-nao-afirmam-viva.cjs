@@ -802,6 +802,10 @@ prova(
   await P.conectar();
   await P.conexao().query("GRANT USAGE ON SCHEMA auth TO authenticated, anon");
   try {
+    // A 20261715000000 sucede o devolucao__avisar_reembolso que esta prova mede: no clone, ela (e a 1716, antes) sai pelo rollback-manual.
+    await require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs").desfazerADevolucaoSemDonoNaTransacao(
+      P.conexao(),
+    );
     await P.executar(
       "Prova viva: os avisos da cliente não afirmam o que não se sabe (20261692000000)",
     );

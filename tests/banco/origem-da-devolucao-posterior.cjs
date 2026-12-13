@@ -10,6 +10,11 @@ const ORIGEM_DA_DEVOLUCAO = Object.freeze({
 });
 
 async function desfazerOrigemDaDevolucaoNaTransacao(cliente) {
+  // A 20261715/1716 acrescentam devolucoes.origem (e o pré-voo da 1404, reaplicada por quem chama, recusa coluna que não conhece)
+  // e sucedem os avisos e a solicitar_devolucao: saem antes, pelo rollback-manual de cada uma.
+  await require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs").desfazerADevolucaoSemDonoNaTransacao(
+    cliente,
+  );
   // A 1686 sucede registrar_estorno_manual, que o rollback da 1675 confere: sai antes.
   await require("./a-devolucao-por-fora-avisa-a-cliente-posterior.cjs").desfazerAvisoDaDevolucaoPorForaNaTransacao(
     cliente,

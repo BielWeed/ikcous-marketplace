@@ -554,6 +554,10 @@ on:
           - 265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente
           - 266a-conferir-a-desistencia-continua-visivel-aplicado
           - 266b-antes-a-desistencia-continua-visivel-ausente
+          - 267a-conferir-a-devolucao-aguenta-nao-ter-dono-aplicado
+          - 267b-antes-a-devolucao-aguenta-nao-ter-dono-base-vigente
+          - 268a-conferir-a-loja-registra-a-devolucao-aplicado
+          - 268b-antes-a-loja-registra-a-devolucao-base-vigente
           - backups
       projeto:
         description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"

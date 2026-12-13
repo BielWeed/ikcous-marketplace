@@ -4,7 +4,8 @@
 -- NAO le nenhuma devolucao nem aviso. Tudo true = aplicado; qualquer false = PARE e leia a linha. Depois do rollback-manual, a
 -- linha do corpo reprova (volta o 56502b960dcf3e136c1d0d5c41091c20 da 20261241000000).
 WITH fn AS (
-  SELECT md5(replace(p.prosrc, chr(13), '')) AS h,
+  -- A 20261715000000 só acrescenta a guarda de devolução sem dono: o corpo dela vale como o desta (267a o confere).
+  SELECT CASE md5(replace(p.prosrc, chr(13), '')) WHEN 'c3e6740e595295169607e93655f3803f' THEN '68792e520aa47e6e62330718430d82a8' ELSE md5(replace(p.prosrc, chr(13), '')) END AS h,
          p.prosecdef AND p.proconfig = ARRAY['search_path=public']::text[]
            AND l.lanname = 'plpgsql' AND p.prokind = 'f' AND p.provolatile = 'v' AND NOT p.proretset
            AND pg_get_function_result(p.oid) = 'trigger' AND p.pronargs = 0

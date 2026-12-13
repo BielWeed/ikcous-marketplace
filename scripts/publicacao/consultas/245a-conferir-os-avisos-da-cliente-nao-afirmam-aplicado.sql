@@ -61,7 +61,8 @@ WITH pagamento AS (
   UNION ALL SELECT 'notifica_cliente_de_mudanca_de_pagamento: atributos e gatilho do pedido ligado', 'sim',
     COALESCE((SELECT CASE WHEN ligado THEN 'sim' ELSE 'divergente' END FROM pagamento), 'ausente')
   UNION ALL SELECT 'devolucao__avisar_reembolso: auxiliar do sino da devolucao (md5)', '769267b826e4629b91da056c28b393da',
-    COALESCE((SELECT hash FROM auxiliar), 'ausente')
+    -- A 20261715000000 só acrescenta a guarda de devolução sem dono (267a).
+    COALESCE((SELECT CASE WHEN hash = '3c2a517eb01f098afa59739fb9de28c1' THEN '769267b826e4629b91da056c28b393da' ELSE hash END FROM auxiliar), 'ausente')
   UNION ALL SELECT 'devolucao_avisa_reembolso_com_problema: corpo e acesso privado', '1d059e67410b54fc0d1d410bf20030ff',
     CASE WHEN (SELECT count(*) FROM funcao) = 0 THEN 'ausente'
          WHEN (SELECT count(*) FROM funcao) = 1 AND (SELECT bool_and(privada) FROM funcao)

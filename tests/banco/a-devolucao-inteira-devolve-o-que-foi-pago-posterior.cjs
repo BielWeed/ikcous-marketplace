@@ -14,7 +14,13 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  desfazerALojaRegistraADevolucaoNaTransacao,
+  reaplicarALojaRegistraADevolucaoNaTransacao,
+} = require("./a-loja-registra-a-devolucao-posterior.cjs");
 
+// A 20261716000000 sucede esta (moveu o corpo): quem a desfez aqui é reaplicado por `reaplicar…` no mesmo cliente.
+const DESFEZ_A_LOJA = new WeakSet();
 const NOME = "20261698000000_a_devolucao_inteira_devolve_o_que_foi_pago.sql";
 const ASSINATURA =
   "public.solicitar_devolucao(uuid,jsonb,text,text,text,text,text[])";
@@ -38,6 +44,7 @@ const ler = (arquivo) =>
 /** Desfaz a 20261698000000 na transação aberta, se o corpo dela está no ar; repetir é no-op. Devolve true se desfez. */
 async function desfazerADevolucaoInteiraDevolveOPagoNaTransacao(c) {
   const [hashVigente, hashDesta] = CORPOS;
+  if (await desfazerALojaRegistraADevolucaoNaTransacao(c)) DESFEZ_A_LOJA.add(c);
   if ((await c.query(hashVivo, [ASSINATURA])).rows[0]?.h !== hashDesta)
     return false;
   await c.query(ler(`rollback-manual-${NOME}`));
@@ -57,6 +64,8 @@ async function reaplicarADevolucaoInteiraDevolveOPagoNaTransacao(c) {
     throw new Error(
       `${NOME}: reaplicar nao deixou ${ASSINATURA} no corpo dela (${CORPOS[1]}); vivo ${h}`,
     );
+  if (DESFEZ_A_LOJA.delete(c))
+    await reaplicarALojaRegistraADevolucaoNaTransacao(c);
 }
 
 module.exports = {

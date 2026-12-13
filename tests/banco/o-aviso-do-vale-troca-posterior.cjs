@@ -11,6 +11,9 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  desfazerADevolucaoSemDonoNaTransacao,
+} = require("./a-devolucao-aguenta-nao-ter-dono-posterior.cjs");
 const AVISO_DO_VALE_TROCA = Object.freeze({
   nome: "20261645000000_o_aviso_do_vale_troca_diz_que_a_loja_combina.sql",
   // "No ar" = o corpo vivo é exatamente o que esta migration deixa.
@@ -19,6 +22,8 @@ const AVISO_DO_VALE_TROCA = Object.freeze({
 });
 /** Desfaz a 20261645000000 na transação aberta do cliente, se ela estiver no ar. Devolve true se desfez. */
 async function desfazerAvisoDoValeTrocaNaTransacao(c) {
+  // A 20261715000000 sucede o mesmo aviso (e a auxiliar do sino, que a 1225 define): sai antes, senão o corpo vivo não é o desta.
+  await desfazerADevolucaoSemDonoNaTransacao(c);
   if ((await c.query(AVISO_DO_VALE_TROCA.noAr)).rows[0]?.sim !== true)
     return false;
   await c.query(

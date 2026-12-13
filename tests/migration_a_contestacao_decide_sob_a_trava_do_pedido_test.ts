@@ -1065,6 +1065,10 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/desfazer-recebimento-de-caixa-fechado-viva.cjs",
     // 20261714000000: desistencia sem conta continua visivel no painel (duas leituras; papeis, paginas, dedupe e rollback).
     "tests/banco/desistencia-visivel-no-painel-viva.cjs",
+    // 20261715000000: a devolucao sem dono nao grava aviso nenhum (usuario_id nulo seria campanha para toda cliente).
+    "tests/banco/a-devolucao-aguenta-nao-ter-dono-viva.cjs",
+    // 20261716000000: a loja registra a devolucao; o dinheiro da devolucao da cliente nao muda um centavo.
+    "tests/banco/a-loja-registra-a-devolucao-viva.cjs",
     // 20261244000000: a loja escolhe como entrega na cidade e em quantos dias (v23, v24 e upsert_store_config; matriz das duas compras, trigger, rollbacks nos dois degraus e mutantes; e o portao 47a/47b).
     "tests/banco/a-loja-escolhe-como-entrega-viva.cjs",
     "tests/banco/a-loja-escolhe-como-entrega-portao-viva.cjs",
