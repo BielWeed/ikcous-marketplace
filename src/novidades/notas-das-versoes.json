@@ -1,4 +1,14 @@
 {
+  "1.5.320": {
+    "titulo": "Letra grande do celular",
+    "novidades": [],
+    "correcoes": [
+      "Com a letra do celular aumentada, o botão de somar no carrinho, o preço da vitrine e o valor do Pix aparecem inteiros e dá para tocar.",
+      "Ao pedir uma devolução com a letra grande, o nome do item e o botão \"Continuar\" não saem mais da tela.",
+      "Depois de um registro de devolução desfeito pela loja, a devolução verdadeira volta a aparecer em destaque no pedido."
+    ],
+    "melhorias": []
+  },
   "1.5.319": {
     "titulo": "Desfazer devolução e avisos mais claros",
     "novidades": [
