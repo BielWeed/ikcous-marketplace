@@ -116,6 +116,8 @@ type Retrato = {
   loadingProducts: boolean;
   catalogoErro: boolean | undefined;
   fetchProducts: () => Promise<void>;
+  relerProduto: (id: string) => Promise<void>;
+  produtoReleituraErro: string | null | undefined;
 };
 
 const FALHA_DE_REDE = {
@@ -143,6 +145,8 @@ describe("StoreContext — rede falhando na consulta do catálogo", () => {
         loadingProducts,
         catalogoErro,
         fetchProducts,
+        relerProduto: resto.relerProduto,
+        produtoReleituraErro: resto.produtoReleituraErro,
       };
     });
     return null;
@@ -441,6 +445,22 @@ describe("StoreContext — rede falhando na consulta do catálogo", () => {
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       await avancar(10 * 60_000);
       expect(rede.consultas.length).toBe(1);
+    });
+
+    it("a releitura do catálogo que também falha não engole o aviso da ficha do produto", async () => {
+      await montar();
+      await avancar(26_000);
+      await avancar(20_000);
+      // a ficha abre e confere só este produto; o relógio do catálogo vence
+      // com essa conferência ainda pendurada
+      await act(async () => {
+        void retrato.atual?.relerProduto("velho");
+      });
+      await avancar(15_000);
+      expect(rede.consultas.length).toBe(3);
+      await avancar(15_000);
+
+      expect(retrato.atual?.produtoReleituraErro).toBe("velho");
     });
 
     it("desmontar cancela a releitura marcada", async () => {

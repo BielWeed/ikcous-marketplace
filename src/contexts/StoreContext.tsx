@@ -864,6 +864,8 @@ export function StoreProvider({
   // Última consulta MAIS NOVA que já terminou: diferente da de cima = há uma
   // em voo (a cópia do aparelho não liga `loadingProducts` para dizer isso).
   const consultaDoCatalogoEncerradaRef = useRef(0);
+  // Última consulta que trouxe o catálogo de verdade.
+  const consultaDoCatalogoComSucessoRef = useRef(0);
   // A releitura automática da cópia do aparelho já saiu? Um sucesso a devolve.
   const releituraDaCopiaFeitaRef = useRef(false);
   // Produtos que o TEMPO REAL tocou enquanto a consulta MAIS NOVA do catálogo
@@ -1720,6 +1722,7 @@ export function StoreProvider({
       // Resposta de verdade (lista vazia inclusive): a falha acabou.
       tentativasDoCatalogoRef.current = 0;
       releituraDaCopiaFeitaRef.current = false;
+      consultaDoCatalogoComSucessoRef.current = minhaConsulta;
       paginasJaLidasRef.current = null;
       if (timerDoCatalogoRef.current) {
         clearTimeout(timerDoCatalogoRef.current);
@@ -1945,7 +1948,9 @@ export function StoreProvider({
         if (
           !redeConfirmada &&
           montadoRef.current &&
-          consultaNaPartida === consultaDoCatalogoRef.current &&
+          // Só um catálogo MAIS NOVO que CHEGOU dispensa o aviso: a releitura
+          // automática que também falha não pode engolir esta falha.
+          consultaDoCatalogoComSucessoRef.current <= consultaNaPartida &&
           !tempoRealPassouNaFrente()
         ) {
           setProdutoReleituraErro(id);
