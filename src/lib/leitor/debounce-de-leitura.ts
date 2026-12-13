@@ -22,14 +22,11 @@ export const JANELA_DE_REPETICAO_MS = 1500;
  * disto; tirar a peça e trazer outra igual, sim. */
 export const JANELA_DE_SAIDA_DO_QUADRO_MS = 1000;
 
-/** Intervalo entre dois quadros analisados acima do qual a câmera estava sem
- * ler (o normal é ~150 ms). */
+/** O máximo que o intervalo entre dois quadros analisados conta como "olhando"
+ * (o normal é ~150 ms; o resto é câmera sem ler). Teto, e não um valor menor
+ * acima dele: o aparelho lento, em que todo intervalo passa daqui, continua
+ * percebendo que a peça saiu, sem degrau na fronteira. */
 const INTERVALO_MAXIMO_ENTRE_QUADROS_MS = 500;
-
-/** Quanto um intervalo sem leitura ainda conta: um quadro normal. Não é zero
- * para o aparelho lento, em que todo intervalo passa do máximo, continuar
- * percebendo (mais devagar) que a peça saiu. */
-const CREDITO_DE_UM_QUADRO_MS = 150;
 
 const MAXIMO_DE_CODIGOS_LEMBRADOS_PADRAO = 50;
 
@@ -82,11 +79,12 @@ export function criarDebounceDeLeitura(
     const agoraEm = agora();
     const intervalo = ultimoQuadroEm === null ? 0 : agoraEm - ultimoQuadroEm;
     ultimoQuadroEm = agoraEm;
-    if (intervalo <= INTERVALO_MAXIMO_ENTRE_QUADROS_MS) return;
+    const cego = intervalo - INTERVALO_MAXIMO_ENTRE_QUADROS_MS;
+    if (cego <= 0) return;
     // Empurra a "última vista" pelo trecho cego: o que já tinha passado sem
     // ver o código ANTES da parada continua valendo.
     for (const instantes of instantesPorCodigo.values()) {
-      instantes.vistoEm += intervalo - CREDITO_DE_UM_QUADRO_MS;
+      instantes.vistoEm += cego;
     }
   }
 

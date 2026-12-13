@@ -188,6 +188,19 @@ describe("câmera sem poder ler não conta como peça fora do quadro", () => {
     expect(aoLer).toHaveBeenCalledTimes(2);
   });
 
+  it("quadro a cada ~520 ms: segunda peça igual mostrada depois de 1,2 s soma", async () => {
+    // 404 ms decodificando + ~116 ms de espera entre um quadro e outro.
+    demoraDoQuadroMs = 404;
+    await camera(true);
+    await avancar(3000);
+    expect(aoLer).toHaveBeenCalledTimes(1);
+    naFrente = false;
+    await avancar(1200);
+    naFrente = true;
+    await avancar(1200);
+    expect(aoLer).toHaveBeenCalledTimes(2);
+  });
+
   it("aparelho lento (700 ms por quadro) ainda aceita a segunda peça depois de tirar a primeira", async () => {
     demoraDoQuadroMs = 700;
     await camera(true);
