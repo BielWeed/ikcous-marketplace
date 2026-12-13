@@ -142,7 +142,11 @@ export function CorpoDaFolhaDeOpcoes({
     <div
       id={id}
       className={cn(
+        // Letra grande: cabeçalho e rodapé crescem; o corpo inteiro rola em vez
+        // de esmagar as opções (com letra normal nada passa da folha). O corpo é
+        // medido em rem, como a barra do checkout.
         "flex min-h-0 flex-col gap-3 px-4 pb-[calc(12px+var(--folha-folga-segura))] pt-3 text-zinc-900",
+        "overflow-y-auto [container-type:inline-size]",
         "lg:flex-1 lg:w-full lg:overflow-hidden",
       )}
     >
@@ -229,7 +233,9 @@ export function CorpoDaFolhaDeOpcoes({
       <div
         data-testid="product-card-options-scroll"
         className={cn(
+          // Letra grande: a lista não encolhe (some a janelinha de rolagem).
           "min-h-0 overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200",
+          "[@container_(max-width:16.99rem)]:shrink-0",
           "lg:flex-1",
         )}
       >
@@ -416,8 +422,9 @@ export function CorpoDaFolhaDeOpcoes({
         )}
       </div>
 
-      <div className="shrink-0">
-        <div className="flex items-center gap-2.5">
+      {/* Preso ao fim do corpo: o CTA fica à vista mesmo quando o corpo rola. */}
+      <div className="sticky bottom-0 shrink-0 bg-white">
+        <div className="flex flex-wrap items-center gap-2.5">
           {!indisponivel && (
             <QuantitySelector
               quantity={quantidade}
@@ -434,7 +441,7 @@ export function CorpoDaFolhaDeOpcoes({
               cartStatus !== "idle" || indisponivel ? true : undefined
             }
             className={cn(
-              "flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-[14px] px-3 text-sm font-bold leading-4 text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900",
+              "flex h-12 min-w-[min(100%,8rem)] flex-1 items-center justify-center gap-2 rounded-[14px] px-3 text-sm font-bold leading-4 text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900",
               cartStatus === "success"
                 ? "bg-emerald-700"
                 : indisponivel

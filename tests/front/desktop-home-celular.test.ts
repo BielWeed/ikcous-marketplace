@@ -15,8 +15,10 @@ const BASE: Record<string, string> = {
   // ao segurar o dedo); saem as 2 classes do botão e nenhuma outra muda.
   "components/ui/custom/BannerCarousel.tsx":
     "1e79d998d2f81179ad172b8a3abef40f9e30e96d0284a2209a5a6546c5095555",
+  // 13/12/2026 (letra grande): os 2 literais do botão/esqueleto ganham
+  // "max-lg:h-auto max-lg:min-h-[80px]" (o nome sumia a 130%); nada mais muda.
   "components/ui/custom/CategoryFilter.tsx":
-    "25a050a3a02bcd2afb8844d4884ad77e4972641827f6ef16d013c036cc127080",
+    "8b1c25ea466c25d9885aac21f5d2fbd0093dc0af074bee636f31c60399bf940d",
   "components/ui/custom/InfoBlockCarousel.tsx":
     "dae8611c08bb6eca49261c4f70c59d91acb13fb38d2db976d9f787dae8862c7f",
   // 27/11/2026: o preço do cartão ganha 1 className novo, "whitespace-nowrap" no
@@ -59,7 +61,10 @@ const BASE: Record<string, string> = {
     // ("mb-2 text-xs text-zinc-600"); nenhuma classe antiga mudou.
     // 12/12/2026 (1.5.315): entrou só a faixa da cópia sem resposta da loja
     // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
-    "b46b6904209eddaf8ee35e1d86e72e558dc24ecce69df4822d786c6e91d2a03d",
+    // 13/12/2026 (letra grande): a faixa ganha "max-lg:h-auto
+    // max-lg:min-h-[88px]" e o botão Filtros "max-lg:h-auto
+    // max-lg:min-h-[80px]"; nenhuma outra classe mudou.
+    "950d0561c56c67c3f17906007a54aa9183445843142b3ef8be6f287d543abfcb",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {

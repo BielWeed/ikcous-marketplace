@@ -51,8 +51,10 @@ const COLUNA_CELULAR =
 // 17/11: entrou o sr-only do anúncio de Pix pronto.
 // r346: só mudaram as ações e o aviso de Pix encerrado. Os 43 literais fora
 // desse aviso, incluindo os do QR, continuam idênticos.
+// 13/12/2026 (letra grande): só o literal do valor do Pix muda (teto pela
+// largura no lugar de text-3xl; a 100% são os mesmos 30px/36px).
 const ASSINATURA_CELULAR_DO_PIX =
-  "12f9b7005b6fc0110146872050cd909688a5565b0a7f6fb7cfbe46818f36a4e4";
+  "4d9e41701b9911d897ffb2ff3fa49092b254ae66bd872b4c8bf4cc148d168a5d";
 // Os elementos da seção do Pix, na ordem do DOM (o QR vem DEPOIS do botão de
 // copiar e continua vindo; a ordem visual muda só por grade, no computador).
 // lote-752: o aviso de sessão vencida (div + painel + 2 botões) entrou logo

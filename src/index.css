@@ -399,23 +399,42 @@
   @container (max-width: 16.99rem) {
     .checkout-values {
       grid-template-columns: minmax(0, 1fr);
-      row-gap: 0.5rem;
+      row-gap: 0.25rem;
     }
 
     .checkout-values span:last-child {
       white-space: normal;
     }
 
+    /* Rótulo e Total na mesma linha e o valor com teto pela largura: a barra
+       fixa, empilhada, cobria "Editar" e "Trocar" em 320 px com letra em 200%. */
     .checkout-values > div:last-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      column-gap: 0.5rem;
       border-left-width: 0;
       border-top-width: 1px;
       padding-left: 0;
-      padding-top: 0.5rem;
+      padding-top: 0.25rem;
+    }
+
+    .checkout-values > div:last-child p:last-child {
+      font-size: min(1.5rem, 9vw);
+      line-height: min(2rem, 12vw);
     }
   }
 
+  /* A faixa de "calculando" acompanha o teto da linha do Total acima. */
+  .checkout-values [data-testid="checkout-total-calculando"] {
+    max-height: 12vw;
+  }
+
+  /* Altura mínima e letra com teto pela tela: a 100% são os mesmos 48px/16px;
+     com letra grande o rótulo cabe em uma linha e o botão não passa de 72px. */
   .checkout-finalizar {
-    @apply flex h-12 items-center justify-center gap-2 rounded-2xl px-3 text-base font-bold shadow-lg transition-all duration-300 active:scale-[0.98];
+    @apply flex min-h-[min(3rem,72px)] items-center justify-center gap-2 rounded-2xl px-3 text-[length:min(1rem,6vw)] font-bold leading-[1.5] shadow-lg transition-all duration-300 active:scale-[0.98];
   }
 
   .checkout-finalizar:not(:disabled) {

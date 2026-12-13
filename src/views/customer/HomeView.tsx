@@ -938,7 +938,7 @@ export const HomeView = React.memo(function HomeView({
           </p>
           <div
             data-testid="faixa-categorias-filtros"
-            className="flex h-[88px] items-start lg:w-fit lg:max-w-full"
+            className="flex h-[88px] items-start max-lg:h-auto max-lg:min-h-[88px] lg:w-fit lg:max-w-full"
           >
             <div
               data-home-categorias=""
@@ -987,7 +987,7 @@ export const HomeView = React.memo(function HomeView({
                     setShowSortMenu(false);
                   }
                 }}
-                className="flex h-[80px] w-[68px] flex-col items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                className="flex h-[80px] w-[68px] flex-col items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 max-lg:h-auto max-lg:min-h-[80px]"
                 data-home-botao-filtros=""
                 aria-expanded={showSortMenu}
                 aria-haspopup="listbox"

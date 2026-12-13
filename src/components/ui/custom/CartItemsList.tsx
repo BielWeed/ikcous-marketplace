@@ -222,7 +222,7 @@ const CartItemCard = memo(function CartItemCard({
       <div
         data-carrinho-peca="linha"
         className={cn(
-          "relative z-10 flex gap-3 rounded-[18px] border border-border bg-background p-3 transition-opacity",
+          "relative z-10 flex flex-wrap gap-3 rounded-[18px] border border-border bg-background p-3 transition-opacity",
           estaRemovendo && "opacity-50",
         )}
       >
@@ -254,7 +254,9 @@ const CartItemCard = memo(function CartItemCard({
 
         <div
           data-carrinho-peca="dados-item"
-          className="flex min-w-0 flex-1 flex-col"
+          // Letra grande: sem 6rem ao lado da foto, os dados (e a quantidade)
+          // descem para baixo dela em vez de sair do cartão.
+          className="flex min-w-[min(100%,6rem)] flex-1 flex-col"
         >
           <div
             data-carrinho-peca="nome-e-remover"

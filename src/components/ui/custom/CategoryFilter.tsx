@@ -16,6 +16,7 @@ interface CategoryFilterProps {
 }
 
 // Mesma altura de 80px nos estados vazio, carregando e pronto: o catálogo não salta.
+// No celular ela é mínima: com letra grande o bloco cresce, senão o nome sumia.
 // Com 68px cabem ~5 categorias e meia em 390px; a próxima cortada indica rolagem.
 const FAIXA =
   "scrollbar-hide flex w-full min-w-0 gap-0 overflow-x-auto overscroll-x-contain px-1 py-1";
@@ -68,7 +69,7 @@ export const CategoryFilter = memo(function CategoryFilter({
             <div
               key={i}
               data-testid="categoria-skeleton"
-              className="flex h-[80px] w-[68px] shrink-0 flex-col items-center"
+              className="flex h-[80px] w-[68px] shrink-0 flex-col items-center max-lg:h-auto max-lg:min-h-[80px]"
             >
               <div className="size-12 animate-pulse rounded-2xl bg-muted" />
               <div className="mt-1.5 h-4 w-14 animate-pulse rounded bg-muted" />
@@ -106,7 +107,7 @@ export const CategoryFilter = memo(function CategoryFilter({
               aria-label={`Selecionar categoria ${category.name}`}
               title={category.name}
               aria-pressed={isActive}
-              className="group flex h-[80px] w-[68px] shrink-0 flex-col items-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/50 dark:focus-visible:ring-white/70 lg:w-auto lg:min-w-[80px] lg:px-3"
+              className="group flex h-[80px] w-[68px] shrink-0 flex-col items-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/50 dark:focus-visible:ring-white/70 max-lg:h-auto max-lg:min-h-[80px] lg:w-auto lg:min-w-[80px] lg:px-3"
             >
               <span
                 className={`flex size-12 shrink-0 items-center justify-center rounded-2xl border transition-colors ${

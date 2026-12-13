@@ -33,7 +33,8 @@ export function QuantitySelector({
       : size === "sm"
         ? "w-7 h-7 relative before:absolute before:-inset-2 before:content-['']"
         : size === "pill"
-          ? "size-11 shrink-0"
+          ? // Teto pela tela: a pílula cabe no carrinho com a letra em 200%.
+            "size-[min(2.75rem,17vw)] shrink-0"
           : "w-8 h-8 xs:w-9 xs:h-9";
   const iconSize = size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5 xs:w-4 xs:h-4";
   const pillDisplaySize = quantity >= 100 ? "h-11 w-8" : "h-11 w-6";
@@ -73,7 +74,9 @@ export function QuantitySelector({
       aria-label={produto ? `Quantidade de ${produto}` : "Quantidade"}
       className={
         size === "folha"
-          ? "flex h-12 w-[116px] shrink-0 items-center rounded-[14px] bg-zinc-100"
+          ? // Largura = a dos próprios botões (116px com letra normal); fixa em px,
+            // o "+" saía da caixa com a letra grande.
+            "flex h-12 shrink-0 items-center rounded-[14px] bg-zinc-100"
           : size === "pill"
             ? "flex min-h-[52px] items-center rounded-full bg-muted p-1"
             : "flex items-center rounded-2xl border border-zinc-200/50 bg-zinc-100/50 p-1 backdrop-blur-sm"
