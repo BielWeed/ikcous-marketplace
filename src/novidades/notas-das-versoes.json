@@ -1,4 +1,13 @@
 {
+  "1.5.323": {
+    "titulo": "O que foi digitado volta, e dois toques não mexem no item errado",
+    "novidades": [],
+    "correcoes": [
+      "A anotação e o código de rastreio digitados e não salvos voltam quando o pedido é aberto de novo.",
+      "Dois toques no mesmo lugar não excluem mais uma avaliação, não aprovam a avaliação seguinte nem pausam o produto que subiu na lista."
+    ],
+    "melhorias": []
+  },
   "1.5.322": {
     "titulo": "Pendências à vista e nada confirmado sem querer",
     "novidades": [],
