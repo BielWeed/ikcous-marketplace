@@ -100,17 +100,17 @@ describe("Recibo do balcão — anular depois do dia da venda", () => {
     return hospedeiro.querySelector('[role="alert"]')?.textContent ?? "";
   }
 
-  it("venda sem cliente: não manda registrar devolução; diz que o app não abre devolução para ela", async () => {
+  it("venda sem cliente: a frase do banco sai e entra o caminho do botão da ficha", async () => {
     const alerta = await anularComRecusaDoDia(recibo());
 
     expect(alerta).toContain("Só dá para anular no mesmo dia da venda.");
     expect(alerta).not.toMatch(/registre uma devolu/i);
     expect(alerta).toContain(
-      "Esta venda não está na conta de nenhum cliente: o app não abre devolução para ela.",
+      'Depois disso, use "Registrar devolução" na ficha do pedido, dentro do prazo da loja.',
     );
   });
 
-  it("venda de cliente com conta: diz que troca e reparo são pedidos pelo cliente, no app", async () => {
+  it("venda de cliente com conta: aponta o botão da ficha e diz que o cliente também pode pedir no app", async () => {
     const alerta = await anularComRecusaDoDia(
       recibo({
         cliente: {
@@ -124,7 +124,7 @@ describe("Recibo do balcão — anular depois do dia da venda", () => {
 
     expect(alerta).not.toMatch(/registre uma devolu/i);
     expect(alerta).toContain(
-      "a troca ou o reparo de defeito só podem ser pedidos pelo cliente, no app",
+      "na ficha do pedido (o cliente também pode pedir pelo app)",
     );
   });
 
@@ -136,6 +136,7 @@ describe("Recibo do balcão — anular depois do dia da venda", () => {
     );
 
     expect(alerta).not.toMatch(/registre uma devolu/i);
-    expect(alerta).toContain("nenhum cliente");
+    expect(alerta).toContain('use "Registrar devolução" na ficha do pedido');
+    expect(alerta).not.toContain("pelo app");
   });
 });

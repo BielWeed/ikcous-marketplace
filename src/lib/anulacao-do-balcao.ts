@@ -128,20 +128,16 @@ const FRASE_GENERICA = "Não consegui anular agora. Tente de novo.";
 // F7 do painel simples — venda do balcão não se CANCELA (nasce entregue, e
 // "Cancelar pedido" não existe para entregue): o caminho é ANULAR, e só no
 // mesmo dia. A 1ª frase é a da recusa do banco (migration 20261204000000,
-// `anular_venda_presencial`); a 2ª da recusa ("registre uma devolução") NÃO
-// vale aqui: o lojista não abre devolução de balcão no painel
-// (`solicitar_devolucao` exige o cliente logado, `user_id = auth.uid()`).
-// No balcão não há arrependimento (ele exige canal 'online'): sobra troca ou
-// vício, pedidos pelo cliente — e só se a venda nasceu na conta dele
-// (`registrar_venda_presencial(p_cliente_user_id)`; não há vínculo depois).
-// A ficha do pedido e o recibo da tela Vender dizem a MESMA coisa: a frase
-// mora aqui, num lugar só.
+// `anular_venda_presencial`). Depois do dia, quem registra a troca ou o defeito
+// é a lojista, pelo botão "Registrar devolução" da ficha (migration
+// 20261716000000); com conta, o cliente também pode pedir no app. A ficha do
+// pedido e o recibo da tela Vender dizem a MESMA coisa: a frase mora aqui.
 export const FRASE_ANULAR_SO_NO_MESMO_DIA =
   "Só dá para anular no mesmo dia da venda.";
 export const DEPOIS_DO_DIA_COM_CLIENTE =
-  "Depois disso, a troca ou o reparo de defeito só podem ser pedidos pelo cliente, no app, dentro do prazo da loja.";
+  'Depois disso, use "Registrar devolução" na ficha do pedido (o cliente também pode pedir pelo app), dentro do prazo da loja.';
 export const DEPOIS_DO_DIA_SEM_CLIENTE =
-  "Esta venda não está na conta de nenhum cliente: o app não abre devolução para ela.";
+  'Depois disso, use "Registrar devolução" na ficha do pedido, dentro do prazo da loja.';
 
 /** O pedido de "registre uma devolução" que o banco acrescenta às recusas do
  * dia ("Para outro dia, registre uma devolução.") e do recebimento refeito
@@ -150,9 +146,9 @@ const PEDIDO_DE_DEVOLUCAO =
   /\s*(?:Para outro dia, )?registre uma devolu(?:ç|c)(?:ã|a)o\.?/i;
 
 /**
- * Tira da frase do banco o "registre uma devolução", que a lojista não tem
- * como fazer. Na recusa do dia, no lugar dele entra o que de fato resta (a
- * mesma frase da ficha do pedido); nas demais, só some o pedido impossível.
+ * Tira da frase do banco o "registre uma devolução". Na recusa do dia, no lugar
+ * dele entra o caminho com o nome do botão da ficha (a mesma frase de lá); nas
+ * demais, só some o pedido.
  */
 function semPedidoDeDevolucao(frase: string, clienteComConta: boolean): string {
   if (!PEDIDO_DE_DEVOLUCAO.test(frase)) return frase;

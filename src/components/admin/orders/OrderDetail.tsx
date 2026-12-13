@@ -6,6 +6,7 @@ import {
 } from "@/components/admin/orders/ConfirmarRecebimento";
 import { DesfazerRecebimento } from "@/components/admin/orders/DesfazerRecebimento";
 import { EnviarAoMototaxi } from "@/components/admin/orders/EnviarAoMototaxi";
+import { RegistrarDevolucaoNaLoja } from "@/components/admin/orders/RegistrarDevolucaoSheet";
 import {
   AVISO_DE_RESERVA_AO_AVANCAR_PIX,
   aguardaPixOnline,
@@ -3496,6 +3497,16 @@ export const OrderDetail = memo(function OrderDetail({
             onAbrirDevolucoes={onAbrirDevolucoes}
           />
         )}
+        {/* A lojista registra a devolução do que foi pago na mão. */}
+        <RegistrarDevolucaoNaLoja
+          key={`registrar-devolucao-${order.id}`}
+          order={order}
+          devolucoes={leituraDeDevolucoes.devolucoes}
+          recarregarDevolucoes={leituraDeDevolucoes.recarregar}
+          isOffline={isOffline}
+          active={active}
+          variacoes={variacoesEmDia}
+        />
         {/* T6 do plano de estorno pelo app (08/09/2026): só cobrança
             pelo site passa pelo Mercado Pago — dinheiro/cartão na
             entrega não tem estorno pelo app, e a tela nem oferece. Na

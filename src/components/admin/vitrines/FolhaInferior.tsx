@@ -32,6 +32,7 @@ export function FolhaInferior({
   aberta = true,
   children,
   rodape,
+  sobretitulo = "Vitrine da loja",
 }: {
   readonly titulo: string;
   readonly descricao: ReactNode;
@@ -45,6 +46,9 @@ export function FolhaInferior({
   readonly aberta?: boolean;
   readonly children: ReactNode;
   readonly rodape: ReactNode;
+  /** Linha pequena acima do título (escondida no celular pelo CSS das telas de
+   * vitrine). `null` em quem não carrega esse CSS: sem a linha. */
+  readonly sobretitulo?: string | null;
 }) {
   // O teclado do celular se SOBREPÕE à página (não a redimensiona): a folha sobe
   // acima dele e cabe na área visível, para o botão principal do rodapé (Criar,
@@ -116,9 +120,11 @@ export function FolhaInferior({
           />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p data-ajuste-so-desktop="" data-ajuste-vitrine-sobretitulo="">
-                Vitrine da loja
-              </p>
+              {sobretitulo && (
+                <p data-ajuste-so-desktop="" data-ajuste-vitrine-sobretitulo="">
+                  {sobretitulo}
+                </p>
+              )}
               <SheetTitle className="text-lg font-extrabold tracking-tight text-white">
                 {titulo}
               </SheetTitle>

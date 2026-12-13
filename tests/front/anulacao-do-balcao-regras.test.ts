@@ -146,10 +146,10 @@ describe("mensagemDaFalhaDaAnulacao — português do lojista, sem código nem j
       "Só dá para anular no mesmo dia da venda. Para outro dia, registre uma devolução.";
     const erro = { code: "22023", message: frase };
     expect(mensagemDaFalhaDaAnulacao(erro)).toBe(
-      "Só dá para anular no mesmo dia da venda. Esta venda não está na conta de nenhum cliente: o app não abre devolução para ela.",
+      'Só dá para anular no mesmo dia da venda. Depois disso, use "Registrar devolução" na ficha do pedido, dentro do prazo da loja.',
     );
     expect(mensagemDaFalhaDaAnulacao(erro, true)).toBe(
-      "Só dá para anular no mesmo dia da venda. Depois disso, a troca ou o reparo de defeito só podem ser pedidos pelo cliente, no app, dentro do prazo da loja.",
+      'Só dá para anular no mesmo dia da venda. Depois disso, use "Registrar devolução" na ficha do pedido (o cliente também pode pedir pelo app), dentro do prazo da loja.',
     );
   });
 

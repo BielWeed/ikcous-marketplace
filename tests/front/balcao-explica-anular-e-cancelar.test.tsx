@@ -41,11 +41,11 @@ const FRASE_DO_DIA = "Só dá para anular no mesmo dia da venda.";
 // balcão não há arrependimento (solicitar_devolucao exige canal 'online'),
 // só troca/vício, e quem pede é o cliente logado.
 const COM_CLIENTE =
-  "Depois disso, a troca ou o reparo de defeito só podem ser pedidos pelo cliente, no app, dentro do prazo da loja.";
+  'Depois disso, use "Registrar devolução" na ficha do pedido (o cliente também pode pedir pelo app), dentro do prazo da loja.';
 // Sem cliente vinculado: não há vínculo posterior, a venda nunca será de
 // ninguém — mandar "pedir ao cliente" seria falso.
 const SEM_CLIENTE =
-  "Esta venda não está na conta de nenhum cliente: o app não abre devolução para ela.";
+  'Depois disso, use "Registrar devolução" na ficha do pedido, dentro do prazo da loja.';
 const LINHA_DE_HOJE = "Venda do balcão não se cancela";
 
 function pedido(parcial: Partial<Order> = {}): Order {
@@ -200,7 +200,7 @@ describe("ficha do balcão — explica Anular × Cancelar", () => {
     expect(hospedeiro.textContent).not.toContain(LINHA_DE_HOJE);
   });
 
-  it("(b) balcão de ontem COM cliente vinculado: a frase literal da migration, troca/reparo pelo cliente no app, e nenhum botão", async () => {
+  it("(b) balcão de ontem COM cliente vinculado: a frase literal da migration, o botão Registrar devolução (ou o cliente no app), e nenhum botão de anular", async () => {
     await renderizar(pedido({ ...DE_ONTEM, userId: "cliente-1" }));
     const texto = blocoDoDinheiro().textContent ?? "";
     expect(texto).toContain(`${FRASE_DO_DIA} ${COM_CLIENTE}`);
@@ -210,7 +210,7 @@ describe("ficha do balcão — explica Anular × Cancelar", () => {
     expect(botao(hospedeiro, "Anular venda")).toBeUndefined();
   });
 
-  it("(b2) balcão de ontem SEM cliente vinculado: a frase literal e que o app não abre devolução para ela", async () => {
+  it("(b2) balcão de ontem SEM cliente vinculado: a frase literal e o botão Registrar devolução", async () => {
     for (const userId of [undefined, null] as const) {
       await renderizar(
         // `null` também chega do banco (user_id NULL), apesar do tipo
