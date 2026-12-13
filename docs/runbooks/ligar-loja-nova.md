@@ -162,6 +162,7 @@ lugar nenhum além da própria loja.
 | 16 | Agente | `ligar-email`: liga o gancho de e-mail e sobe o limite de e-mails | comando pronto; depende do 8 e da Parte B |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê), mas **hoje nunca diz "pronta"** (veja o passo 17) |
 | 18 | Dono | Ligar a loja nova no app de gestão ("Lojas"): hoje é **manual** | **sem comando e sem alarme**: se for esquecido, nada acusa (veja o passo 18) |
+| 19 | Dono | Ligar a pausa de vendas | **AGUARDA OK DO DONO**; sem comando (veja o passo 19) |
 
 **A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
 `ficha` → `dominio` → `segredos` → `login` → `marca` (à mão, desde 08/12) → caderneta (`cadastro-da-loja.mjs`: a loja nasce
@@ -224,6 +225,7 @@ Só siga com o passo anterior em SIM.
 | 20 | Lojista | Parte B: Gmail e Mercado Pago |
 | 21 | Agente | [`ligar-email`: ligar o gancho de e-mail](#passo-16--ligar-o-gancho-de-e-mail-e-subir-o-limite--ligar-email) |
 | 22 | Agente e dono | **[Conferir à mão](#conferência-à-mão-passo-22)** |
+| 23 | Dono | [Ligar a pausa de vendas](#passo-19--ligar-a-pausa-de-vendas--aguarda-ok-do-dono): **AGUARDA OK DO DONO** |
 
 ### A marca (passo 8)
 
@@ -352,8 +354,7 @@ Vem depois do PR do cadastro: o workflow só aceita loja que está no `lojas.jso
 
 3. **Deu certo:** a execução fica verde e termina com `VEREDITO-INSTALAR-CHAVE projeto=<slug> ...
    definida=true substituiu=false`. `ja existe chave nesta loja`: nada mudou (ver
-   [assinatura-da-loja.md](assinatura-da-loja.md#como-o-hash-da-chave-entra-no-banco-de-cada-loja);
-   aquele roteiro ainda cita só a IKCOUS e a Savy).
+   [assinatura-da-loja.md](assinatura-da-loja.md#como-o-hash-da-chave-entra-no-banco-de-cada-loja)).
 4. O primeiro envio do app de gestão é simulado: confira a prévia e aprove ("Está certo, ativar
    envio").
 
@@ -1395,6 +1396,28 @@ verificado aqui.
 > ⚠ NÃO VERIFICADO: o nome exato do botão não está escrito em lugar nenhum deste repositório (o
 > pedido interno falava em "Lojas > Ligar nova loja"). Só a área "Lojas" está citada, em
 > `assinatura-da-loja.md`. Confira o nome na tela do app de gestão antes de mandar alguém clicar.
+
+### Passo 19 — ligar a pausa de vendas — AGUARDA OK DO DONO
+
+**Não ligue sem o OK do dono.** Ligar é mudar dado no banco da loja em produção e passa a recusar
+pedido de cliente. Nenhum comando nem ferramenta deste repositório faz isso, e a loja nasce com a
+pausa **desligada**: sem este passo, a loja suspensa ou cancelada continua vendendo.
+
+- **A peça:** `pausa_de_vendas.vale_pela_assinatura = true`, na linha `id = 1` do banco da loja. A
+  tabela vem da `20261600000000` e nasce vazia; só o dono do banco grava. Quem faz a loja
+  `cancelada` parar de receber pedido novo é a migration
+  [`20261661000000`](../../supabase/migrations/20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql).
+- **Antes:** a chave do plano instalada (passo 15 da fila manual): sem ela a pausa não vale.
+- **Conferência da peça:**
+  [`217a`](../../scripts/publicacao/consultas/217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado.sql),
+  as 5 linhas com `ok = true`. Ela lê só o catálogo: prova que a peça está no banco, **não** que a
+  pausa está ligada.
+- **Ligada ou não** (só leitura, no banco da loja):
+  `select vale_pela_assinatura from public.pausa_de_vendas where id = 1;`. Nenhuma linha ou
+  `false`: desligada.
+- **Nunca** na IKCOUS nem na Savy.
+- O que a pausa recusa e como a loja volta a vender:
+  [estado de vida da loja](estado-de-vida-da-loja.md#loja-que-saiu-o-contrato-terminou-sem-continuar-28112026).
 
 ### Trocar a dona — `trocar-dono` (raro; só com o pedido escrito)
 

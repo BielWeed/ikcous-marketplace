@@ -85,8 +85,8 @@ pagar. "Dia 0" é o vencimento da mensalidade ou o fim do teste.
 |---|---|---|
 | Teste: dia 0 a 3. Pagante: dia 0 a 10 | Loja normal | Tudo normal e uma faixa "suas vendas pausam em DD/MM" |
 | Vendas pausadas | A loja abre, mas recusa pedido novo e mostra o contato da loja | Painel inteiro: entrega, estorno, devolução, o que deve e como pagar |
-| A partir do dia 30, com as quatro consultas zeradas | Página "fechada" (`--adormecer`) | Nada pendente |
-| Encerrar | "Não está mais no ar" | Só com ordem escrita do dono, depois do dia 60, com a cópia dos dados oferecida |
+| Passados 30 dias do **fim da assinatura** (no atraso, do dia 61 em diante; [quadro abaixo](#quando-dá-para-adormecer-30-dias-depois-do-fim-da-assinatura)), com as quatro consultas zeradas | Página "fechada" (`--adormecer`) | Nada pendente |
+| Encerrar | "Não está mais no ar" | Só com ordem escrita do dono, depois do dia 60 e nunca antes do prazo de adormecer, com a cópia dos dados oferecida |
 | Pagou | Volta a vender no próximo pedido | A faixa some |
 
 - Loja antiga em teste: nunca pausar na sexta, no sábado ou no domingo; a pausa passa
@@ -135,13 +135,39 @@ loja.
 - **Manutenção vence**: com `store_config.manutencao` ligada, a frase é a da manutenção.
 - **Voltar a vender:** a gestão grava outro status (ex.: `ativa`) e a loja aceita o próximo pedido;
   ou o dono desliga a pausa da loja.
-- **Depois:** o painel fica aberto 30 dias; tirar do ar (`--adormecer`) só com as quatro consultas
-  de pedido da seção abaixo zeradas.
+- **Depois:** o painel fica aberto pelo menos 30 dias depois do fim da assinatura
+  ([quadro abaixo](#quando-dá-para-adormecer-30-dias-depois-do-fim-da-assinatura)); tirar do ar
+  (`--adormecer`) só passado esse prazo e com as quatro consultas de pedido zeradas.
 - **Conferência no banco da loja:** `217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente`
   antes do apply e `217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado` depois (só
   catálogo). Desfazer: `rollback-manual-20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql`
   (devolve o motivo da `20261600000000`; a loja cancelada volta a vender), sempre ANTES de
   qualquer rollback da `20261600000000`.
+
+## Quando dá para adormecer: 30 dias depois do fim da assinatura
+
+O termo de assinatura v2 (cláusula "Guarda e exclusão") dá à lojista **30 dias depois do fim da
+assinatura** para baixar as planilhas com os dados da loja. Adormecer tira o painel dela, então só
+se adormece **depois desses 30 dias**: chamando de F o dia do fim, do 31º dia depois de F em diante.
+
+| Caso | F, o dia do fim da assinatura | Adormecer só a partir de |
+|---|---|---|
+| Cancelamento comum (pediu para sair) | o último dia do período já pago, em que a loja ainda está no ar; sem mês pago em curso, o dia do pedido | F + 31 dias |
+| Contrato de 3, 6 ou 12 meses que acabou e não continuou | o último dia do prazo para pagar e continuar (mais folgado que o dia do fim do contrato, e é a conta do app de gestão) | F + 31 dias |
+| Desistência em 7 dias | o dia do pedido: a cobrança para na hora, os 30 dias das planilhas não | F + 31 dias |
+| Atraso (mensalidade sem pagamento) | o 30º dia depois do vencimento em aberto mais antigo, quando o termo encerra a assinatura | 61º dia depois do vencimento |
+
+**A lista "adormecer" do app de gestão pode mostrar a loja antes desse dia, e nesse caso não se
+roda o comando.** Ela mostra a atrasada já no dia 30 depois do vencimento, a desistência no mesmo
+dia do pedido, e a que saiu (no fim do que pagou, ou devendo) sem esperar os 30 dias. A lista não
+é a autorização: conte as datas pela ficha da loja e, na dúvida, não adormeça.
+
+Adormecer não é o que para os pedidos. Nesse intervalo quem recusa pedido novo é a pausa de vendas
+(`suspensa` ou `cancelada` com a pausa ligada naquela loja). Com a pausa desligada a loja continua
+aceitando pedido: leve ao dono.
+
+O teste vencido **sem nenhum pagamento e sem termo v2 aceito** não entra neste quadro: segue a
+escada da seção seguinte.
 
 ## Quando adormecer uma loja de teste que não pagou
 
@@ -151,14 +177,16 @@ loja.
   dia 29, a loja aparece na lista "Os pedidos deveriam estar pausados desde DD/MM" (a pausa ainda
   é manual). Só a partir do dia 30 ela vai para a lista de adormecer. Antes do dia 30, não se
   adormece.
-- **Quem roda.** Do dia 30 em diante, quem opera (a sessão, por ordem do dono, ou o dono) roda o
-  `--adormecer` da seção seguinte com `--motivo "por <nome>: teste vencido sem pagamento"`.
+- **Quem roda.** Para o teste sem pagamento, do dia 30 em diante, quem opera (a sessão, por ordem
+  do dono, ou o dono) roda o `--adormecer` da seção seguinte com `--motivo "por <nome>: teste vencido sem pagamento"`.
 - **A pagante atrasada segue a mesma escada (26/11/2026).** Esta seção vale também para a
   assinatura que entrou pagando e não pagou a mensalidade seguinte (Savy e IKCOUS nunca: veja a
   regra acima). O dia 0 é o vencimento mais antigo em aberto. O dia da pausa é o dia 0 + 11 dias
   corridos, empurrado enquanto cair em sexta, sábado, domingo, feriado nacional ou véspera (a conta
   é do app de gestão, e é a mesma do cartão "Mensalidade em aberto" e do WhatsApp). Do dia da pausa
-  até o dia 29 ela aparece na lista de pausar; a partir do dia 30, na de adormecer, com as mesmas
+  até o dia 29 ela aparece na lista de pausar; a partir do dia 30, na de adormecer. **Estar nessa
+  lista não basta: só se adormece do 61º dia depois do vencimento em diante**
+  ([quadro acima](#quando-dá-para-adormecer-30-dias-depois-do-fim-da-assinatura)), com as mesmas
   quatro consultas abaixo. O motivo fica `--motivo "por <nome>: mensalidade vencida em DD/MM sem
   pagamento"`.
 - **Antes, conferir que não há pedido em aberto.** O comando não olha os pedidos (ele só fala com
