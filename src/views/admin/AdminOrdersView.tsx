@@ -20,6 +20,7 @@ import {
   rotuloDoStatus,
   statusConfig,
 } from "@/components/admin/orders/OrderStatusBadge";
+import { esquecerRascunhosDoPedido } from "@/components/admin/orders/rascunhos-da-ficha";
 import { AjudaRecolhivel } from "@/components/admin/primitivos/AjudaRecolhivel";
 import { SeloDeStatus } from "@/components/admin/primitivos/SeloDeStatus";
 import {
@@ -1123,8 +1124,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const [rascunhoDaFicha, setRascunhoDaFicha] = useState(false);
   const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
   // A tela de Pedidos fica montada, inativa, atrás das outras abas do painel:
-  // com a aba trocada o rascunho continua guardado, mas o Voltar já é da outra
-  // aba (nada de engolir o Voltar nem de perguntar por cima dela).
+  // com a aba trocada o Voltar já é da outra aba (nada de engolir o Voltar nem
+  // de perguntar por cima dela). Se a ficha fechar sem perguntar (toque em
+  // "Pedidos"), o texto fica em `rascunhos-da-ficha` e volta ao reabrir.
   const fichaProtegida = active !== false && rascunhoDaFicha;
   const aoMudarRascunhoDaFicha = useCallback(
     (pendente: boolean) => {
@@ -3058,7 +3060,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                 Continuar digitando
               </AlertDialogCancel>
               <AlertDialogAction
-                onClick={() => onNavigate("admin-orders")}
+                onClick={() => {
+                  esquecerRascunhosDoPedido(selectedOrder.id);
+                  onNavigate("admin-orders");
+                }}
                 className="min-h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
               >
                 Descartar e sair

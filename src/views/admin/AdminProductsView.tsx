@@ -34,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAoMudarCategoria } from "@/hooks/useAoMudarCategoria";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useCategories } from "@/hooks/useCategories";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
@@ -329,6 +330,12 @@ export const AdminProductsView = memo(function AdminProductsView({
           )
         : products,
     [modoSemCusto, semCusto, paginaAtual, products],
+  );
+  // Pausar troca o rótulo para "Ativar" no mesmo botão, e nas visões filtradas o
+  // produto de baixo sobe quando a releitura chega: a carência conta de cada
+  // mudança na lista, não do toque.
+  const toqueCedoNaLista = useCarenciaDeToque(
+    lista.map((p) => `${p.id}:${p.isActive}`).join(),
   );
 
   const [showVisualLoading, setShowVisualLoading] = useState(false);
@@ -1975,6 +1982,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                             viewMode="detailed"
                             onNavigate={handleLocalNavigate}
                             onToggleStatus={handleToggleStatus}
+                            toqueCedo={toqueCedoNaLista}
                             onDuplicate={handleDuplicate}
                             onDelete={handleDelete}
                             isOffline={isOffline}
@@ -2011,6 +2019,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                             viewMode="compact"
                             onNavigate={handleLocalNavigate}
                             onToggleStatus={handleToggleStatus}
+                            toqueCedo={toqueCedoNaLista}
                             onDuplicate={handleDuplicate}
                             onDelete={handleDelete}
                             isOffline={isOffline}
@@ -2796,6 +2805,8 @@ interface AdminProductCardProps {
   readonly onPrefetch?: () => void;
   /** Peças que voltaram sem tamanho e esperam a lojista (20261642000000). */
   readonly pecasSemTamanho?: number;
+  /** `useCarenciaDeToque` da lista: o liga/desliga ignora o 2º toque. */
+  readonly toqueCedo?: ReturnType<typeof useCarenciaDeToque>;
 }
 
 // Espera (ms) antes de cada nova tentativa AUTOMÁTICA da foto do catálogo;
@@ -3081,6 +3092,7 @@ const AdminProductCard = memo(function AdminProductCard({
   isOffline = false,
   onPrefetch,
   pecasSemTamanho,
+  toqueCedo,
 }: AdminProductCardProps) {
   const [maisMetricas, setMaisMetricas] = useState(false);
   const acoes = {
@@ -3106,7 +3118,9 @@ const AdminProductCard = memo(function AdminProductCard({
         disabled={isOffline}
         aria-label={`${product.isActive ? "Pausar" : "Ativar"} ${product.name}`}
         aria-pressed={product.isActive}
-        onClick={() => onToggleStatus(product.id, product.isActive)}
+        onClick={(e) => {
+          if (!toqueCedo?.(e)) onToggleStatus(product.id, product.isActive);
+        }}
         className="produto-secundario flex-1 px-2"
       >
         <span

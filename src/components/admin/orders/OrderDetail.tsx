@@ -143,6 +143,7 @@ import {
   rotuloDoStatus,
 } from "./OrderStatusBadge";
 import { podeRegistrarPagamento } from "./podeRegistrarPagamento";
+import { rascunhosDaNota, rascunhosDoRastreio } from "./rascunhos-da-ficha";
 
 const statusFlow: OrderStatus[] = [
   "pending",
@@ -2506,7 +2507,24 @@ export const OrderDetail = memo(function OrderDetail({
         const { note } = await lerNotaInterna(pedidoId, signal);
         if (!consultaVigente()) return;
         setLocalNotes(note);
-        setNotesValue(note);
+        // Rascunho guardado deste pedido: o editor volta aberto com ele. O
+        // carimbo antigo vale de novo, então o "Salvar" por cima de outro
+        // aparelho dá o conflito de sempre antes de gravar.
+        const rascunho = rascunhosDaNota.get(pedidoId);
+        if (rascunho && rascunho.texto.trim() !== note) {
+          versoesDasNotas.set(pedidoId, rascunho.versao);
+          setNotesValue(rascunho.texto);
+          setIsEditingNotes(true);
+          if (note !== rascunho.base) {
+            setNotaDeOutroAparelho(note);
+            toast.info(
+              "A anotação mudou em outro aparelho. O que você digitou foi mantido.",
+            );
+          }
+        } else {
+          rascunhosDaNota.delete(pedidoId);
+          setNotesValue(note);
+        }
         setLeituraNotas({ pedidoId, estado: "ready" });
       } catch {
         if (consultaVigente()) setLeituraNotas({ pedidoId, estado: "error" });
@@ -2554,6 +2572,34 @@ export const OrderDetail = memo(function OrderDetail({
     controladorEdicaoNotaRef.current = null;
     salvamentoRastreioRef.current++;
     salvamentoRastreioEmVooRef.current = null;
+  }, [order.id]);
+
+  // Depois do zeramento acima: devolve o código digitado e não salvo deste
+  // pedido. A referência volta a ser o código que ela via; se outro aparelho
+  // salvou um diferente, avisa (mesma regra do rascunho com a ficha aberta).
+  const codigoDoPedidoRef = useRef(order.trackingCode);
+  codigoDoPedidoRef.current = order.trackingCode;
+  useEffect(() => {
+    const rascunho = rascunhosDoRastreio.get(order.id);
+    if (!rascunho) return;
+    const salvo = codigoDoPedidoRef.current || "";
+    if (normalizarCodigoDeRastreio(rascunho.texto) === salvo) {
+      rascunhosDoRastreio.delete(order.id);
+      return;
+    }
+    setLocalTrackingCode(rascunho.base);
+    setTrackingValue(rascunho.texto);
+    setIsEditingTracking(true);
+    if (salvo !== rascunho.base) {
+      codigoDeForaRetidoRef.current = {
+        novo: salvo,
+        referencia: rascunho.base,
+      };
+      toast.info(
+        "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido.",
+      );
+    }
+    // Só na troca de pedido; o código que muda depois é do efeito de sincronia.
   }, [order.id]);
 
   const itemsSerialized = JSON.stringify(
@@ -2798,6 +2844,30 @@ export const OrderDetail = memo(function OrderDetail({
       .filter(Boolean)
       .join(", ");
 
+  // Toda digitação guarda o rascunho NO PEDIDO que está na tela; voltar ao
+  // texto salvo (inclusive pelo "Cancelar") apaga.
+  const digitarNota = (texto: string) => {
+    setNotesValue(texto);
+    if (texto === localNotes) {
+      rascunhosDaNota.delete(order.id);
+      return;
+    }
+    rascunhosDaNota.set(order.id, {
+      texto,
+      base: localNotes,
+      versao: versoesDasNotas.get(order.id) ?? null,
+    });
+  };
+
+  const digitarRastreio = (texto: string) => {
+    setTrackingValue(texto);
+    if (texto === localTrackingCode) {
+      rascunhosDoRastreio.delete(order.id);
+      return;
+    }
+    rascunhosDoRastreio.set(order.id, { texto, base: localTrackingCode });
+  };
+
   // Laudo 0109 (A-8): a cópia só comemora se DEU certo —
   // `copiarParaClipboard` devolve false quando a API recusa (permissão,
   // janela sem foco), e aí o aviso é de erro, não de sucesso.
@@ -2916,6 +2986,12 @@ export const OrderDetail = memo(function OrderDetail({
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoRastreioRef.current === salvamento;
+    const esquecerRascunhoGravado = () => {
+      const guardado = rascunhosDoRastreio.get(pedidoId)?.texto;
+      if (normalizarCodigoDeRastreio(guardado ?? "") === codigo) {
+        rascunhosDoRastreio.delete(pedidoId);
+      }
+    };
     try {
       setIsSavingTracking(true);
       // Código novo que já está em outro pedido: pergunta antes de gravar
@@ -2948,6 +3024,9 @@ export const OrderDetail = memo(function OrderDetail({
         () => erroDeConsultaSemResposta(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA),
       );
 
+      // Gravou: o rascunho igual ao gravado acaba aqui, mesmo que a ficha já
+      // tenha fechado.
+      if (data?.length) esquecerRascunhoGravado();
       // Só o salvamento vigente pode alterar a ficha.
       if (!vigente()) return;
       if (error) throw error;
@@ -2970,6 +3049,15 @@ export const OrderDetail = memo(function OrderDetail({
             PRAZO_DAS_ACOES_DO_PEDIDO_MS,
             () => erroDeConsultaSemResposta(),
           );
+          // Já estava gravado: o rascunho acaba, com a ficha onde estiver.
+          const gravado = atual.data?.tracking_code ?? "";
+          if (
+            !atual.error &&
+            atual.data &&
+            normalizarCodigoDeRastreio(gravado) === codigo
+          ) {
+            esquecerRascunhoGravado();
+          }
           if (!vigente()) return;
           if (!atual.error && atual.data) {
             const salvo = atual.data.tracking_code ?? "";
@@ -3035,6 +3123,10 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
+            const gravado = data?.tracking_code ?? "";
+            if (data && normalizarCodigoDeRastreio(gravado) === codigo) {
+              esquecerRascunhoGravado();
+            }
             if (vigente() && data) {
               const salvo = data.tracking_code ?? "";
               setLocalTrackingCode(salvo);
@@ -3113,9 +3205,19 @@ export const OrderDetail = memo(function OrderDetail({
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoNotasRef.current === salvamento;
+    // O rascunho igual ao que já está gravado acaba, com a ficha onde estiver.
+    const esquecerRascunhoGravado = () => {
+      if (rascunhosDaNota.get(pedidoId)?.texto.trim() === note) {
+        rascunhosDaNota.delete(pedidoId);
+      }
+    };
     try {
       setIsSavingNotes(true);
-      const gravar = () => gravarNotaInterna(pedidoId, note);
+      const gravar = async () => {
+        const gravada = await gravarNotaInterna(pedidoId, note);
+        if (!gravada.error && !gravada.conflito) esquecerRascunhoGravado();
+        return gravada;
+      };
       const fila = filaNotas;
       const anterior = fila.get(pedidoId);
       const vez = (anterior?.pendente ?? Promise.resolve()).then(gravar);
@@ -3165,6 +3267,7 @@ export const OrderDetail = memo(function OrderDetail({
             PRAZO_DAS_ACOES_DO_PEDIDO_MS,
             () => erroDeConsultaSemResposta(),
           );
+          if (atual.note === note) esquecerRascunhoGravado();
           if (vigente()) {
             versoesDasNotas.set(pedidoId, atual.updatedAt);
             setLocalNotes(atual.note);
@@ -3197,6 +3300,7 @@ export const OrderDetail = memo(function OrderDetail({
               PRAZO_DAS_ACOES_DO_PEDIDO_MS,
               () => erroDeConsultaSemResposta(),
             );
+            if (gravada.note === note) esquecerRascunhoGravado();
             if (vigente()) {
               setLocalNotes(gravada.note);
               if (gravada.note === note) {
@@ -3629,7 +3733,7 @@ export const OrderDetail = memo(function OrderDetail({
               isSavingTracking={isSavingTracking}
               copiedTracking={copiedTracking}
               isOffline={isOffline}
-              setTrackingValue={setTrackingValue}
+              setTrackingValue={digitarRastreio}
               setIsEditingTracking={setIsEditingTracking}
               onSaveTracking={handleSaveTracking}
               onCopyTracking={handleCopyTracking}
@@ -3656,7 +3760,7 @@ export const OrderDetail = memo(function OrderDetail({
             abrindoEdicao={abrindoEdicao}
             onEditNotes={handleEditNotes}
             onRetry={() => setTentativaNotas((tentativa) => tentativa + 1)}
-            setNotesValue={setNotesValue}
+            setNotesValue={digitarNota}
             setIsEditingNotes={setIsEditingNotes}
             onSaveNotes={handleSaveNotes}
           />

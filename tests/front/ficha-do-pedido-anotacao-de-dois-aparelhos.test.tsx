@@ -16,6 +16,7 @@
  * cada gravação e só aplica update/delete na linha que bate com os filtros.
  */
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -183,6 +184,8 @@ describe("ficha do pedido — anotação interna salva de dois aparelhos", () =>
   let raiz: Root;
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     banco.clear();
     gravacoes.length = 0;

@@ -11,6 +11,7 @@
  * (`gravarNotaInterna`); o rastreio tem que fazer igual.
  */
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,6 +101,8 @@ describe("ficha do pedido — rastreio: sem linha gravada não diz 'salvo'", () 
   const onStatusChange = vi.fn();
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.useFakeTimers();
     vi.clearAllMocks();
     resposta.atual = { data: [{ id: "A" }], error: null };

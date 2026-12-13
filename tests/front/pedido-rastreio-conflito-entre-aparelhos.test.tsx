@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const banco = vi.hoisted(() => ({
   codigo: null as string | null,
@@ -76,6 +77,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const hospedeiro = document.createElement("div");
 let raiz: ReturnType<typeof createRoot>;
 
+// Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+beforeEach(avancarGeracaoDosCachesDeAdmin);
 afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();

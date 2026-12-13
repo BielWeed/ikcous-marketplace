@@ -13,6 +13,7 @@
 // do Voltar (sem ela o App trocaria de tela e o texto iria embora de qualquer
 // jeito, com ou sem pergunta).
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -146,6 +147,8 @@ describe("AdminOrdersView — Voltar com anotação/rastreio digitados e não sa
   };
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.clearAllMocks();
     mockOrders = [];
     desvio = null;
@@ -196,14 +199,17 @@ describe("AdminOrdersView — Voltar com anotação/rastreio digitados e não sa
     }
   };
 
-  async function abrirFicha(active = true) {
+  async function abrirFicha(
+    active = true,
+    idDaFicha: string | null = PEDIDO_ID,
+  ) {
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
       raiz.render(
         <AdminOrdersView
           onNavigate={onNavigate}
           active={active}
-          selectedOrderId={PEDIDO_ID}
+          selectedOrderId={idDaFicha}
           onSetBackOverride={onSetBackOverride}
           setRascunhoDePedidoPendente={setRascunhoDePedidoPendente}
         />,
@@ -470,5 +476,31 @@ describe("AdminOrdersView — Voltar com anotação/rastreio digitados e não sa
     await clicar(botao("Cancelar edição das anotações", hospedeiro));
 
     expect(desvio).toBeNull();
+  });
+
+  it("toque na aba com rascunho fecha a ficha; ao reabrir o pedido o texto está lá", async () => {
+    await abrirFicha();
+    await abrirOEditorDaAnotacao();
+    await digitarAnotacao("cliente pediu entrega depois das 18h");
+    await abrirFicha(true, null);
+    expect(textarea()).toBeNull();
+
+    await abrirFicha(true, PEDIDO_ID);
+
+    expect(textarea()?.value).toBe("cliente pediu entrega depois das 18h");
+    expect(gravarNota).not.toHaveBeenCalled();
+  });
+
+  it("descartar e sair apaga o rascunho: ao reabrir o pedido o campo vem fechado", async () => {
+    await abrirFicha();
+    await abrirOEditorDaAnotacao();
+    await digitarAnotacao("isto vai fora");
+    await voltarDoAparelho();
+    await clicar(botao("Descartar e sair"));
+    await abrirFicha(true, null);
+
+    await abrirFicha(true, PEDIDO_ID);
+
+    expect(textarea()).toBeNull();
   });
 });

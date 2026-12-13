@@ -18,6 +18,7 @@
  * (nada duplica nem se reordena).
  */
 import type { Order } from "@/types";
+import { avancarGeracaoDosCachesDeAdmin } from "@/utils/admin-cache-generation";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +203,8 @@ describe("ficha do pedido — rastreio e anotação: a espera da tela tem prazo"
   let rastreioNoServidor: string | null;
 
   beforeEach(() => {
+    // Cada teste é uma sessão nova: o rascunho guardado não passa adiante.
+    avancarGeracaoDosCachesDeAdmin();
     vi.useFakeTimers();
     vi.clearAllMocks();
     sinaisDaLeitura.length = 0;

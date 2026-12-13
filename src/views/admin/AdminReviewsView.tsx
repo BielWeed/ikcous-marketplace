@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
@@ -710,6 +711,13 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
   const totalPages = Math.ceil(totalReviews / pageSize);
 
+  // A fila muda sob o dedo (a publicada encolhe o cartão, a releitura o tira) e
+  // o "Aprovar" de outra avaliação sobe para o mesmo lugar. A carência conta da
+  // mudança na lista, não do toque: a releitura pode demorar.
+  const toqueCedoNaLista = useCarenciaDeToque(
+    adminReviews.map((r) => `${r.id}:${r.status}`).join(),
+  );
+
   const globaisProntos = jaLeu && globaisDisponiveis;
   // Sem nenhuma avaliação não existe média: "0,0" fingiria uma nota. A
   // contagem "0 avaliações" continua, porque zero ali é verdade.
@@ -1208,8 +1216,8 @@ export const AdminReviewsView = memo(function AdminReviewsView({
                 {pendente && (
                   <button
                     type="button"
-                    onClick={() => {
-                      handleAprovar(review.id);
+                    onClick={(e) => {
+                      if (!toqueCedoNaLista(e)) handleAprovar(review.id);
                     }}
                     disabled={
                       acoesBloqueadas || isOffline || publicando.has(review.id)
