@@ -69,7 +69,11 @@ function criarBuilder(tabela: string) {
     ehHead = opcoes?.head === true;
     return builder;
   });
-  builder.eq = vi.fn(() => builder);
+  let querOQueNaoVoltou = false;
+  builder.eq = vi.fn((coluna: string) => {
+    if (coluna === "cancelled_after_shipping") querOQueNaoVoltou = true;
+    return builder;
+  });
   builder.in = vi.fn(() => builder);
   builder.or = vi.fn(() => builder);
   builder.is = vi.fn(() => builder);
@@ -92,6 +96,16 @@ function criarBuilder(tabela: string) {
               error: null,
             },
       ).then(resolve, reject);
+    }
+    // O sino conta o "produto por voltar" direto nos pedidos (sem prazo).
+    if (tabela === "marketplace_orders" && querOQueNaoVoltou) {
+      return Promise.resolve({
+        count: estado.historico.filter((linha) => {
+          const pedido = linha.marketplace_orders;
+          return !Array.isArray(pedido) && !pedido?.returned_to_seller_at;
+        }).length,
+        error: null,
+      }).then(resolve, reject);
     }
     if (tabela === "profiles") {
       return Promise.resolve({ data: estado.perfis, error: null }).then(

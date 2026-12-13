@@ -3,12 +3,13 @@
 // O sino do painel fazia SEIS consultas em fila (pedidos, perguntas,
 // avaliações, devoluções, privacidade, recebimentos). O teste agora mede
 // também o pagamento que chegou depois do cancelamento, a fila de desistências
-// e os cancelamentos pela cliente na entrega já saída.
+// e as pendências sem prazo (reembolso parado, devolução a fazer, produto por
+// voltar e dinheiro de pedido cancelado).
 // No 3G, cada ida e volta esperava a anterior e o sino levava segundos para
 // ficar certo. Elas são independentes, então saem juntas — e uma que falha
 // não pode apagar nem zerar a contagem das outras.
 //
-// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 900 ms;
+// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 1.200 ms;
 // em paralelo, ~100 ms.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -183,22 +184,22 @@ describe("AdminLayout — o sino consulta as fontes em paralelo", () => {
       b.textContent?.includes("Pedidos"),
     )?.textContent ?? "";
 
-  it("as nove consultas simuladas saem juntas, sem esperar uma pela outra", async () => {
+  it("as doze consultas simuladas saem juntas, sem esperar uma pela outra", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(iniciadas).toHaveLength(9);
+    expect(iniciadas).toHaveLength(12);
     expect(iniciadas).toContain(RPC_DESISTENCIAS);
-    expect(iniciadas).toContain("marketplace_order_history");
+    expect(iniciadas.filter((fonte) => fonte === "devolucoes")).toHaveLength(2);
   });
 
-  it("o sino fica pronto em ~1 atraso, não em 9", async () => {
+  it("o sino fica pronto em ~1 atraso, não em 12", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(9);
+    expect(respondidas).toHaveLength(12);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 
@@ -208,7 +209,7 @@ describe("AdminLayout — o sino consulta as fontes em paralelo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(9);
+    expect(respondidas).toHaveLength(12);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 

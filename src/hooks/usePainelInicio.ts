@@ -8,6 +8,12 @@ import {
 import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
 import {
+  type ResumoDePendencia,
+  lerProdutosParaVoltar,
+  lerReembolsosParados,
+  resumoDa,
+} from "@/lib/pendencias-do-painel";
+import {
   abrirAposSaidaDoCanal,
   registrarSaidaDoCanal,
 } from "@/lib/realtime-saidas";
@@ -63,6 +69,10 @@ interface RetratoDoPainel {
    * itens), ou `null` quando a leitura falhou/não respondeu.
    */
   readonly desistenciasPorContato: number | null;
+  /** Reembolso de devolução concluída parado; `null` = a leitura falhou. */
+  readonly reembolsosParados: ResumoDePendencia | null;
+  /** Cancelado que saiu e não voltou; `null` = a leitura falhou. */
+  readonly produtosParaVoltar: ResumoDePendencia | null;
   readonly lidoEm: number;
   /** `geracaoDoPainel` quando a busca SAIU: se mudou, o retrato não é fresco. */
   readonly geracao: number;
@@ -80,6 +90,9 @@ const ESPERA_DA_ABERTURA_MS = 200;
 // Quanto a tela espera as duas leituras do Início antes de mostrar o erro com
 // "Tentar de novo" (mesma ordem de grandeza do prazo de login, 15 s).
 const PRAZO_DA_BUSCA_MS = 20_000;
+// Menor que o da busca: pendência pendurada vira "não deu para conferir" sem
+// derrubar os números do Início junto.
+const PRAZO_DA_PENDENCIA_MS = 15_000;
 
 let retratoEmCache: RetratoDoPainel | null = null;
 
@@ -127,6 +140,24 @@ registrarLimpadorDeCachesDeAdmin(() => {
   geracaoDoPainel += 1;
 });
 
+/** Falha ou prazo = `null` ("não sei"), nunca zero. */
+function lerPendencia<R>(leitura: Promise<R>): Promise<R | null> {
+  return comPrazo(leitura, PRAZO_DA_PENDENCIA_MS).catch(() => null);
+}
+
+/**
+ * A leitura nova falhou: o que o último retrato de hoje já tinha PENDENTE
+ * continua na tela. Um "zero" antigo não vale como resposta: vira "não sei".
+ */
+function ouPendenteDeAntes<R>(
+  nova: R | null,
+  anterior: R | null | undefined,
+  total: (valor: R) => number,
+): R | null {
+  if (nova !== null) return nova;
+  return anterior != null && total(anterior) > 0 ? anterior : null;
+}
+
 // O prazo vale POR leitura: a que estoura vira o erro DELA (`error`) e a outra
 // continua valendo — a assinatura pendurada não apaga os números de hoje.
 function comPrazoDaLeitura<R>(leitura: PromiseLike<R>) {
@@ -153,11 +184,15 @@ async function buscarRetrato(
     respostaAssinatura,
     respostaSituacao,
     desistenciasPorContato,
+    reembolsosParados,
+    produtosParaVoltar,
   ] = await Promise.all([
     comPrazoDaLeitura(supabase.rpc("painel_inicio")),
     comPrazoDaLeitura(supabase.rpc("assinatura_da_loja_ler")),
     comPrazoDaLeitura(supabase.rpc("situacao_das_vendas_da_loja")),
-    comPrazo(contarDesistenciasDoPainel(), PRAZO_DA_BUSCA_MS).catch(() => null),
+    lerPendencia(contarDesistenciasDoPainel()),
+    lerPendencia(lerReembolsosParados(1).then(resumoDa)),
+    lerPendencia(lerProdutosParaVoltar(1).then(resumoDa)),
   ]);
 
   let painel: PainelInicio | null = null;
@@ -215,6 +250,8 @@ async function buscarRetrato(
     erroAssinatura,
     situacaoDasVendas,
     desistenciasPorContato,
+    reembolsosParados,
+    produtosParaVoltar,
     lidoEm: iniciadaEm,
     geracao,
   };
@@ -270,6 +307,8 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
         erroAssinatura: mensagem,
         situacaoDasVendas: null,
         desistenciasPorContato: null,
+        reembolsosParados: null,
+        produtosParaVoltar: null,
         lidoEm: iniciadaEm,
         geracao,
       };
@@ -297,10 +336,21 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
           retrato.assinaturaLida || (retratoEmCache?.assinaturaLida ?? false),
         erroAssinatura: retrato.erroAssinatura,
         situacaoDasVendas: retrato.situacaoDasVendas,
-        desistenciasPorContato:
-          retrato.desistenciasPorContato ??
-          anteriorDeHoje?.desistenciasPorContato ??
-          null,
+        desistenciasPorContato: ouPendenteDeAntes(
+          retrato.desistenciasPorContato,
+          anteriorDeHoje?.desistenciasPorContato,
+          (total) => total,
+        ),
+        reembolsosParados: ouPendenteDeAntes(
+          retrato.reembolsosParados,
+          anteriorDeHoje?.reembolsosParados,
+          (resumo) => resumo.total,
+        ),
+        produtosParaVoltar: ouPendenteDeAntes(
+          retrato.produtosParaVoltar,
+          anteriorDeHoje?.produtosParaVoltar,
+          (resumo) => resumo.total,
+        ),
         lidoEm: retrato.lidoEm,
         geracao: retrato.geracao,
       };
@@ -336,6 +386,8 @@ interface EstadoDoPainelInicio {
   readonly assinaturaLida: boolean;
   readonly situacaoDasVendas: SituacaoDasVendas | null;
   readonly desistenciasPorContato: number | null;
+  readonly reembolsosParados: ResumoDePendencia | null;
+  readonly produtosParaVoltar: ResumoDePendencia | null;
   readonly carregando: boolean;
   readonly erro: string | null;
   readonly erroAssinatura: string | null;
@@ -608,6 +660,8 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     assinaturaLida: retrato?.assinaturaLida ?? false,
     situacaoDasVendas: retrato?.situacaoDasVendas ?? null,
     desistenciasPorContato: retratoDeHoje?.desistenciasPorContato ?? null,
+    reembolsosParados: retratoDeHoje?.reembolsosParados ?? null,
+    produtosParaVoltar: retratoDeHoje?.produtosParaVoltar ?? null,
     // "Carregando" de verdade é não ter número nenhum ainda: com retrato em
     // mãos, a revalidação acontece por baixo sem esqueleto.
     carregando: carregando || (retratoDeHoje === null && active && temSessao),

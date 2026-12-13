@@ -1,5 +1,6 @@
 import { pedirDevolucoesAbertas } from "@/lib/aviso-leva-a-devolucoes-solicitadas";
 import { formatarInteiro, formatarMoeda } from "@/lib/crm";
+import type { ResumoDePendencia } from "@/lib/pendencias-do-painel";
 import {
   type TomDeEstado,
   classeDoIcone,
@@ -53,6 +54,9 @@ export function lojaSemVendasAinda(painel: PainelInicio | null): boolean {
 export function ParaFazer({
   painel,
   desistenciasPorContato,
+  reembolsosParados,
+  produtosParaVoltar,
+  aoTentarDeNovo,
   carregando,
   onNavigate,
   aoAbrirCancelados,
@@ -63,7 +67,11 @@ export function ParaFazer({
   aoRecarregarCatalogo,
 }: Readonly<{
   painel: PainelInicio | null;
+  /** `null` = a leitura falhou (a tela diz; nunca "zero"). */
   desistenciasPorContato?: number | null;
+  reembolsosParados?: ResumoDePendencia | null;
+  produtosParaVoltar?: ResumoDePendencia | null;
+  aoTentarDeNovo?: () => void;
   carregando: boolean;
   onNavigate: (view: View, id?: string) => void;
   aoAbrirCancelados?: () => void;
@@ -80,6 +88,24 @@ export function ParaFazer({
   const preparar = pend?.pedidosParaPreparar ?? null;
   const devolucoes = pend?.devolucoesAbertas ?? null;
   const desistencias = Math.max(0, desistenciasPorContato ?? 0);
+  const reembolsos = reembolsosParados?.total ?? 0;
+  const aVoltar = produtosParaVoltar?.total ?? 0;
+  // Sem os números na tela, o erro geral do Início já fala.
+  const semLeitura = painel
+    ? [
+        desistenciasPorContato === null ? "desistências por contato" : null,
+        reembolsosParados === null ? "reembolsos de devolução" : null,
+        produtosParaVoltar === null ? "produtos a voltar" : null,
+      ].filter((nome) => nome !== null)
+    : [];
+  // Um item só: direto nele. Vários: Notificações lista um por um.
+  const atalho = (
+    resumo: ResumoDePendencia | null | undefined,
+    destino: View,
+  ) =>
+    resumo?.total === 1 && resumo.id
+      ? { destino, alvo: resumo.id }
+      : { destino: "admin-notifications" as const };
   const vencidas = painel?.contasVencidas ?? null;
   const estoque = pend?.estoqueBaixo ?? null;
   const caixaAberto = pend?.caixaAberto ?? false;
@@ -149,6 +175,32 @@ export function ParaFazer({
       contagem: devolucoes,
       pendente: (devolucoes ?? 0) > 0,
       destino: "admin-devolucoes",
+    },
+    {
+      chave: "reembolso-parado",
+      icone: Banknote,
+      tomDoIcone: "negativo",
+      tomDoValor: "negativo",
+      tomDaDescricao: "negativo",
+      rotulo: "Reembolsos não concluídos",
+      titulo: `${formatarInteiro(reembolsos)} ${reembolsos === 1 ? "reembolso de devolução não concluído" : "reembolsos de devolução não concluídos"}`,
+      descricao: "Conferir o reembolso",
+      contagem: reembolsos,
+      pendente: reembolsos > 0,
+      ...atalho(reembolsosParados, "admin-devolucoes"),
+    },
+    {
+      chave: "produto-voltar",
+      icone: RotateCcw,
+      tomDoIcone: "atencao",
+      tomDoValor: "atencao",
+      tomDaDescricao: "neutro",
+      rotulo: "Produtos a voltar",
+      titulo: `${formatarInteiro(aVoltar)} ${aVoltar === 1 ? "pedido cancelado esperando o produto voltar" : "pedidos cancelados esperando o produto voltar"}`,
+      descricao: 'Toque em "O produto voltou" quando chegar',
+      contagem: aVoltar,
+      pendente: aVoltar > 0,
+      ...atalho(produtosParaVoltar, "admin-orders"),
     },
     {
       chave: "desistencias",
@@ -270,6 +322,7 @@ export function ParaFazer({
           <ul className="divide-y divide-admin-border">
             {painel &&
             !catalogoPendente &&
+            semLeitura.length === 0 &&
             pendentes === 0 &&
             esgotadas.length === 0 ? (
               <li className="flex items-center gap-3 py-3">
@@ -393,6 +446,20 @@ export function ParaFazer({
             ) : null}
           </ul>
         )}
+        {!esqueleto && semLeitura.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-3 border-t border-admin-border py-3 text-sm text-zinc-400">
+            <p role="alert">Não deu para conferir: {semLeitura.join(", ")}</p>
+            {aoTentarDeNovo ? (
+              <button
+                type="button"
+                className="min-h-11 text-white underline"
+                onClick={aoTentarDeNovo}
+              >
+                Tentar de novo
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {catalogoPendente ? (
           <div className="flex flex-wrap items-center gap-x-3 border-t border-admin-border py-3 text-sm text-zinc-400">
             <p role={catalogoCarregando ? "status" : "alert"}>

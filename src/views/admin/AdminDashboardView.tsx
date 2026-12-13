@@ -276,6 +276,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
     assinaturaLida,
     situacaoDasVendas,
     desistenciasPorContato,
+    reembolsosParados,
+    produtosParaVoltar,
     carregando,
     erro,
     erroAssinatura,
@@ -568,6 +570,9 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                 <ParaFazerComProdutos
                   painel={painel}
                   desistenciasPorContato={desistenciasPorContato}
+                  reembolsosParados={reembolsosParados}
+                  produtosParaVoltar={produtosParaVoltar}
+                  aoTentarDeNovo={atualizar}
                   carregando={semNumeros}
                   onNavigate={irPara}
                   aoAbrirCancelados={() => {

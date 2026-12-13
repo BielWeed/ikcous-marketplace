@@ -29,6 +29,8 @@ function criarBuilder(tabela: string) {
     if (coluna === "payment_status" && valor === "pago_apos_expirar") {
       contandoEntregues = true;
     }
+    // Idem as pendências de pedido cancelado (`@/lib/pendencias-do-painel`).
+    if (coluna === "status" && valor === "cancelled") contandoEntregues = true;
     return builder;
   });
   builder.in = vi.fn(() => builder);

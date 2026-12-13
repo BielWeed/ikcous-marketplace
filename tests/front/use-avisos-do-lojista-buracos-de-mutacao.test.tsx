@@ -34,6 +34,8 @@ function construir(tabela: string) {
   // A fonte do pagamento que chegou depois do cancelamento tambem le
   // `marketplace_orders`; so a consulta dos pedidos pendentes pendura.
   let ehPagoDepois = false;
+  // Idem as pendencias de pedido cancelado (`@/lib/pendencias-do-painel`).
+  let ehCancelado = false;
   for (const nome of [
     "select",
     "in",
@@ -58,6 +60,7 @@ function construir(tabela: string) {
   b.eq = vi.fn((coluna: string, valor: string) => {
     h.chamadas.push([tabela, "eq", coluna, valor]);
     if (coluna === "status" && valor === "delivered") ehRecebimento = true;
+    if (coluna === "status" && valor === "cancelled") ehCancelado = true;
     if (coluna === "payment_status" && valor === "pago_apos_expirar") {
       ehPagoDepois = true;
     }
@@ -67,7 +70,10 @@ function construir(tabela: string) {
   // biome-ignore lint/suspicious/noThenProperty: dubla o query builder thenable do Supabase
   b.then = (resolve: unknown, reject?: unknown) => {
     let resposta: Promise<unknown>;
-    if (tabela === "marketplace_orders" && (ehRecebimento || ehPagoDepois)) {
+    if (
+      tabela === "marketplace_orders" &&
+      (ehRecebimento || ehPagoDepois || ehCancelado)
+    ) {
       resposta = Promise.resolve({ data: [], error: null });
     } else if (tabela === "marketplace_orders" && h.pedidosPendurado) {
       resposta = new Promise(() => {});

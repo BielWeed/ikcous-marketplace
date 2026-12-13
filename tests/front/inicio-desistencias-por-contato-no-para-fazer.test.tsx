@@ -212,8 +212,33 @@ describe("ParaFazer — desistências por contato", () => {
     expect(t).not.toContain("Tudo em dia");
   });
 
-  it("com 0 ou null desistências: linha não aparece e 'Tudo em dia' continua", () => {
-    for (const valor of [0, null, undefined]) {
+  it("leitura que falhou (null): não diz 'Tudo em dia' e deixa tentar de novo", () => {
+    const aoTentarDeNovo = vi.fn();
+    act(() =>
+      raiz.render(
+        <ParaFazer
+          painel={PAINEL_ZERADO}
+          desistenciasPorContato={null}
+          aoTentarDeNovo={aoTentarDeNovo}
+          carregando={false}
+          onNavigate={vi.fn()}
+          preparoEmDestaque
+        />,
+      ),
+    );
+
+    const t = texto(tela);
+    expect(t).not.toContain("Tudo em dia");
+    expect(t).toContain("Não deu para conferir: desistências por contato");
+    const botao = Array.from(tela.querySelectorAll("button")).find(
+      (b) => texto(b) === "Tentar de novo",
+    );
+    act(() => botao!.click());
+    expect(aoTentarDeNovo).toHaveBeenCalledTimes(1);
+  });
+
+  it("com 0 desistências: linha não aparece e 'Tudo em dia' continua", () => {
+    for (const valor of [0, undefined]) {
       act(() =>
         raiz.render(
           <ParaFazer
@@ -308,7 +333,9 @@ describe("AdminDashboardView — busca contagem de desistências sem itens e ali
     const paraFazer = hospedeiro.querySelector<HTMLElement>(
       '[aria-labelledby="inicio-para-fazer-titulo"]',
     )!;
-    expect(texto(paraFazer)).toContain("Tudo em dia");
+    expect(texto(paraFazer)).not.toContain("Tudo em dia");
+    expect(texto(paraFazer)).toContain("Não deu para conferir");
+    expect(texto(paraFazer)).toContain("desistências por contato");
     expect(texto(hospedeiro)).not.toContain("Não foi possível ler os números");
   });
 });

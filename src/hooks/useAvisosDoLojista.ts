@@ -12,6 +12,12 @@ import {
   STATUS_PARA_PREPARAR,
 } from "@/lib/pedidos-para-preparar";
 import {
+  buscarAvisosDeDevolucoesAFazer,
+  buscarAvisosDeDinheiroADevolver,
+  buscarAvisosDeProdutosParaVoltar,
+  buscarAvisosDeReembolsosParados,
+} from "@/lib/pendencias-do-painel";
+import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
@@ -485,13 +491,15 @@ async function buscarProdutosComEstoqueBaixo(
 }
 
 /**
- * Junta as dez fontes de aviso do lojista numa lista so (a quinta,
+ * Junta as fontes de aviso do lojista numa lista so (a quinta,
  * devolucao, entrou com o plano 2026-09-26; a sexta, cancelamento do cliente,
  * e a setima, pedido de privacidade, e a oitava, recebimento por marcar, em
  * 14/10/2026; a nona, pagamento que chegou depois do cancelamento, em
- * 29/11/2026; a decima, desistencias por contato).
+ * 29/11/2026; a decima, desistencias por contato). As pendencias sem prazo
+ * de validade (reembolso parado, devolucao a fazer, produto por voltar e
+ * dinheiro de pedido cancelado) vem de `@/lib/pendencias-do-painel`.
  *
- * Falha parcial nao derruba a tela: as dez consultas correm em
+ * Falha parcial nao derruba a tela: as consultas correm em
  * `Promise.allSettled`, e a que cair entra em `fontesComFalha` enquanto as
  * outras seguem. Tela em branco por causa de uma consulta e pior que tela
  * incompleta e honesta.
@@ -531,6 +539,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       rPrivacidade,
       rRecebimentos,
       rPagosDepois,
+      rReembolsosParados,
+      rDevolucoesAFazer,
+      rProdutosParaVoltar,
+      rDinheiroADevolver,
     ] = await Promise.allSettled([
       comPrazoDaFonte(buscarPedidosPendentes()),
       comPrazoDaFonte(buscarPerguntasPendentes()),
@@ -552,6 +564,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       // O PIX pago depois que a varredura cancelou o pedido nao deixa historico
       // com autor: a fonte de cancelamentos acima nunca o ve.
       comPrazoDaFonte(buscarPagosDepoisDoCancelamento()),
+      comPrazoDaFonte(buscarAvisosDeReembolsosParados()),
+      comPrazoDaFonte(buscarAvisosDeDevolucoesAFazer()),
+      comPrazoDaFonte(buscarAvisosDeProdutosParaVoltar()),
+      comPrazoDaFonte(buscarAvisosDeDinheiroADevolver()),
     ]);
 
     // Componente desmontado, ou rodada atropelada por outra mais nova: em
@@ -632,6 +648,53 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     // incompleta, e a tela precisa dizer isso em vez de "tudo em dia".
     if (leituraDeProdutos?.truncou) cortadas.push("estoque");
 
+    for (const [fonte, tipo] of [
+      [rReembolsosParados, "devolucao"],
+      [rDevolucoesAFazer, "devolucao"],
+      [rProdutosParaVoltar, "devolucao"],
+      [rDinheiroADevolver, "pago_depois"],
+    ] as const) {
+      if (fonte.status === "rejected") falhas.push(tipo);
+      else if (fonte.value.truncou) cortadas.push(tipo);
+    }
+    // O mesmo pedido nao ganha dois cartoes: o cancelamento recente que ja
+    // manda confirmar a volta cobre o "produto por voltar"; o dinheiro
+    // pendente cobre o cancelamento que so falava do dinheiro (o que fala de
+    // etiqueta fica).
+    // (O cancelamento de um pedido "pago depois" nao vira cartao em
+    // `montarAvisos`, entao nao cobre nada.)
+    const comPagoDepois = new Set(pagosDepoisDoCancelamento.map((p) => p.id));
+    const jaPedemAVolta = new Set(
+      cancelamentosDoCliente
+        .filter(
+          (c) =>
+            !comPagoDepois.has(c.order_id) &&
+            ["ja_saiu", "ja_saiu_sem_pagamento", "retirada_pronta"].includes(
+              c.situacao,
+            ),
+        )
+        .map((c) => c.order_id),
+    );
+    const dinheiro =
+      rDinheiroADevolver.status === "fulfilled"
+        ? rDinheiroADevolver.value.avisos
+        : [];
+    const comDinheiroPendente = new Set(dinheiro.map((a) => a.pedidoId));
+    const pendencias: Aviso[] = [
+      ...(rReembolsosParados.status === "fulfilled"
+        ? rReembolsosParados.value.avisos
+        : []),
+      ...(rDevolucoesAFazer.status === "fulfilled"
+        ? rDevolucoesAFazer.value.avisos
+        : []),
+      ...(rProdutosParaVoltar.status === "fulfilled"
+        ? rProdutosParaVoltar.value.avisos.filter(
+            (a) => !jaPedemAVolta.has(a.pedidoId),
+          )
+        : []),
+      ...dinheiro,
+    ];
+
     setAvisos(
       montarAvisos({
         pedidos,
@@ -640,14 +703,21 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         produtos,
         devolucoesSolicitadas,
         desistenciasPorConferir,
-        cancelamentosDoCliente,
+        cancelamentosDoCliente: cancelamentosDoCliente.filter(
+          (c) =>
+            !comDinheiroPendente.has(c.order_id) ||
+            c.etiquetaPaga ||
+            c.etiquetaAConferir,
+        ),
+        outros: pendencias,
         pedidosDePrivacidadeAbertos,
         recebimentosPorMarcar,
         pagosDepoisDoCancelamento,
       }),
     );
-    setFontesComFalha(falhas);
-    setListasCortadas(cortadas);
+    // Duas leituras da mesma fonte caidas contam (e se chamam) uma vez so.
+    setFontesComFalha([...new Set(falhas)]);
+    setListasCortadas([...new Set(cortadas)]);
     setCarregando(false);
   }, [loadProducts]);
 

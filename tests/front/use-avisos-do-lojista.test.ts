@@ -114,6 +114,13 @@ function criarBuilder(tabela: string) {
         c[1] === "payment_status" &&
         c[2] === "pago_apos_expirar",
     );
+  // As pendências sem prazo (`@/lib/pendencias-do-painel`) têm suíte própria
+  // (`pendencias-a-vista-no-painel`): aqui o banco não tem nenhuma.
+  const ehPendencia = () =>
+    tabela === "devolucoes" ||
+    calls.some(
+      (c) => c[0] === "eq" && c[1] === "status" && c[2] === "cancelled",
+    );
   builder.select = vi.fn((...argumentos: unknown[]) => {
     if (tabela === "reviews" || tabela === "marketplace_orders") {
       calls.push(["select", ...argumentos]);
@@ -204,7 +211,9 @@ function criarBuilder(tabela: string) {
                   ? respostaDosRecebimentos()
                   : ehPagoDepois()
                     ? RESPOSTA_PAGOS_DEPOIS
-                    : respostaDosPedidos(),
+                    : ehPendencia()
+                      ? { data: [], count: 0, error: null }
+                      : respostaDosPedidos(),
     ).then(resolve as never, reject as never);
   return builder;
 }

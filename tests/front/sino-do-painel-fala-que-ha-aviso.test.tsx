@@ -33,6 +33,8 @@ function criarContagemBuilder(tabela: string) {
     if (coluna === "payment_status" && valor === "pago_apos_expirar") {
       ehRecebimento = true;
     }
+    // Idem as pendências de pedido cancelado (`@/lib/pendencias-do-painel`).
+    if (coluna === "status" && valor === "cancelled") ehRecebimento = true;
     return builder;
   });
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase — mesmo padrão dos vizinhos deste diretório.

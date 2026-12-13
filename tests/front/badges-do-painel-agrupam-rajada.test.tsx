@@ -25,8 +25,10 @@ function builderOrders() {
   const builder: any = {};
   builder.select = vi.fn(() => builder);
   builder.eq = vi.fn(() => builder);
-  builder.in = vi.fn(() => {
-    preparo = true;
+  // "Para preparar" é o `.in("status", …)`; o dinheiro de pedido cancelado
+  // também usa `.in`, noutra coluna.
+  builder.in = vi.fn((coluna: string) => {
+    if (coluna === "status") preparo = true;
     return builder;
   });
   builder.or = vi.fn(() => builder);
