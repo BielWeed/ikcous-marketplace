@@ -152,7 +152,9 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // py-2 not-italic"); nenhuma classe existente mudou.
       // 02/12/2026 (#2398): entrou a faixa de lista incompleta e a linha da
       // ordem por preço; nenhuma classe existente mudou.
-      "7d4453362f1e8e45b7f432608d80f1aadd15003f467480d9026278c025f08faf",
+      // 12/12/2026 (1.5.315): entrou só a faixa da cópia sem resposta da loja;
+      // nenhuma classe existente mudou.
+      "ddff3c4eee833581a1779efcc9db2adb8b2cc790d23e2e654d984ae5c8bc0e27",
     ],
     [
       "SearchView",

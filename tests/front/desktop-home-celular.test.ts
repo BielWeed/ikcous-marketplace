@@ -57,7 +57,9 @@ const BASE: Record<string, string> = {
     // 02/12/2026 (#2398): entrou só a faixa de lista incompleta
     // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0") e a linha da ordem por preço
     // ("mb-2 text-xs text-zinc-600"); nenhuma classe antiga mudou.
-    "ec2c823ceb99ab188c27eb01449b30aa7ce1e64b8798ed94522fc0c9a4ce5566",
+    // 12/12/2026 (1.5.315): entrou só a faixa da cópia sem resposta da loja
+    // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
+    "b46b6904209eddaf8ee35e1d86e72e558dc24ecce69df4822d786c6e91d2a03d",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {
