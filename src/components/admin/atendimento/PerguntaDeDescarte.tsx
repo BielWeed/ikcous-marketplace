@@ -6,9 +6,15 @@ import { BOTAO_NEUTRO } from "./controles";
 export function PerguntaDeDescarte({
   aoContinuar,
   aoDescartar,
+  titulo = "Descartar o que você escreveu?",
+  rotuloDeContinuar = "Continuar editando",
+  classeDeContinuar = BOTAO_NEUTRO,
 }: {
   readonly aoContinuar: () => void;
   readonly aoDescartar: () => void;
+  readonly titulo?: string;
+  readonly rotuloDeContinuar?: string;
+  readonly classeDeContinuar?: string;
 }) {
   const continuar = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -31,7 +37,7 @@ export function PerguntaDeDescarte({
       >
         <div className="flex flex-col gap-2">
           <h2 id="atendimento-descarte-titulo" className="text-xl font-bold">
-            Descartar o que você escreveu?
+            {titulo}
           </h2>
           <p id="atendimento-descarte-texto" className="text-sm text-zinc-400">
             Se sair agora, o que você preencheu neste formulário será perdido.
@@ -42,9 +48,9 @@ export function PerguntaDeDescarte({
             ref={continuar}
             type="button"
             onClick={aoContinuar}
-            className={BOTAO_NEUTRO}
+            className={classeDeContinuar}
           >
-            Continuar editando
+            {rotuloDeContinuar}
           </button>
           <button type="button" onClick={aoDescartar} className={BOTAO_NEUTRO}>
             Descartar
