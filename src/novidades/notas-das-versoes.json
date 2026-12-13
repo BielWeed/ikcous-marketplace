@@ -1,4 +1,15 @@
 {
+  "1.5.322": {
+    "titulo": "Pendências à vista e nada confirmado sem querer",
+    "novidades": [],
+    "correcoes": [
+      "O sino, os Avisos e o \"Para fazer\" agora mostram pendências que ficavam escondidas: reembolso de devolução que falhou, pedido cancelado esperando o produto voltar, dinheiro de pedido cancelado e devolução ou coleta por concluir. As antigas que ainda estão abertas podem aparecer todas de uma vez.",
+      "Dois toques rápidos no mesmo lugar não confirmam mais devolução de dinheiro, cancelamento de pedido, recebimento ou exclusão antes de dar tempo de ler.",
+      "Ao registrar uma devolução, o painel pergunta antes de descartar o que já foi preenchido.",
+      "Com a letra do celular aumentada, a barra de salvar do produto deixa de cobrir o formulário."
+    ],
+    "melhorias": []
+  },
   "1.5.321": {
     "titulo": "Celular deitado e letra grande",
     "novidades": [],
@@ -794,7 +805,9 @@
       "Quando duas tentativas de gerar a etiqueta do Melhor Envio se cruzam e não dá para confirmar que a etiqueta saiu do carrinho de lá, a loja agora é avisada para conferir o carrinho antes de pagar.",
       "Quem paga um pedido depois de ele ser cancelado recebe o e-mail explicando o que aconteceu, mesmo quando o envio falhou na primeira vez."
     ],
-    "melhorias": ["Vários botões do painel voltaram a mostrar o contorno."]
+    "melhorias": [
+      "Vários botões do painel voltaram a mostrar o contorno."
+    ]
   },
   "1.5.255": {
     "titulo": "Troca que baixa a peça do estoque, tela do pedido nova e frete que explica o limite de peso",
