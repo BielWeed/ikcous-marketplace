@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
 import * as React from "react";
 
 import { GAVETA_NO_COMPUTADOR } from "@/components/desktop/medidas";
+import { useAvisarQueFechou } from "@/hooks/useCarenciaDeToque";
 import { cn } from "@/lib/utils";
 
 // O onOpenChange do consumidor, publicado para o SheetContent: é por ele
@@ -16,6 +17,7 @@ function Sheet({
   onOpenChange,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Root>) {
+  useAvisarQueFechou(props.open === true);
   return (
     <ContextoFechoDaFolha.Provider value={onOpenChange ?? null}>
       <SheetPrimitive.Root
