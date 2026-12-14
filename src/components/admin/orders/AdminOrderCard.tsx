@@ -37,7 +37,11 @@ import {
 } from "@/hooks/useAcabouDeMexer";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
-import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
+import {
+  toqueAtravessouJanela,
+  useAvisarQueFechou,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
@@ -209,6 +213,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     setPainel(null),
   );
   const janelaAberta = painel !== null;
+  useAvisarQueFechou(janelaAberta);
   useEffect(() => {
     if (!janelaAberta || !onJanelaDeAcaoAberta) return;
     onJanelaDeAcaoAberta(order.id, true);
@@ -878,6 +883,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
             aria-disabled={bloqueado && !isOffline ? true : undefined}
             onClick={(evento) => {
               if (toqueEmCartaoQueMexeu(evento)) return;
+              if (toqueAtravessouJanela(evento)) return;
               botaoQueAbriuRef.current = evento.currentTarget;
               avancar();
             }}

@@ -23,7 +23,11 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
-import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
+import {
+  toqueAtravessouJanela,
+  useAvisarQueFechou,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
@@ -217,6 +221,9 @@ export const AdminReviewsView = memo(function AdminReviewsView({
       : "todas";
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  // Os dois painéis fecham dentro do cartão e devolvem o "Aprovar" ao lugar.
+  useAvisarQueFechou(confirmDeleteId !== null);
+  useAvisarQueFechou(replyingTo !== null);
   const campoRespostaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRespostaTimerRef = useRef<number | null>(null);
   const limparScrollRespostaTimer = useCallback(() => {
@@ -1217,7 +1224,9 @@ export const AdminReviewsView = memo(function AdminReviewsView({
                   <button
                     type="button"
                     onClick={(e) => {
-                      if (!toqueCedoNaLista(e)) handleAprovar(review.id);
+                      if (toqueAtravessouJanela(e) || toqueCedoNaLista(e))
+                        return;
+                      handleAprovar(review.id);
                     }}
                     disabled={
                       acoesBloqueadas || isOffline || publicando.has(review.id)
