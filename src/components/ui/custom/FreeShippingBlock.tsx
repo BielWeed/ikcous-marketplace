@@ -8,6 +8,7 @@ import { useStore } from "@/contexts/StoreContext";
 // cidade" sempre que ela não empatar com a nacional (`!promessas.iguais`),
 // para nunca prometer grátis nacional que a loja não dá.
 import {
+  cardDeFreteSemEntrega,
   promessasDeFrete,
   semMetaDeFreteGratis,
 } from "@/lib/estrategias-de-frete";
@@ -62,22 +63,15 @@ export function AvisoDeFreteGratis({
   if (!(config.freeShippingMin > 0)) {
     return null;
   }
-  // Só retirada e sem transportadora: não há entrega para prometer grátis.
-  if (semMetaDeFreteGratis(config)) {
+  // "Só retirada" sem transportadora, ou com transportadora de outra regra
+  // (sem CEP a Home só anuncia a promessa LOCAL, e não há entrega na cidade).
+  if (cardDeFreteSemEntrega(config)) {
     return null;
   }
 
   const preset = presetDoConfig(config.freeShippingMin);
   const promessas = promessasDeFrete(config);
   const soLocal = !promessas.iguais;
-  // "Só retirada" com transportadora e a regra local sobrada: a Home só sabe
-  // anunciar a promessa LOCAL (sem CEP), e não há entrega na cidade — dizer
-  // "na cidade"/"na entrega local" seria prometer o que a loja não faz. Se a
-  // transportadora tem a MESMA regra (`iguais`), o aviso de antes vale.
-  if (promessas.local.estrategia === "desligado" && soLocal) {
-    return null;
-  }
-
   // FRETE V2: a sentinela 0,01 = "sempre grátis". Sem este ramo, a Home
   // mostrava a meta real de R$ 0,01: "Ganhe frete grátis em compras acima de
   // R$ 0,01" e "faltam R$ 0,01" — a loja que dá grátis SEMPRE não tem meta.

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { cardDeFreteSemEntrega } from "@/lib/estrategias-de-frete";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -73,10 +74,15 @@ export function AdminFreeShippingCardView({
   // config de verdade. `=== true`: contexto sem o campo lê como "não falhou".
   const configFalhou = configIndisponivel === true;
   const offline = useOnlineStatus();
-  // A mesma guarda do card na loja (FreeShippingBlock): sem valor de compra
-  // para o frete grátis, ele não aparece.
-  const semRegra =
-    configLoaded && !configFalhou && !(config.freeShippingMin > 0);
+  // As mesmas guardas do card na loja (FreeShippingBlock): por que ele sumiu.
+  let aviso: string | undefined;
+  if (configLoaded && !configFalhou) {
+    if (!(config.freeShippingMin > 0))
+      aviso = `Sem frete grátis por valor de compra, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
+    else if (cardDeFreteSemEntrega(config))
+      aviso =
+        "A loja só faz retirada na cidade, então o card não aparece na loja.";
+  }
   const estilo = config.freeShippingCardStyle ?? "completo";
   const [edicao, setEdicao] = useState({
     origem: estilo,
@@ -161,9 +167,7 @@ export function AdminFreeShippingCardView({
           Card de frete grátis
         </h1>
         <p className="mt-1 text-[13px] leading-[18px] text-zinc-400">
-          {semRegra
-            ? `Sem frete grátis por valor de compra, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`
-            : "Escolha como o aviso aparece na página inicial da loja."}
+          {aviso ?? "Escolha como o aviso aparece na página inicial da loja."}
         </p>
       </header>
       {/* Fora do fieldset de propósito: ele fica travado com a leitura falha,
@@ -207,7 +211,7 @@ export function AdminFreeShippingCardView({
               </span>
               {configLoaded &&
                 !configFalhou &&
-                !semRegra &&
+                !aviso &&
                 edicao.base === opcao && (
                   <span
                     data-ajuste-so-desktop=""

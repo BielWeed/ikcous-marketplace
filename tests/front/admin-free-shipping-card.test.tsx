@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { AvisoDeFreteGratis } from "@/components/ui/custom/FreeShippingBlock";
 import { AdminFreeShippingCardView } from "@/views/admin/AdminFreeShippingCardView";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -10,6 +11,7 @@ const estado = vi.hoisted(() => ({
   loaded: true,
   minimo: 150,
   falhou: false,
+  entrega: {} as Record<string, unknown>,
   updateConfig: vi.fn(),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
@@ -17,12 +19,14 @@ vi.mock("@/contexts/StoreContext", () => ({
     config: {
       freeShippingCardStyle: estado.style,
       freeShippingMin: estado.minimo,
+      ...estado.entrega,
     },
     configIndisponivel: estado.falhou,
     isLoaded: estado.loaded,
     updateConfig: estado.updateConfig,
   }),
 }));
+vi.mock("@/contexts/CartContext", () => ({ useCartContext: () => ({}) }));
 vi.mock("@/hooks/useOnlineStatus", () => ({
   useOnlineStatus: () => estado.offline,
 }));
@@ -40,6 +44,7 @@ describe("escolha do card de frete", () => {
     estado.loaded = true;
     estado.minimo = 150;
     estado.falhou = false;
+    estado.entrega = {};
     estado.updateConfig.mockReset().mockResolvedValue(true);
     container = document.createElement("div");
     root = createRoot(container);
@@ -181,4 +186,38 @@ describe("escolha do card de frete", () => {
       expect(container.textContent).not.toContain(AVISO);
     },
   );
+  const SO_RETIRADA =
+    "A loja só faz retirada na cidade, então o card não aparece na loja.";
+  const retirada = (transportadoras: string[], nacional?: string) => ({
+    localDeliveryEnabled: false,
+    enabledShippingMethods: transportadoras,
+    nationalShippingStrategy: nacional,
+  });
+  // O card de verdade é o juiz: a tela só pode dizer "Em uso" se ele aparece.
+  function cardNaLoja() {
+    const loja = document.createElement("div");
+    const raiz = createRoot(loja);
+    act(() => raiz.render(<AvisoDeFreteGratis cartTotal={0} />));
+    const apareceu = loja.childElementCount > 0;
+    act(() => raiz.unmount());
+    return apareceu;
+  }
+  it.each([
+    ["sem transportadora", retirada([])],
+    ["transportadora com outra regra", retirada(["sedex"], "desligado")],
+  ])("só retirada, %s: avisa e não diz Em uso", (_caso, entrega) => {
+    estado.entrega = entrega;
+    montar();
+    expect(cardNaLoja()).toBe(false);
+    expect(container.textContent).toContain(SO_RETIRADA);
+    expect(container.textContent).not.toContain("Ligue em");
+    expect(selo()).toBeNull();
+  });
+  it("só retirada com transportadora na mesma regra segue Em uso", () => {
+    estado.entrega = retirada(["sedex"]);
+    montar();
+    expect(cardNaLoja()).toBe(true);
+    expect(container.textContent).not.toContain(SO_RETIRADA);
+    expect(selo()?.textContent).toBe("Em uso");
+  });
 });

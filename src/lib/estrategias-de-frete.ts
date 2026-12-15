@@ -259,6 +259,16 @@ export function promessasDeFrete(config: ConfigDeFrete): PromessasDeFrete {
   return { local, nacional, iguais };
 }
 
+/**
+ * Só retirada sem entrega a que o aviso de frete grátis se refira: o card some
+ * da loja mesmo com valor salvo. Vale para o card e para a tela dele no painel.
+ */
+export function cardDeFreteSemEntrega(config: ConfigDeFrete): boolean {
+  if (semMetaDeFreteGratis(config)) return true;
+  const { local, iguais } = promessasDeFrete(config);
+  return local.estrategia === "desligado" && !iguais;
+}
+
 /** A promessa daquele canal vale para ESTE produto (marcado ou não)? */
 function promessaValeParaOProduto(
   canal: PromessaDeCanal,
