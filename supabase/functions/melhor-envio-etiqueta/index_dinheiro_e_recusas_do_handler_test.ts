@@ -7,7 +7,7 @@
 // para uma compra DUPLA), erro de gravação mascarado, protocolo do ME perdido
 // no histórico, recusas que virariam 200. Banco e Melhor Envio são dublês
 // locais (nada de rede, nada de token real); o dublê é próprio deste arquivo.
-import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.177.0/testing/asserts.ts"
+import { assert, assertEquals, assertStringIncludes, assertNotMatch } from "https://deno.land/std@0.177.0/testing/asserts.ts"
 
 // ── Costura de rede da porta de admin (mesma estratégia dos testes antigos) ──
 const fetchNativo = globalThis.fetch
@@ -107,6 +107,14 @@ type ConfigBanco = {
     linhasReivindicadas?: any[]
     /** A reivindicação devolve erro do banco JUNTO com uma linha. */
     erroNaReivindicacao?: boolean
+    /** A reivindicação não chega a gravar (par com `erroNaReivindicacao`). */
+    reivindicacaoNaoGrava?: boolean
+    /** Outra geração grava o vínculo dela no pedido durante a reivindicação. */
+    vinculoDeOutraGeracao?: string
+    /** A releitura do pedido feita depois da reivindicação devolve erro. */
+    erroNaReleituraDaReivindicacao?: boolean
+    /** Toda liberação do vínculo devolve erro do banco e não grava. */
+    erroNaLiberacao?: boolean
     /** O update que completa o pedido (url da etiqueta) falha. */
     erroNoUpdateDaUrl?: boolean
     erroNoUpdateDoCpf?: boolean
@@ -166,6 +174,9 @@ function banco(configuracao: ConfigBanco = {}) {
             }
             if ("shipping_label_id" in valores && valores.shipping_label_id === null) {
                 registro.liberacoes.push({ valores, filtros: [...no.filtros] })
+                if (configuracao.erroNaLiberacao) {
+                    return Promise.resolve({ data: null, error: { code: "XX000", message: "falha simulada" } })
+                }
                 if (bate) Object.assign(pedidoAtual, valores)
                 return Promise.resolve({ data: null, error: null })
             }
@@ -180,13 +191,17 @@ function banco(configuracao: ConfigBanco = {}) {
             // Reivindicação: shipping_label_id NULL -> labelId.
             registro.reivindicacoes.push({ valores, filtros: [...no.filtros] })
             const linhas = configuracao.linhasReivindicadas ?? [{ id: pedidoAtual?.id ?? "pedido-1" }]
-            if (bate && linhas.length) Object.assign(pedidoAtual, valores)
+            if (configuracao.vinculoDeOutraGeracao) pedidoAtual.shipping_label_id = configuracao.vinculoDeOutraGeracao
+            if (bate && linhas.length && !configuracao.reivindicacaoNaoGrava) Object.assign(pedidoAtual, valores)
             return Promise.resolve({
                 data: linhas,
                 error: configuracao.erroNaReivindicacao ? { code: "XX000", message: "falha simulada" } : null,
             })
         }
         leituras++
+        if (configuracao.erroNaReleituraDaReivindicacao && registro.reivindicacoes.length) {
+            return Promise.resolve({ data: null, error: { code: "XX000", message: "falha simulada" } })
+        }
         if (configuracao.erroNaLeituraDoPedido && leituras === 1) {
             return Promise.resolve({ data: pedidoAtual ? { ...pedidoAtual } : null, error: { code: "XX000", message: "falha simulada" } })
         }
@@ -244,6 +259,8 @@ type ConfigMe = {
     checkoutStatus?: number
     generateStatus?: number
     meExcecao?: boolean
+    /** O DELETE do item no carrinho não confirma. */
+    remocaoFalha?: boolean
 }
 
 /** Melhor Envio falso: roteia pela URL e CONTA o que foi chamado (assento do dinheiro). */
@@ -268,7 +285,7 @@ function melhorEnvio(opcoes: ConfigMe = {}) {
         }
         if (url.includes("/api/v2/me/cart/") && metodo === "DELETE") {
             registro.remocoes++
-            return resposta({})
+            return resposta({}, opcoes.remocaoFalha ? 500 : 200)
         }
         if (url.endsWith("/api/v2/me/shipment/checkout")) {
             registro.checkouts++
@@ -521,14 +538,79 @@ Deno.test("carrinho do ME que volta sem id (corpo nulo, texto ou lista): 502, se
 
 // ── A trava anti-compra-dupla (reivindicação) ───────────────────────────────
 
-Deno.test("reivindicação com erro do banco, mesmo trazendo uma linha: conta como corrida perdida (409), tira o item do carrinho e NÃO compra", async () => {
+Deno.test("reivindicação GRAVOU mas a resposta se perdeu: a releitura acha o vínculo, o item fica no carrinho e a compra segue UMA vez", async () => {
     const me = melhorEnvio()
     const supa = banco({ erroNaReivindicacao: true })
     const r = await gerar({ banco: supa, me })
+    assertEquals(r.status, 200)
+    assertEquals(r.corpo.label_id, LABEL_ID)
+    assertEquals(me.registro.remocoes, 0, "tirar o item daqui deixaria o pedido preso a uma etiqueta que não existe")
+    assertEquals(me.registro.checkouts, 1)
+    assertEquals(supa.registro.liberacoes, [])
+    assertEquals(supa.registro.pedidoAtual.shipping_label_id, LABEL_ID)
+
+    const segunda = await gerar({ banco: supa, me })
+    assertEquals(segunda.corpo.already, true)
+    assertEquals(me.registro.checkouts, 1)
+})
+
+Deno.test("reivindicação com erro do banco que NÃO gravou, mesmo trazendo uma linha: 409, tira o item do carrinho e NÃO compra", async () => {
+    const me = melhorEnvio()
+    const supa = banco({ erroNaReivindicacao: true, reivindicacaoNaoGrava: true })
+    const r = await gerar({ banco: supa, me })
     assertEquals(r.status, 409)
     assertEquals(r.corpo.resgate, true)
+    assertEquals(r.corpo.error, "Não deu para registrar a etiqueta no pedido e nada foi pago. Tente gerar de novo.")
     assertEquals(me.registro.checkouts, 0)
     assertEquals(me.registro.remocoes, 1)
+    assertEquals(supa.registro.pedidoAtual.shipping_label_id, null)
+})
+
+Deno.test("reivindicação e releitura com erro: solta o vínculo DESTA etiqueta antes de tirar o item do carrinho, sem comprar", async () => {
+    const me = melhorEnvio()
+    const supa = banco({ erroNaReivindicacao: true, erroNaReleituraDaReivindicacao: true })
+    const r = await gerar({ banco: supa, me })
+    assertEquals(r.status, 409)
+    assertEquals(r.corpo.error, "Não deu para registrar a etiqueta no pedido e nada foi pago. Tente gerar de novo.")
+    assertEquals(me.registro.checkouts, 0)
+    assertEquals(me.registro.remocoes, 1)
+    assertEquals(supa.registro.liberacoes.length, 1)
+    assertEquals(supa.registro.liberacoes[0].filtros, [
+        { metodo: "eq", coluna: "id", valor: "pedido-1" },
+        { metodo: "eq", coluna: "shipping_label_id", valor: LABEL_ID },
+    ])
+    assertEquals(supa.registro.pedidoAtual.shipping_label_id, null)
+})
+
+Deno.test("reivindicação, releitura e liberação com erro: o item NÃO sai do carrinho (o pedido pode estar ligado a ele) e a resposta nomeia o id", async () => {
+    const me = melhorEnvio()
+    const supa = banco({ erroNaReivindicacao: true, erroNaReleituraDaReivindicacao: true, erroNaLiberacao: true })
+    const r = await gerar({ banco: supa, me })
+    assertEquals(r.status, 500)
+    assertEquals(r.corpo.resgate, true)
+    assertEquals(r.corpo.label_id, LABEL_ID)
+    assertStringIncludes(r.corpo.error, LABEL_ID)
+    assertStringIncludes(r.corpo.error, "Nada foi pago")
+    assertEquals(me.registro.checkouts, 0)
+    assertEquals(me.registro.remocoes, 0)
+    assertEquals(supa.registro.liberacoes.length, 3)
+    assertEquals(supa.registro.eventos.at(-1).payload.etapa, "reivindicacao")
+})
+
+Deno.test("erro na reivindicação com o vínculo de OUTRA geração no pedido: a resposta continua sendo 'em andamento'", async () => {
+    const supa = banco({ erroNaReivindicacao: true, reivindicacaoNaoGrava: true, vinculoDeOutraGeracao: "label-de-outra" })
+    const r = await gerar({ banco: supa })
+    assertEquals(r.status, 409)
+    assertStringIncludes(r.corpo.error, "em andamento")
+    assertEquals(supa.registro.pedidoAtual.shipping_label_id, "label-de-outra")
+})
+
+Deno.test("vínculo não gravado e remoção do carrinho sem confirmação: manda conferir o carrinho, sem o 'tente gerar de novo' solto", async () => {
+    const me = melhorEnvio({ remocaoFalha: true })
+    const r = await gerar({ banco: banco({ erroNaReivindicacao: true, reivindicacaoNaoGrava: true }), me })
+    assertStringIncludes(r.corpo.error, "nada foi pago")
+    assertStringIncludes(r.corpo.error, "Confira o carrinho")
+    assertNotMatch(r.corpo.error, /em andamento|Tente gerar de novo/)
 })
 
 Deno.test("corrida perdida na reivindicação: 409, item removido, nada pago e o protocolo do ME fica no histórico", async () => {

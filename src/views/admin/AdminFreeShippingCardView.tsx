@@ -7,6 +7,7 @@ import {
   cardDeFreteSemEntrega,
   semMetaDeFreteGratis,
 } from "@/lib/estrategias-de-frete";
+import { modoDaEntregaNaCidade } from "@/lib/guarda-de-frete";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -88,7 +89,10 @@ export function AdminFreeShippingCardView({
       aviso =
         "A loja só faz retirada na cidade, então o card não aparece na loja.";
     else if (!(config.freeShippingMin > 0))
-      aviso = `Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
+      aviso =
+        modoDaEntregaNaCidade(config) === "so_retiro"
+          ? `Sem frete grátis por valor de compra, o card não aparece na loja. Como a loja só faz retirada na cidade, ligue em ${NOMES_DO_PAINEL["admin-shipping"]} o mesmo valor na sua região e fora da região.`
+          : `Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
   }
   const estilo = config.freeShippingCardStyle ?? "completo";
   const [edicao, setEdicao] = useState({
