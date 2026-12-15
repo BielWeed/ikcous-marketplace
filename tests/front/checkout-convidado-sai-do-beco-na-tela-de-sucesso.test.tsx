@@ -405,10 +405,13 @@ describe("CheckoutView — convidado sem beco na tela de sucesso (CheckoutView-3
     );
     expect(botaoMeusPedidos).not.toBeUndefined();
     expect(hospedeiro.textContent).not.toContain("Guarde o número do pedido");
-    // Pedido de quem tem conta não vence sozinho em 3 dias: a tela segue
-    // dizendo só o que dizia, sem o aviso de aceite da convidada.
+    // Pedido de quem tem conta vence em 7 dias (não em 3): a tela diz o
+    // prazo dela, sem o da convidada.
     expect(hospedeiro.textContent).toContain("A loja vai cuidar da entrega.");
-    expect(hospedeiro.textContent).not.toContain("aceitar o pedido");
+    expect(hospedeiro.textContent).toContain(
+      "A loja tem até 7 dias para aceitar o pedido; sem aceite, ele é cancelado.",
+    );
+    expect(hospedeiro.textContent).not.toContain("3 dias");
 
     await act(async () => {
       botaoMeusPedidos!.click();

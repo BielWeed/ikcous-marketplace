@@ -36,7 +36,10 @@ import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { podeAnularVendaDoBalcao } from "@/lib/anulacao-do-balcao";
-import { visitantePendentePassouDoPrazo } from "@/lib/vagas-de-visitante";
+import {
+  contaPendentePassouDoPrazo,
+  visitantePendentePassouDoPrazo,
+} from "@/lib/vagas-de-visitante";
 import type { Order } from "@/types";
 import { type ReactElement, useRef, useState } from "react";
 import { AvisoFalhaNaLeituraDasDevolucoes } from "./DevolucaoDoPedidoAdminCard";
@@ -127,9 +130,20 @@ export function DesfazerRecebimento({
     abertura !== null && agoraDoPainel === abertura.pulso
       ? abertura.instante
       : agoraDoPainel;
-  const visitanteVencidoAoDesfazer =
-    !ehVendaDoBalcao &&
-    visitantePendentePassouDoPrazo(order, agoraDaConfirmacao);
+  // Desfazer devolve o pagamento para "em branco": se o pedido ainda não foi
+  // aceito e já passou do prazo, a próxima conferência do banco o cancela.
+  let avisoDeCancelamento = "";
+  if (!ehVendaDoBalcao) {
+    let jaPassou = "";
+    if (visitantePendentePassouDoPrazo(order, agoraDaConfirmacao)) {
+      jaPassou = "sem conta ainda não foi aceito e já passou das 72 h";
+    } else if (contaPendentePassouDoPrazo(order, agoraDaConfirmacao)) {
+      jaPassou = "com conta ainda não foi aceito e já passou dos 7 dias";
+    }
+    if (jaPassou) {
+      avisoDeCancelamento = ` Como este pedido ${jaPassou}, desfazer o recebimento faz o sistema cancelá-lo sozinho e devolver as peças ao estoque na próxima conferência. Se a compra ainda vale, aceite o pedido antes de desfazer.`;
+    }
+  }
 
   return (
     <>
@@ -180,7 +194,7 @@ export function DesfazerRecebimento({
                   ? "Conferindo as devoluções deste pedido…"
                   : ehVendaDoBalcao
                     ? `Depois de desfazer, esta venda não poderá mais ser anulada, o botão Registrar devolução sai da ficha e o estoque não volta.${aindaSePodeAnular ? " Para cancelar de verdade, use Anular." : " A venda deixa de constar como recebida."}`
-                    : `O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução nem você registrar uma pela ficha.${visitanteVencidoAoDesfazer ? " Como este pedido sem conta ainda não foi aceito e já passou das 72 h, desfazer o recebimento faz o sistema cancelá-lo sozinho e devolver as peças ao estoque na próxima conferência. Se a compra ainda vale, aceite o pedido antes de desfazer." : ""}`}
+                    : `O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução nem você registrar uma pela ficha.${avisoDeCancelamento}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {naLista && erro && (

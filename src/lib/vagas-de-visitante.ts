@@ -7,6 +7,10 @@ export const LIMITE_DE_VAGAS_DE_VISITANTE = 10;
 // Pedido de CONTA (user_id não nulo) na entrega/retirada que a lojista não
 // aceitou: o banco o cancela em 7 dias (migration 1703); o de visitante, em 72 h.
 export const DIAS_PARA_VENCER_PEDIDO_DE_CONTA = 7;
+// E só o criado a partir daqui: o anterior à regra nunca é cancelado por ela
+// (a mesma constante do banco e da edge `aviso-visitante-vence.ts`).
+export const INICIO_DA_REGRA_DE_CONTA_ISO = "2026-12-03T18:00:00.000Z";
+const JANELA_DA_CONTA_MS = DIAS_PARA_VENCER_PEDIDO_DE_CONTA * 24 * HORA_MS;
 
 type PedidoParaVaga = Pick<Order, "userId" | "status" | "createdAt"> & {
   paymentMethod: Order["paymentMethod"] | null;
@@ -87,6 +91,55 @@ export function visitantePendentePassouDoPrazo(
   );
 }
 
+// Quando o banco passa a poder cancelar o pedido de CONTA não aceito; `null`
+// se esta regra nunca o alcança (sem conta, pago pelo app, já aceito, data
+// ilegível ou criado antes do início).
+function vencimentoDaContaMs(pedido: PedidoParaVaga): number | null {
+  if (
+    pedido.userId == null ||
+    pedido.status !== "pending" ||
+    pedido.paymentMethod === "online"
+  ) {
+    return null;
+  }
+  const criado = criadoEmMs(pedido.createdAt);
+  return criado >= Date.parse(INICIO_DA_REGRA_DE_CONTA_ISO)
+    ? criado + JANELA_DA_CONTA_MS
+    : null;
+}
+
+export function contaPendentePassouDoPrazo(
+  pedido: PedidoParaVaga,
+  agora: number,
+): boolean {
+  const vencimento = vencimentoDaContaMs(pedido);
+  return vencimento !== null && vencimento <= agora;
+}
+
+export function prazoParaAceitarConta(
+  pedido: PedidoParaVaga & Pick<Order, "paymentStatus">,
+): string | null {
+  const vencimento = vencimentoDaContaMs(pedido);
+  if (vencimento === null || pedido.paymentStatus != null) return null;
+  // 7 dias depois cai no mesmo dia da semana da compra: sem a data, o prazo
+  // de um pedido feito hoje pareceria ser hoje.
+  return formatarPrazo(vencimento, {
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+  });
+}
+
+function formatarPrazo(
+  vencimentoMs: number,
+  partesDoDia: Intl.DateTimeFormatOptions,
+): string {
+  const prazo = new Date(vencimentoMs);
+  const dia = dataNoFusoDaLoja(prazo, partesDoDia);
+  const [hora, minuto] = horarioDoPrazo.format(prazo).split(":");
+  return `${dia}, ${hora}h${minuto === "00" ? "" : minuto}`;
+}
+
 export function prazoParaAceitarVisitante(
   pedido: PedidoParaVaga & Pick<Order, "paymentStatus">,
 ): string | null {
@@ -97,10 +150,7 @@ export function prazoParaAceitarVisitante(
   if (pedido.paymentStatus != null) return null;
   const criado = criadoEmMs(pedido.createdAt);
   if (!Number.isFinite(criado)) return null;
-  const prazo = new Date(criado + JANELA_MS);
-  const dia = dataNoFusoDaLoja(prazo, { weekday: "long" });
-  const [hora, minuto] = horarioDoPrazo.format(prazo).split(":");
-  return `${dia}, ${hora}h${minuto === "00" ? "" : minuto}`;
+  return formatarPrazo(criado + JANELA_MS, { weekday: "long" });
 }
 
 export function tempoSegurandoEstoque(

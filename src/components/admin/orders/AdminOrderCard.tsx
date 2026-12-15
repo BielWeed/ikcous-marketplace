@@ -71,6 +71,7 @@ import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import {
+  prazoParaAceitarConta,
   prazoParaAceitarVisitante,
   tempoSegurandoEstoque,
 } from "@/lib/vagas-de-visitante";
@@ -263,7 +264,9 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   const anoAtual = anoNoFusoDaLoja(agoraData);
   const tempo = horarioRelativo(order.createdAt, agoraData);
   const tempoDeEstoque = tempoSegurandoEstoque(order, agora);
-  const prazoDaVisitante = prazoParaAceitarVisitante(order);
+  // Visitante (72 h) ou conta (7 dias): no máximo um dos dois vale.
+  const prazoDeAceite =
+    prazoParaAceitarVisitante(order) ?? prazoParaAceitarConta(order);
   const formatarNoCartao = (iso: string): string | null => {
     const data = new Date(iso);
     if (Number.isNaN(data.getTime())) return null;
@@ -786,10 +789,10 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           className="mb-2"
         />
       )}
-      {prazoDaVisitante && (
+      {prazoDeAceite && (
         <p className="mb-2 text-xs text-zinc-300">
-          Aceite até {prazoDaVisitante}, ou o pedido é cancelado e as peças
-          voltam para a loja.
+          Aceite até {prazoDeAceite}, ou o pedido é cancelado e as peças voltam
+          para a loja.
         </p>
       )}
       {tempoDeEstoque && (
