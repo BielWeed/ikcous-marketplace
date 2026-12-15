@@ -8,11 +8,17 @@ const estado = vi.hoisted(() => ({
   style: "completo",
   offline: false,
   loaded: true,
+  minimo: 150,
+  falhou: false,
   updateConfig: vi.fn(),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { freeShippingCardStyle: estado.style },
+    config: {
+      freeShippingCardStyle: estado.style,
+      freeShippingMin: estado.minimo,
+    },
+    configIndisponivel: estado.falhou,
     isLoaded: estado.loaded,
     updateConfig: estado.updateConfig,
   }),
@@ -32,6 +38,8 @@ describe("escolha do card de frete", () => {
     estado.style = "completo";
     estado.offline = false;
     estado.loaded = true;
+    estado.minimo = 150;
+    estado.falhou = false;
     estado.updateConfig.mockReset().mockResolvedValue(true);
     container = document.createElement("div");
     root = createRoot(container);
@@ -138,4 +146,39 @@ describe("escolha do card de frete", () => {
     montar(false);
     expect(radio("compacto").matches(":disabled")).toBe(true);
   });
+  const AVISO =
+    "Sem frete grátis por valor de compra, o card não aparece na loja. Ligue em Entrega e frete.";
+  const selo = () =>
+    container.querySelector("[data-ajuste-frete-gratis-em-uso]");
+  // 0 é a regra desligada; -1 é "por produto", que também não tem card.
+  it.each([0, -1])(
+    "sem regra por valor (%s) avisa onde ligar e não diz que o card está em uso",
+    (minimo) => {
+      estado.minimo = minimo;
+      montar();
+      expect(container.textContent).toContain(AVISO);
+      expect(container.textContent).not.toContain("aparece na página inicial");
+      expect(selo()).toBeNull();
+    },
+  );
+  it.each([150, 0.01])(
+    "com regra por valor (%s) segue dizendo Em uso, sem aviso",
+    (minimo) => {
+      estado.minimo = minimo;
+      montar();
+      expect(container.textContent).not.toContain(AVISO);
+      expect(container.textContent).toContain("aparece na página inicial");
+      expect(selo()?.textContent).toBe("Em uso");
+    },
+  );
+  it.each(["carregando", "falha"])(
+    "sem conhecer a regra da loja (%s) não afirma que ela está desligada",
+    (situacao) => {
+      estado.minimo = 0;
+      estado.loaded = situacao !== "carregando";
+      estado.falhou = situacao === "falha";
+      montar();
+      expect(container.textContent).not.toContain(AVISO);
+    },
+  );
 });
