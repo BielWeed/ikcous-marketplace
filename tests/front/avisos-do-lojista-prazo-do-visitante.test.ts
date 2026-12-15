@@ -65,3 +65,43 @@ describe("sino — o pedido de visitante diz até quando aceitar", () => {
     ).toBe("R$ 100,00");
   });
 });
+
+// Terça, 15/12, às 10h de São Paulo (depois do início da regra de conta): vence
+// terça, 22/12, às 10h (`expirar_pedidos_vencidos`, migration 20261703000000).
+const DE_CONTA = {
+  user_id: "u-1",
+  created_at: "2026-12-15T13:00:00+00:00",
+};
+
+describe("sino — o pedido de conta também diz até quando aceitar", () => {
+  it("conta na entrega/retirada, sem aceite: valor e o prazo de 7 dias com a data", () => {
+    expect(detalhe(DE_CONTA)).toBe(
+      "R$ 100,00 — aceite até terça-feira, 22/12, 10h",
+    );
+    expect(detalhe({ ...DE_CONTA, payment_method: null })).toBe(
+      "R$ 100,00 — aceite até terça-feira, 22/12, 10h",
+    );
+  });
+
+  it("fora do que o banco cancela: antes do início, online, aceito ou com cobrança", () => {
+    for (const sobre of [
+      { created_at: "2026-12-03T17:59:59+00:00" },
+      { payment_method: "online" },
+      { status: "processing" },
+      { gateway_payment_id: "cobranca-ficticia" },
+    ]) {
+      expect(detalhe({ ...DE_CONTA, ...sobre })).toBe("R$ 100,00");
+    }
+  });
+});
+
+describe("sino — pendente já marcado como pago não vence", () => {
+  it("visitante ou conta com o recebimento registrado: só o valor", () => {
+    expect(detalhe({ payment_status: "recebido_na_entrega" })).toBe(
+      "R$ 100,00",
+    );
+    expect(
+      detalhe({ ...DE_CONTA, payment_status: "recebido_na_entrega" }),
+    ).toBe("R$ 100,00");
+  });
+});

@@ -97,6 +97,7 @@ describe("o cálculo do prazo do pedido de conta", () => {
       { status: "processing" as const },
       { status: "cancelled" as const },
       { paymentStatus: "recebido_na_entrega" as const },
+      { gatewayPaymentId: "cobranca-ficticia" },
       { createdAt: "2026-12-15T13:00:00" },
       { createdAt: "invalida" },
     ]) {

@@ -38,6 +38,7 @@ import {
 } from "@/hooks/useRotulosDasVariacoes";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { AVISO_DE_ACEITE_DA_CONTA } from "@/lib/aviso-de-aceite-da-visitante";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
 import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
@@ -96,6 +97,7 @@ import {
   textoDevolucao,
 } from "@/lib/texto-estorno-do-cliente";
 import { cn, formatCurrency } from "@/lib/utils";
+import { prazoParaAceitarConta } from "@/lib/vagas-de-visitante";
 import { escolherVersaoDoPedido } from "@/lib/versao-do-pedido";
 import type {
   Order,
@@ -1689,6 +1691,10 @@ export function OrderDetailsView({
         ? COMPRA_NA_LOJA
         : statusConfig[order.status as OrderStatus] || statusConfig.pending;
   const StatusIcon = currentStatus.icon;
+  // Conta, na entrega/retirada: a mesma frase de "Pedido recebido!", e só para
+  // quem o banco cancela sem aceite (`prazoParaAceitarConta` devolve null fora).
+  const avisoDeAceite =
+    prazoParaAceitarConta(order) === null ? "" : ` ${AVISO_DE_ACEITE_DA_CONTA}`;
   const statusDescription =
     order.status === "pending"
       ? pendingDescription(order.paymentStatus, {
@@ -1699,7 +1705,7 @@ export function OrderDetailsView({
           subtotal: order.subtotal,
           discount: order.discount,
           shipping: order.shipping,
-        })
+        }) + avisoDeAceite
       : order.status === "cancelled"
         ? cancelledDescription(
             order.paymentStatus,

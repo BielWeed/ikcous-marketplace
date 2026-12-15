@@ -12,8 +12,10 @@ export const AVISO_DE_ACEITE_DA_VISITANTE =
   "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
 
 // O pedido de quem TEM conta, nas mesmas condições, vence em 7 dias
-// (`DIAS_PARA_VENCER_PEDIDO_DE_CONTA`; migration 20261703000000). Só a tela
-// "Pedido recebido!" a usa: o pedido que ela mostra acabou de ser criado, logo
-// é sempre posterior ao início da regra.
+// (`DIAS_PARA_VENCER_PEDIDO_DE_CONTA`; migration 20261703000000). Usam a
+// frase: a tela "Pedido recebido!" (pedido recém-criado, sempre posterior ao
+// início da regra), o detalhe do pedido da cliente (só quando
+// `prazoParaAceitarConta` dá prazo) e o comprovante por e-mail, que guarda a
+// sua cópia em `comprovante.ts` como a da visitante.
 export const AVISO_DE_ACEITE_DA_CONTA =
   "A loja tem até 7 dias para aceitar o pedido; sem aceite, ele é cancelado.";
