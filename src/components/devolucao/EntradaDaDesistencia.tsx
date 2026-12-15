@@ -12,9 +12,11 @@ const Folha = lazyRetentavel(() =>
 export function EntradaDaDesistencia({
   origem,
   whatsappDaLoja,
+  onVerMeusPedidos,
 }: {
   origem: "rastreio" | "sobre" | "pedido";
   whatsappDaLoja?: string | null;
+  onVerMeusPedidos?: () => void;
 }) {
   const gatilho = useRef<HTMLButtonElement>(null);
   const [aberta, setAberta] = useState(false);
@@ -97,6 +99,7 @@ export function EntradaDaDesistencia({
               onFechar={() => setAberta(false)}
               voltarFoco={() => gatilho.current?.focus()}
               whatsappDaLoja={whatsappDaLoja}
+              onVerMeusPedidos={onVerMeusPedidos}
             />
           </Suspense>
         </LimiteDePedaco>
