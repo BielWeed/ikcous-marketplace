@@ -14,6 +14,10 @@ import {
   rascunhoVazio,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
+import {
+  lerRetiradaEscolhida,
+  salvarRetiradaEscolhida,
+} from "@/lib/retirada-escolhida";
 import type { CartItem, Product } from "@/types";
 
 const toastInfo = vi.fn();
@@ -146,6 +150,43 @@ describe("CartContext — 'Carrinho limpo' só aparece quando a pessoa esvazia",
       cupom: null,
     });
     expect(rascunho?.trocoPara).toBeUndefined();
+  });
+
+  function marcarRetirada() {
+    salvarRetiradaEscolhida(sessionStorage, {
+      opcaoId: "store-pickup",
+      cep: "38500000",
+      assinatura: "prod-1:1",
+      conta: null,
+    });
+  }
+  const marcaDeRetirada = () =>
+    lerRetiradaEscolhida(sessionStorage, {
+      cep: "38500000",
+      assinatura: "prod-1:1",
+      conta: null,
+    });
+
+  it("esvaziar o carrinho apaga a escolha de 'Retirar na loja' guardada na sessão", async () => {
+    marcarRetirada();
+    expect(marcaDeRetirada()).toBe("store-pickup");
+
+    await act(async () => {
+      atual.clearCart({ silencioso: true });
+    });
+
+    expect(marcaDeRetirada()).toBeNull();
+  });
+
+  it("concluir a compra do visitante apaga a escolha de 'Retirar na loja'", async () => {
+    marcarRetirada();
+
+    await act(async () => {
+      atual.concluirCompra([{ product: produto, quantity: 1 }]);
+    });
+
+    expect(atual.cart).toHaveLength(0);
+    expect(marcaDeRetirada()).toBeNull();
   });
 
   it("limpar por conclusão de compra (silencioso) esvazia sem nenhum aviso", async () => {

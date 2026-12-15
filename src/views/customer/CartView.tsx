@@ -1648,6 +1648,7 @@ function ConteudoDoCarrinho({
                       <div data-carrinho-peca="frete" className="space-y-3">
                         <ShippingCalculator
                           key={user?.id ?? "convidado"}
+                          contaDoCliente={user?.id ?? null}
                           cart={cart}
                           selectedOption={selectedShippingOption}
                           selecaoEscolhidaPelaCliente={
