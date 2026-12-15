@@ -212,6 +212,12 @@ const LITERAIS_DO_ATALHO_DA_ETIQUETA = new Set([
   "scroll-mt-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
 ]);
 
+// Atalho da ficha do cancelado para os pedidos cancelados (14/12/2026). Literal
+// NOVO, fora da lista de 189.
+const LITERAIS_DO_ATALHO_DOS_CANCELADOS = new Set([
+  "flex min-h-11 w-full items-center rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60",
+]);
+
 // LOTE-755 (29/11/2026): os dois "Tentar de novo" pequenos (32 px) ganharam
 // `className="h-11"` para o alvo de toque de 44 px. Literais NOVOS, fora da
 // lista de 180, como o atalho da etiqueta acima.
@@ -268,6 +274,7 @@ function conferirPreservacao(texto: string) {
         literal !== "print:hidden" &&
         literal !== classeDoAvisoDeRastreio &&
         !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal) &&
+        !LITERAIS_DO_ATALHO_DOS_CANCELADOS.has(literal) &&
         !LITERAIS_DO_ALVO_DE_TOQUE.has(literal) &&
         !LITERAIS_DO_RASTREIO_SALVO_AGORA.has(literal) &&
         !LITERAIS_DO_ITEM_SEM_FOTO.has(literal),
@@ -362,6 +369,8 @@ function conferirDistribuicao(
 async function conferirEstados(texto: string) {
   expect(filhosDaGrade(texto).map((no) => no.tagName.getText())).toEqual([
     "OrderHeader",
+    // Atalho para os pedidos cancelados: linha inteira em xl, como o topo.
+    "button",
     // Quando a cliente desistiu (ou não deu para conferir), vem logo abaixo do topo.
     "DesistenciaNaFicha",
     // Atalho "Etiqueta" (lote 571): ocupa a linha inteira em xl, como o topo.

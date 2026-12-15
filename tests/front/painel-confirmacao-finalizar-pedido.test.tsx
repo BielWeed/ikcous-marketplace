@@ -27,6 +27,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 function pedidoBase(sobre: Partial<Order> = {}): Order {
   return {
     id: "pedido-abc123",
+    userId: "cliente-1",
     customer: {
       name: "Maria Aparecida dos Santos",
       whatsapp: "11999999999",
@@ -55,6 +56,9 @@ function pedidoBase(sobre: Partial<Order> = {}): Order {
     ...sobre,
   };
 }
+
+const TEXTO_SEM_CONTA =
+  "A cliente não recebe aviso automático, e o prazo de devolução começa a contar hoje. Depois não dá para voltar etapa.";
 
 function botaoPorTexto(
   raizDom: ParentNode,
@@ -200,6 +204,18 @@ describe("Confirmação antes de finalizar pedido — AdminOrderCard", () => {
     );
     expect(texto).not.toContain('"Pedido entregue"');
   });
+
+  it.each([false, true])(
+    "pedido sem conta não promete aviso (retirada: %s)",
+    async (retiradaNaLoja) => {
+      montar(pedidoBase({ userId: undefined, retiradaNaLoja }));
+      await act(async () => botaoAvancarEm(hospedeiro)!.click());
+
+      const texto = dialogo()?.textContent ?? "";
+      expect(texto).toContain(TEXTO_SEM_CONTA);
+      expect(texto).not.toContain("recebe o aviso");
+    },
+  );
 
   it.each([
     { de: "pending", para: "processing" },
@@ -495,6 +511,18 @@ describe("Confirmação antes de finalizar pedido — OrderDetail", () => {
     );
     expect(texto).not.toContain('"Pedido entregue"');
   });
+
+  it.each([false, true])(
+    "pedido sem conta não promete aviso (retirada: %s)",
+    async (retiradaNaLoja) => {
+      await montar(pedidoBase({ userId: undefined, retiradaNaLoja }));
+      await act(async () => botaoAvancarEm(hospedeiro)!.click());
+
+      const texto = dialogo()?.textContent ?? "";
+      expect(texto).toContain(TEXTO_SEM_CONTA);
+      expect(texto).not.toContain("recebe o aviso");
+    },
+  );
 
   it.each([
     { de: "pending", para: "processing" },

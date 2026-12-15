@@ -50,6 +50,7 @@ export function FolhaDeResposta({
   produto,
   pergunta,
   resposta,
+  editando,
   aoMudarResposta,
   aoPublicar,
   enviando,
@@ -64,6 +65,7 @@ export function FolhaDeResposta({
   readonly produto: string | undefined;
   readonly pergunta: string;
   readonly resposta: string;
+  readonly editando?: boolean;
   readonly aoMudarResposta: (texto: string) => void;
   readonly aoPublicar: () => void;
   readonly enviando: boolean;
@@ -250,7 +252,10 @@ export function FolhaDeResposta({
               )}
               <p className="flex items-center gap-2 text-sm text-zinc-300">
                 <Send aria-hidden="true" className="size-4 shrink-0" />
-                Avisa a cliente no app
+                {/* O banco avisa uma vez só por pergunta. */}
+                {editando
+                  ? "Pode não avisar a cliente de novo"
+                  : "Avisa a cliente no app"}
               </p>
             </div>
 

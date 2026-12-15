@@ -840,6 +840,16 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     const recado = consumirPedidoDoPainelDeCancelados();
     if (recado) setChamadoDoPainel(recado);
   }, [active]);
+  // O mesmo chamado, vindo da ficha (a tela já está à vista). Relê a lista:
+  // quem chega pelo push pode ter um cancelamento de agora há pouco.
+  const abrirCanceladosDaFicha = useCallback(
+    (pedidoId: string) => {
+      void fetchPedidosCancelados(true).catch(() => {});
+      setChamadoDoPainel({ pedidoId });
+      onNavigate("admin-orders");
+    },
+    [fetchPedidosCancelados, onNavigate],
+  );
 
   // Atalho do Início ("Ver pedidos em aberto"): abre Pedidos LIMPO. O filtro,
   // a busca, o período, o pagamento, o canal e a página da última visita ficam
@@ -3046,6 +3056,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             onRegistrarPagamento={registrarPagamentoNaFicha}
             storeName={storeNameDaLoja}
             onAbrirDevolucoes={abrirDevolucoes}
+            onAbrirCancelados={
+              precisaConfirmarRetornoDoProduto(selectedOrder) ||
+              baldeDeEstorno(selectedOrder) === "devolver_agora"
+                ? abrirCanceladosDaFicha
+                : undefined
+            }
             onRascunhoPendente={aoMudarRascunhoDaFicha}
             onEstornado={aoEstornarNaFicha}
             onTrackingSaved={aoSalvarRastreioNaFicha}

@@ -1,4 +1,14 @@
 {
+  "1.5.325": {
+    "titulo": "Pedido cancelado com o botão à mão e textos sem promessa a mais",
+    "novidades": [],
+    "correcoes": [
+      "Na ficha de um pedido cancelado que não foi pago pelo site e ainda espera o produto voltar ou o dinheiro ser devolvido, o botão \"Resolver nos pedidos cancelados\" leva à lista com o pedido marcado.",
+      "Ao finalizar um pedido de quem comprou sem conta, o painel avisa que a cliente não recebe aviso automático.",
+      "Ao editar uma resposta, o painel não promete mais um novo aviso: a cliente pode não ser avisada de novo."
+    ],
+    "melhorias": []
+  },
   "1.5.324": {
     "titulo": "Cada aviso abre onde se resolve",
     "novidades": [],
