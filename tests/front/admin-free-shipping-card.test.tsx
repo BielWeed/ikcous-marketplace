@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { AvisoDeFreteGratis } from "@/components/ui/custom/FreeShippingBlock";
 import { AdminFreeShippingCardView } from "@/views/admin/AdminFreeShippingCardView";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -8,15 +9,24 @@ const estado = vi.hoisted(() => ({
   style: "completo",
   offline: false,
   loaded: true,
+  minimo: 150,
+  falhou: false,
+  entrega: {} as Record<string, unknown>,
   updateConfig: vi.fn(),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { freeShippingCardStyle: estado.style },
+    config: {
+      freeShippingCardStyle: estado.style,
+      freeShippingMin: estado.minimo,
+      ...estado.entrega,
+    },
+    configIndisponivel: estado.falhou,
     isLoaded: estado.loaded,
     updateConfig: estado.updateConfig,
   }),
 }));
+vi.mock("@/contexts/CartContext", () => ({ useCartContext: () => ({}) }));
 vi.mock("@/hooks/useOnlineStatus", () => ({
   useOnlineStatus: () => estado.offline,
 }));
@@ -32,6 +42,9 @@ describe("escolha do card de frete", () => {
     estado.style = "completo";
     estado.offline = false;
     estado.loaded = true;
+    estado.minimo = 150;
+    estado.falhou = false;
+    estado.entrega = {};
     estado.updateConfig.mockReset().mockResolvedValue(true);
     container = document.createElement("div");
     root = createRoot(container);
@@ -137,5 +150,89 @@ describe("escolha do card de frete", () => {
     estado.loaded = true;
     montar(false);
     expect(radio("compacto").matches(":disabled")).toBe(true);
+  });
+  const AVISO =
+    "Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em Entrega e frete.";
+  const selo = () =>
+    container.querySelector("[data-ajuste-frete-gratis-em-uso]");
+  // 0 é a regra desligada; -1 é "por produto", que também não tem card.
+  it.each([0, -1])(
+    "sem regra por valor (%s) avisa onde ligar e não diz que o card está em uso",
+    (minimo) => {
+      estado.minimo = minimo;
+      montar();
+      expect(container.textContent).toContain(AVISO);
+      expect(container.textContent).not.toContain("aparece na página inicial");
+      expect(selo()).toBeNull();
+    },
+  );
+  it.each([150, 0.01])(
+    "com regra por valor (%s) segue dizendo Em uso, sem aviso",
+    (minimo) => {
+      estado.minimo = minimo;
+      montar();
+      expect(container.textContent).not.toContain(AVISO);
+      expect(container.textContent).toContain("aparece na página inicial");
+      expect(selo()?.textContent).toBe("Em uso");
+    },
+  );
+  it.each(["carregando", "falha"])(
+    "sem conhecer a regra da loja (%s) não afirma que ela está desligada",
+    (situacao) => {
+      estado.minimo = 0;
+      estado.loaded = situacao !== "carregando";
+      estado.falhou = situacao === "falha";
+      montar();
+      expect(container.textContent).not.toContain(AVISO);
+    },
+  );
+  const SO_RETIRADA =
+    "A loja só faz retirada na cidade, então o card não aparece na loja.";
+  const retirada = (transportadoras: string[], nacional?: string) => ({
+    localDeliveryEnabled: false,
+    enabledShippingMethods: transportadoras,
+    nationalShippingStrategy: nacional,
+  });
+  // O card de verdade é o juiz: a tela só pode dizer "Em uso" se ele aparece.
+  function cardNaLoja() {
+    const loja = document.createElement("div");
+    const raiz = createRoot(loja);
+    act(() => raiz.render(<AvisoDeFreteGratis cartTotal={0} />));
+    const apareceu = loja.childElementCount > 0;
+    act(() => raiz.unmount());
+    return apareceu;
+  }
+  it.each([
+    ["sem transportadora", retirada([])],
+    ["transportadora com outra regra", retirada(["sedex"], "desligado")],
+  ])("só retirada, %s: avisa e não diz Em uso", (_caso, entrega) => {
+    estado.entrega = entrega;
+    montar();
+    expect(cardNaLoja()).toBe(false);
+    expect(container.textContent).toContain(SO_RETIRADA);
+    expect(container.textContent).not.toContain("Ligue em");
+    expect(selo()).toBeNull();
+  });
+  it("só retirada com transportadora na mesma regra segue Em uso", () => {
+    estado.entrega = retirada(["sedex"]);
+    montar();
+    expect(cardNaLoja()).toBe(true);
+    expect(container.textContent).not.toContain(SO_RETIRADA);
+    expect(selo()?.textContent).toBe("Em uso");
+  });
+  it("só retirada sem transportadora e sem valor salvo não manda ligar o que não adianta", () => {
+    estado.minimo = 0;
+    estado.entrega = retirada([]);
+    montar();
+    expect(container.textContent).toContain(SO_RETIRADA);
+    expect(container.textContent).not.toContain("Ligue em");
+  });
+  it("grátis por valor só fora da região: o aviso fala da sua região, não de retirada", () => {
+    estado.minimo = 0;
+    estado.entrega = { nationalShippingStrategy: "acima_de_valor" };
+    montar();
+    expect(cardNaLoja()).toBe(false);
+    expect(container.textContent).toContain(AVISO);
+    expect(container.textContent).not.toContain(SO_RETIRADA);
   });
 });

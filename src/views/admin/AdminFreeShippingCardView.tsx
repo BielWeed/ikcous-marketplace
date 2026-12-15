@@ -1,7 +1,12 @@
 import { AvisoDaLojaSemDados } from "@/components/admin/AvisoDaLojaSemDados";
 import { Button } from "@/components/ui/button";
+import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import {
+  cardDeFreteSemEntrega,
+  semMetaDeFreteGratis,
+} from "@/lib/estrategias-de-frete";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -72,6 +77,19 @@ export function AdminFreeShippingCardView({
   // config de verdade. `=== true`: contexto sem o campo lê como "não falhou".
   const configFalhou = configIndisponivel === true;
   const offline = useOnlineStatus();
+  // As mesmas guardas do card na loja (FreeShippingBlock): por que ele sumiu.
+  let aviso: string | undefined;
+  if (configLoaded && !configFalhou) {
+    // Sem entrega vem antes: ligar a regra não faria o card aparecer.
+    if (
+      semMetaDeFreteGratis(config) ||
+      (config.freeShippingMin > 0 && cardDeFreteSemEntrega(config))
+    )
+      aviso =
+        "A loja só faz retirada na cidade, então o card não aparece na loja.";
+    else if (!(config.freeShippingMin > 0))
+      aviso = `Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
+  }
   const estilo = config.freeShippingCardStyle ?? "completo";
   const [edicao, setEdicao] = useState({
     origem: estilo,
@@ -156,7 +174,7 @@ export function AdminFreeShippingCardView({
           Card de frete grátis
         </h1>
         <p className="mt-1 text-[13px] leading-[18px] text-zinc-400">
-          Escolha como o aviso aparece na página inicial da loja.
+          {aviso ?? "Escolha como o aviso aparece na página inicial da loja."}
         </p>
       </header>
       {/* Fora do fieldset de propósito: ele fica travado com a leitura falha,
@@ -198,14 +216,17 @@ export function AdminFreeShippingCardView({
               <span className="text-[15px] font-bold">
                 {opcao === "completo" ? "Completo" : "Compacto"}
               </span>
-              {configLoaded && !configFalhou && edicao.base === opcao && (
-                <span
-                  data-ajuste-so-desktop=""
-                  data-ajuste-frete-gratis-em-uso=""
-                >
-                  Em uso
-                </span>
-              )}
+              {configLoaded &&
+                !configFalhou &&
+                !aviso &&
+                edicao.base === opcao && (
+                  <span
+                    data-ajuste-so-desktop=""
+                    data-ajuste-frete-gratis-em-uso=""
+                  >
+                    Em uso
+                  </span>
+                )}
               <span
                 data-quatro-card-detalhe=""
                 className="text-xs text-zinc-400"
