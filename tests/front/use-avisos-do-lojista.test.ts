@@ -73,6 +73,9 @@ let RESPOSTA_PAGOS_DEPOIS: unknown = { data: [], count: 0, error: null };
 let RESPOSTA_POLITICA: unknown = { data: null, error: null };
 let POLITICA_LANCA = false;
 const CONSULTAS_DE_PEDIDOS: Array<Array<[string, ...unknown[]]>> = [];
+// Ligado, o dible devolve de cada pedido SO as colunas do `select`, como o
+// banco: coluna esquecida na consulta some do aviso tambem no teste.
+let PROJETAR_PEDIDOS = false;
 // Os filtros de cada consulta a `reviews`, na ordem (select incluso): a lista
 // de avaliacoes sem resposta tem de pedir ordem e teto, senao o servidor corta
 // sozinho em 1.000 e sem criterio.
@@ -187,7 +190,20 @@ function criarBuilder(tabela: string) {
     };
   };
   const respostaDosPedidos = () => {
-    const resposta = RESPOSTA_PEDIDOS as { data: unknown; error: unknown };
+    let resposta = RESPOSTA_PEDIDOS as { data: unknown; error: unknown };
+    if (PROJETAR_PEDIDOS && Array.isArray(resposta.data)) {
+      const colunas = String(calls.find((c) => c[0] === "select")?.[1])
+        .split(",")
+        .map((coluna) => coluna.trim());
+      resposta = {
+        ...resposta,
+        data: resposta.data.map((linha: Record<string, unknown>) =>
+          Object.fromEntries(
+            Object.entries(linha).filter(([chave]) => colunas.includes(chave)),
+          ),
+        ),
+      };
+    }
     if (filtrouOPagamento || !Array.isArray(resposta.data)) return resposta;
     return {
       ...resposta,
@@ -337,6 +353,7 @@ beforeEach(() => {
   RESPOSTA_PAGOS_DEPOIS = { data: [], count: 0, error: null };
   RESPOSTA_POLITICA = { data: null, error: null };
   POLITICA_LANCA = false;
+  PROJETAR_PEDIDOS = false;
   RESPOSTA_CANCELAMENTOS = { data: [], error: null };
   RESPOSTA_PERFIS = { data: [], error: null };
   RESPOSTA_PRIVACIDADE = { data: null, count: 0, error: null };
@@ -1720,7 +1737,7 @@ describe("useAvisosDoLojista — mais pedidos esperando do que o teto (26/11/202
     const consulta = consultaDosPedidosPendentes();
     expect(consulta).toContainEqual([
       "select",
-      "id, customer_name, total, created_at, user_id, payment_method, status",
+      "id, customer_name, total, created_at, user_id, payment_method, status, payment_status, gateway_payment_id",
       { count: "exact" },
     ]);
     expect(consulta).toContainEqual([
@@ -1766,5 +1783,51 @@ describe("useAvisosDoLojista — mais pedidos esperando do que o teto (26/11/202
 
     expect(atual().fontesComFalha).toContain("pedido");
     expect(atual().listasCortadas).toEqual([]);
+  });
+});
+
+describe("o prazo de aceite sai das colunas que o hook realmente lê", () => {
+  const DE_CONTA = {
+    id: "ped-conta",
+    customer_name: "Maria",
+    total: 90,
+    created_at: "2026-12-15T13:00:00+00:00",
+    user_id: "u-1",
+    payment_method: "cash",
+    status: "pending",
+    payment_status: null,
+    gateway_payment_id: null,
+  };
+
+  async function detalheDoPedido(sobre: Record<string, unknown>) {
+    PROJETAR_PEDIDOS = true;
+    RESPOSTA_PEDIDOS = { data: [{ ...DE_CONTA, ...sobre }], error: null };
+    const { atual } = await montarSonda();
+    return atual().avisos.find((aviso) => aviso.id === "pedido:ped-conta")!
+      .detalhe;
+  }
+
+  it("controle: conta sem pagamento e sem cobrança ganha o prazo", async () => {
+    expect(await detalheDoPedido({})).toContain(
+      "aceite até terça-feira, 22/12, 10h",
+    );
+  });
+
+  it("recebimento já marcado (payment_status) não recebe 'aceite até'", async () => {
+    expect(
+      await detalheDoPedido({ payment_status: "recebido_na_entrega" }),
+    ).not.toContain("aceite até");
+    expect(
+      await detalheDoPedido({
+        user_id: null,
+        payment_status: "recebido_na_entrega",
+      }),
+    ).not.toContain("aceite até");
+  });
+
+  it("cobrança vinculada (gateway_payment_id) não recebe 'aceite até'", async () => {
+    expect(
+      await detalheDoPedido({ gateway_payment_id: "cobranca-ficticia" }),
+    ).not.toContain("aceite até");
   });
 });

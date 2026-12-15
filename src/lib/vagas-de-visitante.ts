@@ -12,7 +12,10 @@ export const DIAS_PARA_VENCER_PEDIDO_DE_CONTA = 7;
 export const INICIO_DA_REGRA_DE_CONTA_ISO = "2026-12-03T18:00:00.000Z";
 const JANELA_DA_CONTA_MS = DIAS_PARA_VENCER_PEDIDO_DE_CONTA * 24 * HORA_MS;
 
-type PedidoParaVaga = Pick<Order, "userId" | "status" | "createdAt"> & {
+type PedidoParaVaga = Pick<
+  Order,
+  "userId" | "status" | "createdAt" | "gatewayPaymentId"
+> & {
   paymentMethod: Order["paymentMethod"] | null;
 };
 
@@ -92,13 +95,14 @@ export function visitantePendentePassouDoPrazo(
 }
 
 // Quando o banco passa a poder cancelar o pedido de CONTA não aceito; `null`
-// se esta regra nunca o alcança (sem conta, pago pelo app, já aceito, data
-// ilegível ou criado antes do início).
+// se esta regra nunca o alcança (sem conta, pago pelo app, já aceito, com
+// cobrança vinculada, data ilegível ou criado antes do início).
 function vencimentoDaContaMs(pedido: PedidoParaVaga): number | null {
   if (
     pedido.userId == null ||
     pedido.status !== "pending" ||
-    pedido.paymentMethod === "online"
+    pedido.paymentMethod === "online" ||
+    pedido.gatewayPaymentId != null
   ) {
     return null;
   }

@@ -99,6 +99,14 @@ const AVISO_DA_RETIRADA = "Para informações sobre a retirada, consulte seu ped
 const AVISO_DE_ACEITE_DA_VISITANTE =
   "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
 
+// Quem TEM conta, nas mesmas condicoes, sem cobranca vinculada e criado a partir
+// do inicio da regra, vence em 7 dias (migration 20261703000000). A data repete a
+// de `aviso-visitante-vence.ts`, que ja importa deste arquivo (importar de volta
+// faria um ciclo); `comprovante_test.ts` prende as duas e a frase.
+const AVISO_DE_ACEITE_DA_CONTA =
+  "A loja tem até 7 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+const INICIO_DA_REGRA_DE_CONTA_MS = Date.parse("2026-12-03T18:00:00.000Z");
+
 // Sinal de menos TIPOGRAFICO (U+2212), nao hifen: some do olho quando o
 // cliente de e-mail quebra a linha, e o hifen colado em "R$" parece traco de
 // separacao. Escrito por escape para o fonte nao carregar o caractere cru.
@@ -392,12 +400,22 @@ export function htmlDoPedido(dados: {
         ? "Recebemos seu pedido e ele está aguardando a confirmação do pagamento. Assim que o pagamento for confirmado, ele entra na fila de separação."
         : "Recebemos seu pedido. Guarde este e-mail: ele é o resumo do que você comprou.";
 
-  // Mesmo filtro do 2o laco de `expirar_pedidos_vencidos`: visitante (user_id
-  // NULL), fora do online, ainda "pending" e sem pagamento marcado. Estrito de
-  // proposito: dado ausente (`undefined`) nao promete cancelamento a ninguem.
-  const venceSemAceite = canal !== "presencial" && !aguardandoPagamento &&
-    pedido?.user_id === null && pedido?.status === "pending" &&
-    pedido?.payment_method !== "online" && pedido?.payment_status == null;
+  // Mesmo filtro do 2o laco de `expirar_pedidos_vencidos`: fora do online, ainda
+  // "pending" e sem pagamento marcado; visitante (user_id NULL) ou conta. Estrito
+  // de proposito: dado ausente (`undefined`) nao promete cancelamento a ninguem.
+  const semAceiteNemPagamento = canal !== "presencial" && !aguardandoPagamento &&
+    pedido?.status === "pending" && pedido?.payment_method !== "online" &&
+    pedido?.payment_status == null;
+  const contaQueVence = typeof pedido?.user_id === "string" &&
+    pedido?.gateway_payment_id == null &&
+    Date.parse(String(pedido?.created_at)) >= INICIO_DA_REGRA_DE_CONTA_MS;
+  const avisoDeAceite = !semAceiteNemPagamento
+    ? ""
+    : pedido?.user_id === null
+    ? AVISO_DE_ACEITE_DA_VISITANTE
+    : contaQueVence
+    ? AVISO_DE_ACEITE_DA_CONTA
+    : "";
 
   const bloco = (rotulo: string, conteudo: string, recebe = ""): string =>
     conteudo || recebe
@@ -424,10 +442,10 @@ export function htmlDoPedido(dados: {
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
         ${escaparHtml(abertura)}
       </p>${
-        venceSemAceite
+        avisoDeAceite
           ? `
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
-        ${escaparHtml(AVISO_DE_ACEITE_DA_VISITANTE)}
+        ${escaparHtml(avisoDeAceite)}
       </p>`
           : ""
       }
@@ -691,7 +709,7 @@ export async function enviarComprovantePedido(args: {
         supabase
           .from("marketplace_orders")
           .select(
-            "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
+            "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas, gateway_payment_id, created_at",
           )
           .eq("id", orderId)
           .maybeSingle(),

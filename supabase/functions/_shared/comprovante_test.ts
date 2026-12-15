@@ -2,9 +2,16 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { AVISO_DE_ACEITE_DA_VISITANTE } from "../../../src/lib/aviso-de-aceite-da-visitante.ts";
+import {
+  AVISO_DE_ACEITE_DA_CONTA,
+  AVISO_DE_ACEITE_DA_VISITANTE,
+} from "../../../src/lib/aviso-de-aceite-da-visitante.ts";
 import { avisoDeJurosDoParcelamento } from "../../../src/lib/forma-de-pagamento.ts";
-import { PRAZO_DO_VISITANTE_MS } from "./aviso-visitante-vence.ts";
+import {
+  INICIO_DA_REGRA_DE_CONTA_ISO,
+  PRAZO_DA_CONTA_MS,
+  PRAZO_DO_VISITANTE_MS,
+} from "./aviso-visitante-vence.ts";
 import {
   enviarComprovantePedido,
   fonteDoEnderecoDoComprovante,
@@ -2094,9 +2101,10 @@ Deno.test("e-mail de entrega: espaço duplo no nome do COMPRADOR não vira pesso
 //
 // O banco cancela em 72 h o pedido de VISITANTE, fora do online, ainda
 // "pending" e sem pagamento marcado (`expirar_pedidos_vencidos`, migration
-// 20261681000000). Só quem está nesse caso lê o prazo; quem tem conta (esse
-// pedido não vence sozinho) e quem já passou da fila do aceite não. A frase é a
-// MESMA da tela "Pedido recebido!" (`src/lib/aviso-de-aceite-da-visitante.ts`).
+// 20261681000000), e em 7 dias o de CONTA criado a partir do início da regra e
+// sem cobrança vinculada (migration 20261703000000). Só quem está num desses
+// casos lê o prazo. As frases são as MESMAS da tela "Pedido recebido!"
+// (`src/lib/aviso-de-aceite-da-visitante.ts`).
 
 const FRASE_DO_ACEITE = "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
 
@@ -2137,9 +2145,49 @@ Deno.test("aceite: o prazo vale também para a retirada da visitante", () => {
   );
 });
 
-Deno.test("aceite: o pedido de quem TEM conta não vence sozinho -> não lê o prazo", () => {
-  assertEquals(htmlDoAceite({ user_id: "u-1" }).includes("aceitar o pedido"), false);
+const FRASE_DA_CONTA = "A loja tem até 7 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+const DE_CONTA = { user_id: "u-1", created_at: "2026-12-15T13:00:00+00:00", gateway_payment_id: null };
+
+Deno.test("aceite da conta: a frase é a da tela e o '7 dias' é o prazo que o banco usa", () => {
+  assertEquals(AVISO_DE_ACEITE_DA_CONTA, FRASE_DA_CONTA);
+  assertEquals(PRAZO_DA_CONTA_MS, 7 * 24 * 60 * 60 * 1000);
 });
+
+for (
+  const [nome, pedido] of [
+    ["na entrega", {}],
+    ["na retirada", { customer_data: { shipping_option_id: "store-pickup" } }],
+    ["sem forma de pagamento gravada", { payment_method: null }],
+    ["criado exatamente no início da regra", { created_at: INICIO_DA_REGRA_DE_CONTA_ISO }],
+  ] as Array<[string, Record<string, unknown>]>
+) {
+  Deno.test(`aceite da conta: ${nome} -> lê o prazo de 7 dias, e não o de 3`, () => {
+    const html = htmlDoAceite({ ...DE_CONTA, ...pedido });
+    assertStringIncludes(html, FRASE_DA_CONTA);
+    assertEquals(html.includes(FRASE_DO_ACEITE), false);
+  });
+}
+
+for (
+  const [nome, pedido, extra] of [
+    [
+      "criado 1 ms antes do início da regra",
+      { created_at: new Date(Date.parse(INICIO_DA_REGRA_DE_CONTA_ISO) - 1).toISOString() },
+      {},
+    ],
+    ["sem a data de criação (não dá para saber)", { created_at: undefined }, {}],
+    ["com cobrança vinculada", { gateway_payment_id: "cobranca-ficticia" }, {}],
+    ["a loja já aceitou", { status: "processing" }, {}],
+    ["a loja já marcou o pagamento", { payment_status: "recebido_na_entrega" }, {}],
+    ["pagamento online", { payment_method: "online" }, {}],
+    ["aguardando pagamento", {}, { aguardandoPagamento: true }],
+    ["compra no balcão", {}, { canal: "presencial" }],
+  ] as Array<[string, Record<string, unknown>, { canal?: string; aguardandoPagamento?: boolean }]>
+) {
+  Deno.test(`aceite da conta: não aparece quando ${nome}`, () => {
+    assertEquals(htmlDoAceite({ ...DE_CONTA, ...pedido }, extra).includes("aceitar o pedido"), false);
+  });
+}
 
 Deno.test("aceite: sem saber se é visitante (user_id ausente) não promete cancelamento", () => {
   const html = htmlDoPedido({
@@ -2295,7 +2343,7 @@ Deno.test("aceite: visitante, lida pela projeção do banco -> o e-mail leva a f
   assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
 });
 
-Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do e-mail da conta roda (sem `user_id` na lista ela nunca rodaria) e o aviso de aceite NÃO aparece", async () => {
+Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do e-mail da conta roda (sem `user_id` na lista ela nunca rodaria) e o e-mail leva o prazo de 7 dias", async () => {
   const idsConsultados: string[] = [];
   const { desfecho, chamadasEnvio } = await enviarComBancoFiel(
     {
@@ -2307,6 +2355,8 @@ Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do 
       total: 100,
       payment_method: "cash",
       payment_status: null,
+      gateway_payment_id: null,
+      created_at: "2026-12-15T13:00:00+00:00",
     },
     {
       getUserById: async (id: string) => {
@@ -2318,5 +2368,21 @@ Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do 
   assertEquals(desfecho, { ok: true });
   assertEquals(idsConsultados, ["conta-1"]);
   assertEquals(chamadasEnvio[0].para, "da-conta@exemplo.com");
+  assertStringIncludes(chamadasEnvio[0].html, FRASE_DA_CONTA);
+});
+
+Deno.test("aceite da conta: cobrança vinculada lida pela projeção do banco -> o e-mail NÃO promete cancelamento", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel({
+    id: UUID_PEDIDO,
+    status: "pending",
+    customer_data: { email: "cliente@exemplo.com" },
+    subtotal: 100,
+    total: 100,
+    payment_method: "cash",
+    payment_status: null,
+    ...DE_CONTA,
+    gateway_payment_id: "cobranca-ficticia",
+  });
+  assertEquals(desfecho, { ok: true });
   assertEquals(chamadasEnvio[0].html.includes("aceitar o pedido"), false);
 });

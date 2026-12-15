@@ -2,7 +2,10 @@ import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
 import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/lib/limiar-de-estoque";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
-import { prazoParaAceitarVisitante } from "@/lib/vagas-de-visitante";
+import {
+  prazoParaAceitarConta,
+  prazoParaAceitarVisitante,
+} from "@/lib/vagas-de-visitante";
 import type { Order, View } from "@/types";
 import type { AvaliacaoCitada } from "./chegada-por-aviso";
 
@@ -63,24 +66,30 @@ export interface PedidoPendente {
   total: number | null;
   created_at: string;
   /**
-   * lote-792: o que diz se o pedido é de VISITANTE sem pagamento pelo app, o
-   * que o banco cancela sozinho em 72 h. Ausentes (leitura sem as colunas):
-   * o aviso não inventa prazo.
+   * lote-792: o que diz se o banco cancela o pedido sozinho sem aceite (sem
+   * pagamento pelo app nem marcado: visitante em 72 h, conta em 7 dias).
+   * Ausentes (leitura sem as colunas): o aviso não inventa prazo.
    */
   user_id?: string | null;
   payment_method?: string | null;
   status?: string | null;
+  payment_status?: string | null;
+  gateway_payment_id?: string | null;
 }
 
-/** O prazo das 72 h só para o pedido que o banco de fato cancela. */
-function prazoDoPedidoDeVisitante(pedido: PedidoPendente): string | null {
-  if (pedido.user_id !== null || !pedido.status) return null;
-  return prazoParaAceitarVisitante({
-    userId: undefined,
+/** O prazo de aceite só para o pedido que o banco de fato cancela. */
+function prazoDeAceite(pedido: PedidoPendente): string | null {
+  // `undefined` é "não li a coluna", diferente de NULL (visitante).
+  if (pedido.user_id === undefined || !pedido.status) return null;
+  const dados = {
+    userId: pedido.user_id ?? undefined,
     status: pedido.status as Order["status"],
     paymentMethod: (pedido.payment_method ?? null) as Order["paymentMethod"],
+    paymentStatus: (pedido.payment_status ?? null) as Order["paymentStatus"],
+    gatewayPaymentId: pedido.gateway_payment_id ?? null,
     createdAt: pedido.created_at,
-  });
+  };
+  return prazoParaAceitarVisitante(dados) ?? prazoParaAceitarConta(dados);
 }
 
 /**
@@ -461,7 +470,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
   const avisos: Aviso[] = [...(entrada.outros ?? [])];
 
   for (const pedido of entrada.pedidos) {
-    const prazo = prazoDoPedidoDeVisitante(pedido);
+    const prazo = prazoDeAceite(pedido);
     avisos.push({
       id: `pedido:${pedido.id}`,
       tipo: "pedido",

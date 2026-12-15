@@ -129,9 +129,9 @@ interface LeituraDePedidos {
 async function buscarPedidosPendentes(): Promise<LeituraDePedidos> {
   const { data, error, count } = await supabase
     .from("marketplace_orders")
-    // user_id, payment_method e status: o prazo das 72 h do visitante (lote-792).
+    // De user_id em diante: o prazo de aceite antes do cancelamento (lote-792).
     .select(
-      "id, customer_name, total, created_at, user_id, payment_method, status",
+      "id, customer_name, total, created_at, user_id, payment_method, status, payment_status, gateway_payment_id",
       { count: "exact" },
     )
     .in("status", STATUS_PARA_PREPARAR as unknown as string[])
