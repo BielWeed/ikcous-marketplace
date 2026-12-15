@@ -10,3 +10,10 @@
 // MESMA frase (não importa de `src/`): `comprovante_test.ts` compara as duas.
 export const AVISO_DE_ACEITE_DA_VISITANTE =
   "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
+// O pedido de quem TEM conta, nas mesmas condições, vence em 7 dias
+// (`DIAS_PARA_VENCER_PEDIDO_DE_CONTA`; migration 20261703000000). Só a tela
+// "Pedido recebido!" a usa: o pedido que ela mostra acabou de ser criado, logo
+// é sempre posterior ao início da regra.
+export const AVISO_DE_ACEITE_DA_CONTA =
+  "A loja tem até 7 dias para aceitar o pedido; sem aceite, ele é cancelado.";

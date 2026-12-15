@@ -1,4 +1,12 @@
 {
+  "1.5.329": {
+    "titulo": "O prazo para aceitar o pedido agora aparece",
+    "novidades": [],
+    "correcoes": [
+      "Pedido de quem tem conta, sem aceite, é cancelado em 7 dias. A data agora aparece no cartão do pedido e ao desfazer o recebimento, e a cliente é avisada quando faz o pedido."
+    ],
+    "melhorias": []
+  },
   "1.5.328": {
     "titulo": "Quem tem conta acha o pedido ao desistir da compra",
     "novidades": [],

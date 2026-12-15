@@ -99,7 +99,10 @@ import {
   localStorageSeguro,
   sessionStorageSeguro,
 } from "@/lib/armazenamento-seguro";
-import { AVISO_DE_ACEITE_DA_VISITANTE } from "@/lib/aviso-de-aceite-da-visitante";
+import {
+  AVISO_DE_ACEITE_DA_CONTA,
+  AVISO_DE_ACEITE_DA_VISITANTE,
+} from "@/lib/aviso-de-aceite-da-visitante";
 import { cepEhLocal } from "@/lib/cep-local";
 import {
   type GerenciadorDeChaveDaCompra,
@@ -11513,13 +11516,11 @@ function SuccessView({
               <LinhaDePrevisaoDeEntrega previsao={previsaoDeEntrega} />
             )}
           </p>
-          {/* Só quem não tem conta: o pedido da visitante (fora do online) o banco
-              cancela em 72 h se a loja não o aceitar; o de quem tem conta não vence. */}
-          {!user && (
-            <p className="mt-2 text-sm font-medium leading-relaxed text-zinc-500">
-              {AVISO_DE_ACEITE_DA_VISITANTE}
-            </p>
-          )}
+          {/* Fora do online, o banco cancela o pedido que a loja não aceitar:
+              o da visitante em 72 h, o de quem tem conta em 7 dias. */}
+          <p className="mt-2 text-sm font-medium leading-relaxed text-zinc-500">
+            {user ? AVISO_DE_ACEITE_DA_CONTA : AVISO_DE_ACEITE_DA_VISITANTE}
+          </p>
           {/* createOrder não retorna o endereço gravado; a cotação não o confirma. */}
           {ehRetirada && (
             <p className="mt-2 break-words text-sm font-medium text-zinc-700">
