@@ -1,6 +1,7 @@
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { OPCOES_MAX_ITENS_CARROSSEL } from "@/config/carrossel";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { normalizarParaBusca } from "@/lib/normalizar-para-busca";
 import { cn, formatCurrency } from "@/lib/utils";
@@ -122,6 +123,13 @@ export function FolhaEditarVitrine({
     }
     return [...escolhidos, ...restantes];
   }, [produtos, produtosNormalizados, busca, idsEmExibicao, posicaoPorId]);
+
+  // A folha nasce sob o dedo que tocou no cartão, e marcar um produto troca as
+  // linhas de lugar: o 2º toque de um toque duplo não grava.
+  const toqueCedoNaFolha = useCarenciaDeToque(emCena);
+  const toqueCedoNaLista = useCarenciaDeToque(
+    `${emCena}|${idsEmExibicao.join()}`,
+  );
 
   const idDoCampoDeNome = `vitrine-title-${secao.id}`;
 
@@ -444,7 +452,9 @@ export function FolhaEditarVitrine({
               type="button"
               aria-pressed={maximo === quantidade}
               disabled={travado}
-              onClick={() => aoMudarQuantidade(quantidade)}
+              onClick={(evento) => {
+                if (!toqueCedoNaFolha(evento)) aoMudarQuantidade(quantidade);
+              }}
               className={cn(
                 "min-h-11 rounded-[11px] text-[13px] font-semibold transition-colors",
                 maximo === quantidade
@@ -468,7 +478,9 @@ export function FolhaEditarVitrine({
             type="button"
             aria-pressed={!manual}
             disabled={travado}
-            onClick={aoVoltarAoAutomatico}
+            onClick={(evento) => {
+              if (!toqueCedoNaFolha(evento)) aoVoltarAoAutomatico();
+            }}
             className={cn(
               "flex min-h-11 items-center justify-center gap-1.5 rounded-[11px] text-[13px] font-semibold transition-colors",
               !manual
@@ -483,7 +495,9 @@ export function FolhaEditarVitrine({
             type="button"
             aria-pressed={manual}
             disabled={travado}
-            onClick={aoEscolherManualmente}
+            onClick={(evento) => {
+              if (!toqueCedoNaFolha(evento)) aoEscolherManualmente();
+            }}
             className={cn(
               "flex min-h-11 items-center justify-center gap-1.5 rounded-[11px] text-[13px] font-semibold transition-colors",
               manual
@@ -563,7 +577,10 @@ export function FolhaEditarVitrine({
                   // Só uma gravação sai por vez: um toque durante outra seria
                   // descartado em silêncio pela view e não ficaria marcado.
                   disabled={travado}
-                  onClick={() => aoAlternarProduto(produto.id)}
+                  onClick={(evento) => {
+                    if (!toqueCedoNaLista(evento))
+                      aoAlternarProduto(produto.id);
+                  }}
                   className="flex w-full items-center gap-3 border-0 border-b border-solid border-admin-border py-2.5 text-left transition-colors hover:bg-white/[0.02]"
                 >
                   <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-admin-border bg-zinc-800">

@@ -41,6 +41,11 @@ import { branding } from "@/config/branding";
 import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useBanners } from "@/hooks/useBanners";
+import {
+  toqueAtravessouJanela,
+  useAvisarQueFechou,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { useCategories } from "@/hooks/useCategories";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
@@ -535,15 +540,25 @@ interface CartaoDoBannerProps {
   readonly onAlternar: (banner: Banner) => void;
   readonly onEditar: (banner: Banner) => void;
   readonly onExcluir: (id: string, imageUrl: string) => void;
+  /** `useCarenciaDeToque` da lista: o banner que subiu espera um instante. */
+  readonly toqueCedo: ReturnType<typeof useCarenciaDeToque>;
 }
 
 function InterruptorDoBanner({
   id,
+  aoTocar,
   ...props
-}: ComponentProps<typeof Switch> & { id: string }) {
+}: ComponentProps<typeof Switch> & {
+  id: string;
+  /** Só no cartão da lista; as chaves do editor não gravam sozinhas. */
+  aoTocar?: (evento: Parameters<typeof toqueAtravessouJanela>[0]) => void;
+}) {
   return (
     <label
       htmlFor={id}
+      // Na captura: vale para o toque na chave e na área em volta dela, antes
+      // de o Radix (ou o rótulo) alternar.
+      onClickCapture={aoTocar}
       className="flex size-11 shrink-0 cursor-pointer items-center justify-center"
     >
       <Switch {...props} id={id} className={CHAVE_DO_PAINEL} />
@@ -568,7 +583,11 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
   onAlternar,
   onEditar,
   onExcluir,
+  toqueCedo,
 }: CartaoDoBannerProps) {
+  const toqueForaDeHora = (
+    evento: Parameters<typeof toqueAtravessouJanela>[0],
+  ) => toqueAtravessouJanela(evento) || toqueCedo(evento);
   const setaAcionada = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (isProcessing || !setaAcionada.current) return;
@@ -729,6 +748,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
             <div className="flex items-center rounded-lg border border-admin-border bg-admin-raised p-0.5">
               <button
                 onClick={(evento) => {
+                  if (toqueForaDeHora(evento)) return;
                   if (
                     !reordenacaoFiltrada &&
                     indice > 0 &&
@@ -762,6 +782,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
               </button>
               <button
                 onClick={(evento) => {
+                  if (toqueForaDeHora(evento)) return;
                   if (
                     !reordenacaoFiltrada &&
                     indice < total - 1 &&
@@ -802,6 +823,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
               <InterruptorDoBanner
                 id={`banner-card-active-${banner.id}`}
                 checked={banner.active}
+                aoTocar={toqueForaDeHora}
                 onCheckedChange={() => onAlternar(banner)}
                 disabled={isProcessing || isOffline}
                 aria-label={`Exibir ${banner.title || "banner"}`}
@@ -961,6 +983,8 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   const isOffline = useOnlineStatus();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  // O editor toma o lugar da lista: ao fechar, ela volta sob o mesmo dedo.
+  useAvisarQueFechou(isDialogOpen);
   const [edicaoPendenteAposSalvar, setEdicaoPendenteAposSalvar] =
     useState(false);
   const isSavedRef = useRef(false);
@@ -1555,6 +1579,10 @@ export const AdminBannersView = memo(function AdminBannersView({
     });
     return { filteredBannersList: lista, instanteDoFiltro: now.getTime() };
   }, [banners, searchQueryList, statusFilter, dia, viradaDaAgenda, active]);
+  // Seta e filtro mudam quem está sob o dedo.
+  const toqueCedoNaLista = useCarenciaDeToque(
+    filteredBannersList.map((b) => `${b.id}:${b.position}:${b.order}`).join(),
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -3343,6 +3371,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                           onAlternar={handleToggleActive}
                           onEditar={handleOpenDialog}
                           onExcluir={handleDelete}
+                          toqueCedo={toqueCedoNaLista}
                         />
                       ))
                     ) : todosNaPosicao.length ? (

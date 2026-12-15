@@ -1,5 +1,9 @@
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { Switch } from "@/components/ui/switch";
+import {
+  toqueAtravessouJanela,
+  type useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
 import {
   type LayoutDeOfertas,
@@ -107,6 +111,7 @@ export function CartaoDaVitrine({
   aoAlterarLayout,
   travado,
   catalogoFora = false,
+  toqueCedo,
 }: {
   readonly secao: SecaoDaHome;
   readonly indice: number;
@@ -125,7 +130,12 @@ export function CartaoDaVitrine({
   readonly travado: boolean;
   /** Produtos ainda sem ler (ou erro): lista vazia não quer dizer "sem produtos". */
   readonly catalogoFora?: boolean;
+  /** `useCarenciaDeToque` da lista: a vitrine que veio para baixo do dedo espera. */
+  readonly toqueCedo?: ReturnType<typeof useCarenciaDeToque>;
 }) {
+  const toqueForaDeHora = (
+    evento: Parameters<typeof toqueAtravessouJanela>[0],
+  ) => toqueAtravessouJanela(evento) || toqueCedo?.(evento);
   const setaAcionada = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (travado || !setaAcionada.current) return;
@@ -238,6 +248,7 @@ export function CartaoDaVitrine({
 
           <Switch
             checked={secao.active}
+            onClick={toqueForaDeHora}
             onCheckedChange={() => aoAlternarAtiva(secao.id)}
             aria-label={`Exibir na loja: ${titulo}`}
             disabled={travado}
@@ -338,6 +349,7 @@ export function CartaoDaVitrine({
             <button
               type="button"
               onClick={(evento) => {
+                if (toqueForaDeHora(evento)) return;
                 if (!travado && indice > 0) {
                   if (document.activeElement === evento.currentTarget)
                     setaAcionada.current = evento.currentTarget;
@@ -354,6 +366,7 @@ export function CartaoDaVitrine({
             <button
               type="button"
               onClick={(evento) => {
+                if (toqueForaDeHora(evento)) return;
                 if (!travado && indice < total - 1) {
                   if (document.activeElement === evento.currentTarget)
                     setaAcionada.current = evento.currentTarget;
@@ -383,7 +396,10 @@ export function CartaoDaVitrine({
                 aria-label={`Layout ${nome}`}
                 aria-pressed={marcado}
                 disabled={travado}
-                onClick={() => aoAlterarLayout(secao.id, layout)}
+                onClick={(evento) => {
+                  if (!toqueForaDeHora(evento))
+                    aoAlterarLayout(secao.id, layout);
+                }}
                 className="pointer-events-auto h-11 disabled:opacity-50"
               >
                 <span

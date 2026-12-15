@@ -294,6 +294,9 @@ describe("novo editor de banners prontos", () => {
     // Desenho de 29/11/2026: a chave do painel (trilho 44×26 desenhado
     // dentro da área de 44, cores dos três temas em chave-do-painel.css).
     expect(interruptor.classList.contains("chave-do-painel")).toBe(true);
+    // O toque repassado pelo rótulo conta como dedo, e a lista recém-aberta o
+    // ignora por um instante (toque duplo).
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1000);
     await act(async () => alvo.click());
     expect(updateBanner).toHaveBeenCalledWith("antigo", { active: false });
   });
