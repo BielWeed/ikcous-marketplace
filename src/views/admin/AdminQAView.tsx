@@ -1095,6 +1095,7 @@ export const AdminQAView = memo(function AdminQAView({
         produto={activeDialogQuestion?.productName}
         pergunta={activeDialogQuestion?.question ?? ""}
         resposta={answer}
+        editando={!!activeDialogQuestion?.answers.length}
         aoMudarResposta={setAnswer}
         aoPublicar={handleSendAnswer}
         enviando={isSubmitting}

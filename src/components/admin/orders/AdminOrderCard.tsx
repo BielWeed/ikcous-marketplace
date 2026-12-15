@@ -1185,7 +1185,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
                       ? "O pagamento deste pedido foi estornado. Se avançar, o pedido segue sem esse pagamento. Depois de finalizado, não dá mais para cancelar e devolver ao estoque."
                       : `${order.paymentStatus === "aguardando" ? "O pagamento ainda não foi confirmado. Não despache até aparecer “Pago”." : "O dinheiro deste pedido não entrou."} Se você avançar, a mercadoria caminha para sair mesmo assim — e, depois de finalizado, não dá mais para cancelar e devolver ao estoque. Se a cliente pagou na loja, feche este aviso, cancele o pedido (botão Cancelar pedido) e registre a venda em Vender.`
                     : painelExibido === "finalizar"
-                      ? corpoFinalizarPedido(order.retiradaNaLoja)
+                      ? corpoFinalizarPedido(order.retiradaNaLoja, !order.userId)
                       : `Pedido de pagamento na ${momentoDoPagamentoNaMao(order.retiradaNaLoja)}. Se você já recebeu o dinheiro na mão, confirme abaixo — o registro fica salvo no pedido.`}
                 {painelExibido === "avancar" &&
                   aguardaPixOnline(order) &&

@@ -166,4 +166,33 @@ describe("AdminQAView — o que a caixa de resposta promete é o que acontece", 
     await abrirADialogoDeResposta();
     expect(document.body.textContent).toContain("Avisa a cliente no app");
   });
+
+  it("ao editar a resposta não promete aviso novo: o banco avisa uma vez por pergunta", async () => {
+    (h.estado.perguntas[0] as { answers: unknown[] }).answers = [
+      {
+        id: "r-1",
+        answer: "Temos sim.",
+        createdAt: new Date("2026-10-15T10:00:00Z").toISOString(),
+      },
+    ];
+    const { AdminQAView } = await import("@/views/admin/AdminQAView");
+    await act(async () => {
+      raiz.render(<AdminQAView onNavigate={() => {}} active={true} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      (
+        document.querySelector(
+          'button[aria-label="Editar resposta a Maria Teste"]',
+        ) as HTMLButtonElement
+      ).click();
+    });
+
+    expect(document.body.textContent).toContain(
+      "Pode não avisar a cliente de novo",
+    );
+    expect(document.body.textContent).not.toContain("Avisa a cliente no app");
+  });
 });

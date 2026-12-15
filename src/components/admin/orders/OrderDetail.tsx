@@ -3889,7 +3889,7 @@ export const OrderDetail = memo(function OrderDetail({
                   )}
                 </AlertDialogTitle>
                 <AlertDialogDescription className="text-xs text-zinc-400">
-                  {corpoFinalizarPedido(order.retiradaNaLoja)}
+                  {corpoFinalizarPedido(order.retiradaNaLoja, !order.userId)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="mt-4 gap-2">
