@@ -227,6 +227,15 @@ describe("escolha do card de frete", () => {
     expect(container.textContent).toContain(SO_RETIRADA);
     expect(container.textContent).not.toContain("Ligue em");
   });
+  it("só retirada com transportadora e nada ligado manda ligar nos dois lados", () => {
+    estado.minimo = 0;
+    estado.entrega = retirada(["sedex"], "desligado");
+    montar();
+    expect(container.textContent).toContain(
+      "o mesmo valor na sua região e fora da região",
+    );
+    expect(container.textContent).not.toContain(AVISO);
+  });
   it("grátis por valor só fora da região: o aviso fala da sua região, não de retirada", () => {
     estado.minimo = 0;
     estado.entrega = { nationalShippingStrategy: "acima_de_valor" };

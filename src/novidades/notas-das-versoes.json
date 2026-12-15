@@ -3,7 +3,8 @@
     "titulo": "Etiqueta de envio não fica mais presa quando a internet falha",
     "novidades": [],
     "correcoes": [
-      "Se a conexão falhar bem na hora de gerar a etiqueta de envio, o pedido não fica mais preso a uma etiqueta que não existe: o painel avisa que nada foi pago e dá para gerar de novo."
+      "Se a conexão falhar bem na hora de gerar a etiqueta de envio, o pedido não fica mais preso a uma etiqueta que não existe: o painel avisa que nada foi pago e dá para gerar de novo.",
+      "Em \"Card de frete grátis\", a loja que só faz retirada na cidade e usa transportadora agora é orientada a ligar o mesmo valor na sua região e fora da região, que é o que faz o card aparecer."
     ],
     "melhorias": []
   },
