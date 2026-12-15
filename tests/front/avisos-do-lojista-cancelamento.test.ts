@@ -184,7 +184,14 @@ describe("selecionarCancelamentosDoCliente — so o que o CLIENTE cancelou e ja 
         expect(aviso.detalhe).not.toMatch(
           /O produto voltou|avise o transporte/,
         );
-      expect(aviso.destino).toEqual({ view: "admin-orders", id: PEDIDO });
+      expect(aviso.destino).toEqual({
+        view: "admin-orders",
+        id: PEDIDO,
+        // Quem manda tocar em "O produto voltou" leva ao painel, onde ele está.
+        ...(orientacao === "O produto voltou"
+          ? { noPainelDeCancelados: true }
+          : {}),
+      });
     },
   );
 

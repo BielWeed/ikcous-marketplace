@@ -4,6 +4,7 @@ import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
 import { prazoParaAceitarVisitante } from "@/lib/vagas-de-visitante";
 import type { Order, View } from "@/types";
+import type { AvaliacaoCitada } from "./chegada-por-aviso";
 
 export { LIMIAR_PADRAO_DE_ESTOQUE };
 
@@ -45,6 +46,13 @@ export interface Aviso {
      * lista nasce em "Todas" (as concluídas, mais novas, vêm na frente).
      */
     soSolicitadas?: true;
+    /** A avaliação deste aviso: a tela Avaliações vai à página dela e a destaca. */
+    avaliacaoCitada?: AvaliacaoCitada;
+    /**
+     * O botão que resolve não está na ficha: Pedidos abre no painel de
+     * cancelados, com o pedido `id` em destaque.
+     */
+    noPainelDeCancelados?: true;
   };
   contaNoCracha: boolean;
 }
@@ -516,7 +524,14 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           ? orientacao
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,
-      destino: { view: "admin-orders", id: cancelamento.order_id },
+      destino: {
+        view: "admin-orders",
+        id: cancelamento.order_id,
+        // Os dois avisos que mandam tocar em "O produto voltou".
+        ...(jaSaiuSemPagamento || cancelamento.situacao === "retirada_pronta"
+          ? { noPainelDeCancelados: true as const }
+          : {}),
+      },
       // O pedido que ja saiu (ou a retirada pronta) CONTA no cracha: o estoque
       // fica preso ate a lojista tocar em "O produto voltou" (tem "feito"
       // concreto que apaga a bolinha). Os demais seguem fora do cracha.
@@ -588,7 +603,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       detalhe: `Exclusão de conta ou correção de e-mail. Abra Ajustes > Minha loja. Prazo: ${PRAZO_DE_RESPOSTA_EM_DIAS} dias`,
       quando: "",
       // A lista mora em Ajustes (seção "Pedidos de privacidade dos clientes").
-      destino: { view: "admin-settings" },
+      destino: { view: "admin-settings", id: "privacidade" },
       // Conta no cracha: tem "feito" (marcar o pedido como atendido) e prazo legal.
       contaNoCracha: true,
     });
@@ -636,6 +651,10 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     // novas primeiro) ela ficaria na pagina 2 ou 3 se chegassem mais de 10
     // avaliacoes depois, e o aviso mentiria.
     const aguardaAprovacao = avaliacao.status === "pendente";
+    const avaliacaoCitada = {
+      id: avaliacao.id,
+      criadaEm: avaliacao.created_at,
+    };
     avisos.push({
       id: `avaliacao:${avaliacao.id}`,
       tipo: "avaliacao",
@@ -643,8 +662,18 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       detalhe: avaliacao.nomeDoProduto || "Produto",
       quando: avaliacao.created_at,
       destino: aguardaAprovacao
-        ? { view: "admin-reviews", limparFiltros: true, soEmModeracao: true }
-        : { view: "admin-reviews", limparFiltros: true, soSemResposta: true },
+        ? {
+            view: "admin-reviews",
+            limparFiltros: true,
+            soEmModeracao: true,
+            avaliacaoCitada,
+          }
+        : {
+            view: "admin-reviews",
+            limparFiltros: true,
+            soSemResposta: true,
+            avaliacaoCitada,
+          },
       contaNoCracha: true,
     });
   }

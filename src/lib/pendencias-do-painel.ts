@@ -312,10 +312,14 @@ export async function buscarAvisosDeProdutosParaVoltar(): Promise<{
         tipo: "devolucao",
         titulo: `Pedido #${numeroDoPedido(p.id)} cancelado: ${retirada ? "falta repor o estoque" : "o produto ainda não voltou"}`,
         detalhe: retirada
-          ? `${nome} — o produto não saiu da loja: toque em "O produto voltou" no pedido`
-          : `${nome} — quando ele voltar, toque em "O produto voltou" no pedido`,
+          ? `${nome} — o produto não saiu da loja: toque em "O produto voltou" na lista de cancelados`
+          : `${nome} — quando ele voltar, toque em "O produto voltou" na lista de cancelados`,
         quando: p.updated_at,
-        destino: { view: "admin-orders", id: p.id },
+        destino: {
+          view: "admin-orders",
+          id: p.id,
+          noPainelDeCancelados: true,
+        },
         contaNoCracha: true,
       };
     }),
@@ -339,6 +343,7 @@ interface PedidoComDinheiro {
   valor_estornado: number | null;
   status: string;
   payment_status: string | null;
+  payment_method: string | null;
   cancelled_after_shipping: boolean | null;
   returned_to_seller_at: string | null;
   updated_at: string;
@@ -365,20 +370,29 @@ function paraRegua(p: PedidoComDinheiro) {
   };
 }
 
-function detalheDoDinheiro(s: SituacaoDoPagoDepois): string {
+/**
+ * A ficha só tem a devolução para pagamento pelo app (a mesma condição do
+ * `EstornoCard` em `OrderDetail`). Pago na mão, o "Já devolvi ao cliente" está
+ * no painel de cancelados da lista, e é para lá que o aviso leva.
+ */
+function detalheDoDinheiro(s: SituacaoDoPagoDepois, naFicha: boolean): string {
   const falta = formatCurrency(s.valor_a_devolver);
+  const botao = 'toque em "Já devolvi ao cliente" na lista de cancelados';
   if (!s.devolucao_conferida) {
-    return `${falta} — não deu para conferir se já há devolução em andamento: abra o pedido antes de devolver`;
+    return `${falta} — não deu para conferir se já há devolução em andamento: ${naFicha ? "abra o pedido" : "confira"} antes de devolver`;
   }
   if (s.em_duvida) {
-    return "Parte do dinheiro pode já ter saído: abra o pedido e confira quanto falta antes de devolver";
+    return `Parte do dinheiro pode já ter saído: ${naFicha ? "abra o pedido e confira" : "confira"} quanto falta antes de devolver`;
   }
   if (s.sem_confirmacao > 0) {
-    return "O Mercado Pago não confirmou a devolução: confira no pedido antes de devolver por outro meio";
+    return `O Mercado Pago não confirmou a devolução: confira ${naFicha ? "no pedido " : ""}antes de devolver por outro meio`;
   }
-  return Math.round(s.valor_a_devolver * 100) < Math.round((s.total ?? 0) * 100)
-    ? `Falta devolver ${falta}: abra o pedido`
-    : `${falta} — abra o pedido para devolver`;
+  if (Math.round(s.valor_a_devolver * 100) < Math.round((s.total ?? 0) * 100)) {
+    return `Falta devolver ${falta}: ${naFicha ? "abra o pedido" : `depois ${botao}`}`;
+  }
+  return naFicha
+    ? `${falta} — abra o pedido para devolver`
+    : `${falta} — devolva e ${botao}`;
 }
 
 function dinheiroDeCancelado(
@@ -398,7 +412,7 @@ export async function buscarAvisosDeDinheiroADevolver(): Promise<{
   truncou: boolean;
 }> {
   const resposta = await dinheiroDeCancelado(
-    "id, customer_name, total, valor_estornado, status, payment_status, cancelled_after_shipping, returned_to_seller_at, updated_at, devolucoes(status, reembolso_manual, valor_reembolso)",
+    "id, customer_name, total, valor_estornado, status, payment_status, payment_method, cancelled_after_shipping, returned_to_seller_at, updated_at, devolucoes(status, reembolso_manual, valor_reembolso)",
     COM_TOTAL,
   )
     .order("updated_at", { ascending: true })
@@ -436,6 +450,8 @@ export async function buscarAvisosDeDinheiroADevolver(): Promise<{
     // Devolução só em andamento não pede nada: some quando termina.
     if (!pagoDepoisPedeAcao(situacao)) continue;
     const nome = (p.customer_name ?? "").trim();
+    const naFicha =
+      p.payment_method === "online" && p.payment_status === "pago";
     const conferir =
       !situacao.devolucao_conferida ||
       situacao.em_duvida ||
@@ -445,9 +461,13 @@ export async function buscarAvisosDeDinheiroADevolver(): Promise<{
       id: `pago_depois:devolver:${p.id}`,
       tipo: "pago_depois",
       titulo: `Pedido #${numeroDoPedido(p.id)}${nome ? ` de ${nome}` : ""} cancelado: ${conferir ? "confira a devolução do dinheiro" : "devolva o dinheiro"}`,
-      detalhe: detalheDoDinheiro(situacao),
+      detalhe: detalheDoDinheiro(situacao, naFicha),
       quando: p.updated_at,
-      destino: { view: "admin-orders", id: p.id },
+      destino: {
+        view: "admin-orders",
+        id: p.id,
+        ...(naFicha ? {} : { noPainelDeCancelados: true as const }),
+      },
       contaNoCracha: true,
     });
   }

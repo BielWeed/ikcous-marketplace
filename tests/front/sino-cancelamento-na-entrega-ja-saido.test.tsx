@@ -368,6 +368,12 @@ describe("achado 3 — cancelamento pela cliente de pedido pagar na entrega já 
     act(() => {
       cartao?.click();
     });
-    expect(onNavigate).toHaveBeenCalledWith("admin-orders", PEDIDO);
+    // Sem o `id`: a ficha não tem o "O produto voltou". Vai para a lista, com
+    // o recado de abrir o painel de cancelados neste pedido.
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("admin-orders");
+    const { consumirPedidoDoPainelDeCancelados } = await import(
+      "@/lib/aviso-leva-aos-cancelados"
+    );
+    expect(consumirPedidoDoPainelDeCancelados()).toEqual({ pedidoId: PEDIDO });
   });
 });

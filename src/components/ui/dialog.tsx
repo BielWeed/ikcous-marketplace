@@ -2,11 +2,13 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 import type * as React from "react";
 
+import { useAvisarQueFechou } from "@/hooks/useCarenciaDeToque";
 import { cn } from "@/lib/utils";
 
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  useAvisarQueFechou(props.open === true);
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 

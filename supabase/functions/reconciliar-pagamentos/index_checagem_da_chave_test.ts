@@ -289,7 +289,7 @@ Deno.test("3 rodadas recusadas: 2 sem aviso, a 3ª com UM (texto exato), a 4ª n
   assertEquals(pushes, [{
     title: "Pagamento pelo app parado",
     body: "O Mercado Pago recusou a chave da sua loja; seus clientes não conseguem pagar pelo app. Toque em Testar conexão e depois cole a chave nova. Se o Mercado Pago continuar recusando, fale com o suporte dele: a conta pode estar bloqueada.",
-    url: "/admin-settings",
+    url: "/admin-settings?id=pagamentos",
   }]);
   await passo(T0 + 30 * MINUTO);
   assertEquals(pushes.length, 1, "a 4ª rodada do mesmo dia não repete");

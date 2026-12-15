@@ -11,6 +11,7 @@ import {
 } from "../config/fichaDaLojaContract";
 import {
   TIPO_ABRIR_PEDIDO_DO_AVISO,
+  TIPO_ABRIR_SECAO_DOS_AJUSTES,
   decidirToqueNoAviso,
 } from "../lib/alvo-do-aviso";
 import {
@@ -1943,6 +1944,19 @@ sw.addEventListener("notificationclick", (event: any) => {
         };
         if (decisao.acao === "navegar") {
           return navegarJanela(janelas[decisao.indice]);
+        }
+        if (decisao.acao === "avisar-app-ajustes") {
+          // Ajustes já aberto: nunca navega, nem como reserva (a recarga
+          // apagaria o digitado). Sem app que entenda, fica só o foco.
+          const client = janelas[decisao.indice];
+          return Promise.resolve(client.focus())
+            .catch(() => undefined)
+            .then(() =>
+              client.postMessage?.({
+                tipo: TIPO_ABRIR_SECAO_DOS_AJUSTES,
+                secao: decisao.secao,
+              }),
+            );
         }
         if (decisao.acao === "avisar-app") {
           // Painel de pedidos: navegar recarrega a janela e apaga a anotação

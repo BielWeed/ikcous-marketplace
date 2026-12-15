@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
+import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
 import { useConteudoAteASaida } from "@/hooks/useConteudoAteASaida";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -488,6 +489,10 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   // silêncio. Por isso TODA gravação trava a lista até a confirmação: o
   // que está na tela volta a ser a base de toda gravação.
   const secoesNaLista = ordemArrastada ?? homeSections;
+  // Depois da seta, a vitrine vizinha fica sob o mesmo dedo.
+  const toqueCedoNaLista = useCarenciaDeToque(
+    secoesNaLista.map((s) => s.id).join(),
+  );
 
   const handleReordenando = (novaOrdem: SecaoDaHome[]) => {
     if (gravacaoEmAndamentoRef.current || configFalhou) return;
@@ -1073,6 +1078,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
               aoAlterarLayout={handleUpdateLayout}
               travado={salvandoVitrines || configFalhou}
               catalogoFora={catalogoFora}
+              toqueCedo={toqueCedoNaLista}
             />
           ))}
         </Reorder.Group>

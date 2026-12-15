@@ -90,6 +90,7 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { instalarReceptorDaSecaoDoAviso } from "@/lib/receptor-da-secao-do-aviso";
 import { relerPagamentoPeloAppNoPainel } from "@/lib/reler-pagamento-pelo-app";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -864,30 +865,53 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   const [abrirPagamentosGatilho, setAbrirPagamentosGatilho] = useState(0);
   const [abrirMinhaLojaGatilho, setAbrirMinhaLojaGatilho] = useState(0);
   const [abrirEmailGatilho, setAbrirEmailGatilho] = useState(0);
-  useEffect(() => {
-    if (active === false || !isLoaded) return;
-    if (grupoInicial === "pagamentos") {
+  const [abrirPrivacidadeGatilho, setAbrirPrivacidadeGatilho] = useState(0);
+  // Abre o grupo (e a seção) e rola até lá. Só abre: nada é desmontado, o que
+  // estiver digitado fica. Devolve o cancelamento da rolagem.
+  const abrirSecao = useCallback((secao: string | null | undefined) => {
+    let alvo: string;
+    if (secao === "pagamentos") {
       setGrupoSelecionado("pagamentos");
       setAbrirPagamentosGatilho((n) => n + 1);
-      const timer = setTimeout(() => {
-        document
-          .getElementById("grupo-de-ajustes-pagamentos")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-    if (grupoInicial === "email") {
+      alvo = "grupo-de-ajustes-pagamentos";
+    } else if (secao === "email") {
       setGrupoSelecionado("minha-loja");
       setAbrirMinhaLojaGatilho((n) => n + 1);
       setAbrirEmailGatilho((n) => n + 1);
-      const timer = setTimeout(() => {
-        document
-          .getElementById("secao-email-da-loja")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 0);
-      return () => clearTimeout(timer);
+      alvo = "secao-email-da-loja";
+    } else if (secao === "privacidade") {
+      setGrupoSelecionado("minha-loja");
+      setAbrirMinhaLojaGatilho((n) => n + 1);
+      setAbrirPrivacidadeGatilho((n) => n + 1);
+      alvo = "secao-privacidade-dos-clientes";
+    } else {
+      return undefined;
     }
-  }, [active, grupoInicial, isLoaded]);
+    const timer = setTimeout(() => {
+      document
+        .getElementById(alvo)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (active === false || !isLoaded) return;
+    return abrirSecao(grupoInicial);
+  }, [active, grupoInicial, isLoaded, abrirSecao]);
+  // Toque num aviso do celular com Ajustes já aberto (o objeto é novo a cada
+  // toque, para o segundo reabrir o que ela fechou).
+  const [pedidoDoAviso, setPedidoDoAviso] = useState<{ secao: string } | null>(
+    null,
+  );
+  useEffect(
+    () =>
+      instalarReceptorDaSecaoDoAviso((secao) => setPedidoDoAviso({ secao })),
+    [],
+  );
+  useEffect(() => {
+    if (!isLoaded) return;
+    return abrirSecao(pedidoDoAviso?.secao);
+  }, [pedidoDoAviso, isLoaded, abrirSecao]);
   const [relerCartaoGatilho, setRelerCartaoGatilho] = useState(0);
   const relerCartao = useCallback(
     () => setRelerCartaoGatilho((n) => n + 1),
@@ -1323,6 +1347,8 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                   e-mail; a loja atende à mão e marca aqui. SEM botão de apagar.
                   Nascida FECHADA; com nota digitada e não salva, não fecha. */}
                       <SecaoColapsavel
+                        id="secao-privacidade-dos-clientes"
+                        abrirGatilho={abrirPrivacidadeGatilho}
                         titulo="Pedidos de privacidade dos clientes"
                         subtitulo="Exclusão de conta e correção de e-mail pedidas pelo app"
                         icone={ShieldCheck}

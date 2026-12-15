@@ -130,7 +130,10 @@ describe("montarAvisos", () => {
     expect(um).toHaveLength(1);
     expect(um[0].tipo).toBe("privacidade");
     expect(um[0].titulo).toBe("1 pedido de privacidade esperando resposta");
-    expect(um[0].destino).toEqual({ view: "admin-settings" });
+    expect(um[0].destino).toEqual({
+      view: "admin-settings",
+      id: "privacidade",
+    });
     expect(um[0].contaNoCracha).toBe(true);
 
     const varios = montarAvisos({
@@ -174,10 +177,12 @@ describe("montarAvisos", () => {
     expect(avisos[0].tipo).toBe("avaliacao");
     // Sem status = publicada: a tela abre só com as "Sem resposta" (em "Todas" a avaliação do aviso
     // podia ficar na página 2 ou 3).
+    // E leva o id e a data dela, para a tela ir à página certa.
     expect(avisos[0].destino).toEqual({
       view: "admin-reviews",
       limparFiltros: true,
       soSemResposta: true,
+      avaliacaoCitada: { id: "av-1", criadaEm: "2026-08-24T09:00:00.000Z" },
     });
   });
 

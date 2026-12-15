@@ -5,6 +5,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { pedirDevolucoesSolicitadas } from "@/lib/aviso-leva-a-devolucoes-solicitadas";
+import { pedirPainelDeCancelados } from "@/lib/aviso-leva-aos-cancelados";
 import {
   PASSOS_PARA_INSTALAR_NO_IOS,
   ehAparelhoDaApple,
@@ -637,16 +638,24 @@ const LinhaDeAviso = memo(function LinhaDeAviso({
       data-aviso={aviso.tipo}
       onClick={() => {
         if (aviso.destino.limparFiltros) {
-          limparGuardadosAoChegarPorAviso(
-            aviso.destino.view,
-            aviso.destino.soEmModeracao
-              ? { soEmModeracao: true }
-              : aviso.destino.soSemResposta
-                ? { soSemResposta: true }
-                : {},
-          );
+          const { soEmModeracao, soSemResposta, avaliacaoCitada } =
+            aviso.destino;
+          limparGuardadosAoChegarPorAviso(aviso.destino.view, {
+            ...(soEmModeracao
+              ? { soEmModeracao }
+              : soSemResposta
+                ? { soSemResposta }
+                : {}),
+            ...(avaliacaoCitada ? { avaliacaoCitada } : {}),
+          });
         }
         if (aviso.destino.soSolicitadas) pedirDevolucoesSolicitadas();
+        if (aviso.destino.noPainelDeCancelados) {
+          // Sem o `id`: com ele Pedidos abriria a ficha, que não tem o botão.
+          pedirPainelDeCancelados(aviso.destino.id ?? null);
+          onNavigate(aviso.destino.view);
+          return;
+        }
         onNavigate(aviso.destino.view, aviso.destino.id);
       }}
       className={`group block min-h-11 w-full min-w-0 whitespace-pre-line break-words rounded-[18px] border border-solid border-border bg-muted/30 p-4 text-left text-foreground transition-colors hover:bg-muted/50 ${FOCO}`}

@@ -126,6 +126,7 @@ describe("avisos de pergunta e avaliação pedem a tela sem filtro guardado", ()
       view: "admin-reviews",
       limparFiltros: true,
       soSemResposta: true,
+      avaliacaoCitada: { id: "av-1", criadaEm: "2026-10-01T10:00:00Z" },
     });
     expect(porTipo("pedido").destino.limparFiltros).toBeUndefined();
   });
@@ -410,7 +411,10 @@ describe("tocar no aviso na tela de Avisos", () => {
     util.aoChegarPorAviso("admin-reviews", ouvinte);
     const { navegar } = await tocar("avaliacao");
     expect(ouvinte).toHaveBeenCalledTimes(1);
-    expect(ouvinte).toHaveBeenCalledWith({ soEmModeracao: true });
+    expect(ouvinte).toHaveBeenCalledWith({
+      soEmModeracao: true,
+      avaliacaoCitada: { id: "av-1", criadaEm: "2026-10-01T10:00:00Z" },
+    });
     expect(navegar).toHaveBeenCalledWith("admin-reviews", undefined);
   });
 
@@ -435,7 +439,10 @@ describe("tocar no aviso na tela de Avisos", () => {
     util.aoChegarPorAviso("admin-reviews", ouvinte);
     await tocar("avaliacao");
     expect(ouvinte).toHaveBeenCalledTimes(1);
-    expect(ouvinte).toHaveBeenCalledWith({ soSemResposta: true });
+    expect(ouvinte).toHaveBeenCalledWith({
+      soSemResposta: true,
+      avaliacaoCitada: { id: "av-1", criadaEm: "2026-10-01T10:00:00Z" },
+    });
   });
 
   it("aviso de pedido não mexe em filtro nenhum", async () => {

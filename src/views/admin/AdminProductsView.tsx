@@ -34,7 +34,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useAoMudarCategoria } from "@/hooks/useAoMudarCategoria";
-import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
+import {
+  toqueAtravessouJanela,
+  useAvisarQueFechou,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { useCategories } from "@/hooks/useCategories";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
@@ -364,6 +368,8 @@ export const AdminProductsView = memo(function AdminProductsView({
   const [simPrice, setSimPrice] = useState<string>("15.00");
   const [simStock, setSimStock] = useState<string>("20");
   const [productToDelete, setProductToDelete] = useState<string | null>(null);
+  // "Pausar em vez de excluir" nasce sob o dedo que tocou em "Excluir".
+  const toqueCedoNaExclusao = useCarenciaDeToque(productToDelete);
   const foco = useFocoAposExcluir();
   const gatilhoDaCopia = useRef<HTMLButtonElement | null>(null);
   const [planoDeCopia, setPlanoDeCopia] = useState<{
@@ -2659,7 +2665,8 @@ export const AdminProductsView = memo(function AdminProductsView({
               {produtoParaExcluir?.isActive && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (toqueCedoNaExclusao(e)) return;
                     setProductToDelete(null);
                     void handleToggleStatus(
                       produtoParaExcluir.id,
@@ -2960,6 +2967,7 @@ function MenuDoProduto({
   onDuplicate,
   onDelete,
   isOffline,
+  toqueCedo,
   children,
   className,
 }: Omit<AdminProductCardProps, "viewMode" | "onPrefetch"> & {
@@ -2968,6 +2976,9 @@ function MenuDoProduto({
 }) {
   const [aberto, setAberto] = useState(false);
   const gatilho = useRef<HTMLButtonElement | null>(null);
+  useAvisarQueFechou(aberto);
+  // O menu abre sob o dedo (folha no celular): o 2º toque caía no "Pausar".
+  const toqueCedoNoMenu = useCarenciaDeToque(aberto);
   // O menu do Radix abre no primeiro contato do dedo, e como a área é grande
   // quem rola a lista em cima de uma foto abriria o menu sem querer. No toque
   // abrimos no clique (que o navegador não dispara depois de uma rolagem);
@@ -3030,7 +3041,10 @@ function MenuDoProduto({
         </DropdownMenuItem>
         <DropdownMenuItem
           disabled={isOffline}
-          onClick={() => onToggleStatus(product.id, product.isActive)}
+          onClick={(e) => {
+            if (toqueCedoNoMenu(e) || toqueCedo?.(e)) return;
+            onToggleStatus(product.id, product.isActive);
+          }}
           className="produto-menu-item"
         >
           {product.isActive ? (
@@ -3102,6 +3116,7 @@ const AdminProductCard = memo(function AdminProductCard({
     onDuplicate,
     onDelete,
     isOffline,
+    toqueCedo,
   };
   const editar = () => onNavigate("admin-product-form", product.id);
   const estado = statusDoProdutoNoPainel(product);
@@ -3119,7 +3134,8 @@ const AdminProductCard = memo(function AdminProductCard({
         aria-label={`${product.isActive ? "Pausar" : "Ativar"} ${product.name}`}
         aria-pressed={product.isActive}
         onClick={(e) => {
-          if (!toqueCedo?.(e)) onToggleStatus(product.id, product.isActive);
+          if (toqueAtravessouJanela(e) || toqueCedo?.(e)) return;
+          onToggleStatus(product.id, product.isActive);
         }}
         className="produto-secundario flex-1 px-2"
       >

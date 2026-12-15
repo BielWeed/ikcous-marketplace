@@ -2,12 +2,16 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import type * as React from "react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { useCarenciaDeToque } from "@/hooks/useCarenciaDeToque";
+import {
+  useAvisarQueFechou,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { cn } from "@/lib/utils";
 
 function AlertDialog({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
+  useAvisarQueFechou(props.open === true);
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
 }
 

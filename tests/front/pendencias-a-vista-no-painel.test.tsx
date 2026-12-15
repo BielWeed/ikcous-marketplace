@@ -458,7 +458,10 @@ describe('"O produto voltou" pendente não some com a idade', () => {
       contaNoCracha: true,
     });
     expect(avisos[0].titulo).toContain("o produto ainda não voltou");
-    expect(avisos[0].detalhe).toContain("O produto voltou");
+    expect(avisos[0].detalhe).toContain(
+      'toque em "O produto voltou" na lista de cancelados',
+    );
+    expect(avisos[0].destino.noPainelDeCancelados).toBe(true);
   });
 
   it("acende o sino", async () => {
@@ -466,14 +469,29 @@ describe('"O produto voltou" pendente não some com a idade', () => {
     expect(await lerSino()).toBe(true);
   });
 
-  it("ganha linha no Para fazer e leva ao pedido", async () => {
-    banco.tabelas.marketplace_orders = [fora()];
-    const onNavigate = vi.fn();
-    const { paraFazer, tocar } = await abrirInicio(onNavigate);
-    expect(texto(paraFazer())).not.toContain("Tudo em dia");
-    tocar("1 pedido cancelado esperando o produto voltar");
-    expect(onNavigate).toHaveBeenCalledWith("admin-orders", PEDIDO);
-  });
+  it.each([
+    ["1 pedido cancelado esperando o produto voltar", 1],
+    ["2 pedidos cancelados esperando o produto voltar", 2],
+  ])(
+    "ganha linha no Para fazer (%s) e leva à lista de cancelados, não à ficha",
+    async (frase, quantos) => {
+      banco.tabelas.marketplace_orders = [
+        fora(),
+        ...(quantos === 2 ? [{ ...fora(), id: DEVOLUCAO }] : []),
+      ];
+      const onNavigate = vi.fn();
+      const { paraFazer, tocar } = await abrirInicio(onNavigate);
+      expect(texto(paraFazer())).not.toContain("Tudo em dia");
+      tocar(frase);
+      expect(onNavigate).toHaveBeenCalledExactlyOnceWith("admin-orders");
+      const { consumirPedidoDoPainelDeCancelados } = await import(
+        "@/lib/aviso-leva-aos-cancelados"
+      );
+      expect(consumirPedidoDoPainelDeCancelados()).toEqual({
+        pedidoId: quantos === 1 ? PEDIDO : null,
+      });
+    },
+  );
 
   it("some quando a loja confirma que voltou", async () => {
     banco.tabelas.marketplace_orders = [
@@ -540,11 +558,37 @@ describe("dinheiro de pedido cancelado não some com a idade", () => {
       });
       expect(avisos[0].titulo).toContain("devolva o dinheiro");
       expect(avisos[0].detalhe).toContain("100,00");
+      expect(avisos[0].detalhe).toContain('"Já devolvi ao cliente"');
+      expect(avisos[0].destino.noPainelDeCancelados).toBe(true);
       act(() => raiz.unmount());
       raiz = createRoot(tela);
       expect(await lerSino()).toBe(true);
     },
   );
+
+  it("pago pelo app: a ficha tem a devolução, o aviso continua abrindo a ficha", async () => {
+    banco.tabelas.marketplace_orders = [
+      pedido({ payment_status: "pago", payment_method: "online" }),
+    ];
+    const { avisos } = await lerAvisos();
+    expect(avisos[0].destino).toEqual({ view: "admin-orders", id: PEDIDO });
+    expect(avisos[0].detalhe).toMatch(/abra o pedido para devolver$/);
+  });
+
+  it("pago na mão, parte já devolvida por fora: diz quanto falta e o botão", async () => {
+    banco.tabelas.marketplace_orders = [
+      pedido({
+        payment_status: "recebido_na_entrega",
+        payment_method: "cash",
+        valor_estornado: 30,
+      }),
+    ];
+    const { avisos } = await lerAvisos();
+    expect(avisos[0].detalhe.replace(/\u00a0/g, " ")).toBe(
+      'Falta devolver R$ 70,00: depois toque em "Já devolvi ao cliente" na lista de cancelados',
+    );
+    expect(avisos[0].destino.noPainelDeCancelados).toBe(true);
+  });
 
   it.each([
     [
@@ -593,6 +637,26 @@ describe("dinheiro de pedido cancelado não some com a idade", () => {
     ];
     const { avisos } = await lerAvisos();
     expect(avisos.map((a) => a.tipo)).toEqual(["devolucao"]);
+  });
+});
+
+describe("Para fazer: dinheiro a devolver", () => {
+  it("leva à lista com o painel de cancelados pedido, onde está o botão", async () => {
+    banco.rpcs.set("painel_inicio", {
+      data: {
+        ...PAINEL_RPC,
+        dinheiro_a_devolver: { valor: 100, pedidos: 1 },
+      },
+      error: null,
+    });
+    const onNavigate = vi.fn();
+    const { tocar } = await abrirInicio(onNavigate);
+    tocar("Dinheiro a devolver");
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("admin-orders");
+    const { consumirPedidoDoPainelDeCancelados } = await import(
+      "@/lib/aviso-leva-aos-cancelados"
+    );
+    expect(consumirPedidoDoPainelDeCancelados()).toEqual({ pedidoId: null });
   });
 });
 

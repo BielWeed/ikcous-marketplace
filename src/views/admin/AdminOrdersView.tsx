@@ -89,6 +89,10 @@ import {
   tipoDoAvisoDoPedido,
 } from "@/lib/aviso-de-pedido-atualizado";
 import { avisarOClienteDoStatus } from "@/lib/aviso-de-status-ao-cliente";
+import {
+  type ChamadoDoPainelDeCancelados,
+  consumirPedidoDoPainelDeCancelados,
+} from "@/lib/aviso-leva-aos-cancelados";
 import { derivarCancelledAfterShipping } from "@/lib/cancelamento-apos-envio";
 import { formatarInteiro } from "@/lib/crm";
 import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
@@ -819,6 +823,23 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     canalFilter === "all" &&
     !recorteParaVagas.searchQuery &&
     !recorteParaVagas.endDate;
+
+  // Um aviso de cancelado: o painel abre no pedido citado (`AlertasCancelados`
+  // consome). Só ele tem os botões que o aviso manda tocar.
+  const [chamadoDoPainel, setChamadoDoPainel] =
+    useState<ChamadoDoPainelDeCancelados | null>(null);
+  const atenderChamadoDoPainel = useCallback(
+    () => setChamadoDoPainel(null),
+    [],
+  );
+  useEffect(() => {
+    if (!active) {
+      setChamadoDoPainel(null);
+      return;
+    }
+    const recado = consumirPedidoDoPainelDeCancelados();
+    if (recado) setChamadoDoPainel(recado);
+  }, [active]);
 
   // Atalho do Início ("Ver pedidos em aberto"): abre Pedidos LIMPO. O filtro,
   // a busca, o período, o pagamento, o canal e a página da última visita ficam
@@ -3149,6 +3170,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           <div className="[&_.text-amber-500]:text-orange-300 [&_.text-zinc-500]:text-zinc-400 [&_.tracking-widest]:tracking-normal [&_.truncate]:overflow-visible [&_.truncate]:text-clip [&_.truncate]:whitespace-normal [&_.uppercase]:normal-case [&_[data-testid=alertas-cancelados-alavanca]]:size-11 [&_[data-testid=alertas-cancelados-alavanca]]:rounded-2xl [&_[data-testid=alertas-cancelados-alavanca]]:border-admin-border-strong [&_[data-testid=alertas-cancelados-alavanca]]:bg-admin-raised [&_[data-testid=alertas-cancelados-alavanca]]:text-red-300 [&_[data-testid=alertas-cancelados-badge]]:bg-red-300 [&_[id=alertas-cancelados-conteudo]]:rounded-[24px] [&_[id=alertas-cancelados-conteudo]]:bg-admin-raised [&_button]:min-h-11">
             <AlertasCancelados
               active={active}
+              chamado={chamadoDoPainel}
+              onChamadoAtendido={atenderChamadoDoPainel}
               pagoCanceladoCount={paidOnCancelledCount ?? 0}
               avisoPagoAposCancelado={avisoPagoAposCancelado}
               onTentarConferirAlertas={

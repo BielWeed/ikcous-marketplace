@@ -324,6 +324,43 @@ describe("toque no aviso (notificationclick)", () => {
     });
   });
 
+  // Ajustes já aberto pode ter chave ou senha digitada e não salva: o toque no
+  // aviso de uma seção só foca e pede ao app que abra, sem recarregar nunca.
+  it.each(["pagamentos", "email"])(
+    "aviso da seção %s com Ajustes aberto: foca e avisa o app, sem recarregar",
+    async (secao) => {
+      const navegarPara = vi.fn();
+      const aberta = janela(
+        `${ORIGEM}/admin-settings`,
+        navegarPara,
+      ) as ReturnType<typeof janela> & {
+        postMessage: ReturnType<typeof vi.fn>;
+      };
+      aberta.postMessage = vi.fn();
+      const { clique, openWindow } = await importar([aberta]);
+
+      await tocar(clique, { url: `/admin-settings?id=${secao}` });
+
+      expect(aberta.focus).toHaveBeenCalledOnce();
+      expect(aberta.postMessage).toHaveBeenCalledExactlyOnceWith({
+        tipo: "ikcous:abrir-secao-dos-ajustes",
+        secao,
+      });
+      expect(navegarPara).not.toHaveBeenCalled();
+      expect(openWindow).not.toHaveBeenCalled();
+    },
+  );
+
+  it("aviso de seção dos Ajustes sem janela aberta: abre já no endereço da seção", async () => {
+    const { clique, openWindow } = await importar([]);
+
+    await tocar(clique, { url: "/admin-settings?id=email" });
+
+    expect(openWindow).toHaveBeenCalledExactlyOnceWith(
+      `${ORIGEM}/admin-settings?id=email`,
+    );
+  });
+
   it("aviso SEM url (campanha comum) continua indo para '/': foca a janela da loja em /?source=pwa", async () => {
     const navegarPara = vi.fn();
     const aberta = janela(`${ORIGEM}/?source=pwa`, navegarPara);

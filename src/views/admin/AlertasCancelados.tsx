@@ -11,6 +11,8 @@ import {
 import { Button } from "@/components/ui/button";
 import type { EstornoEmCurso } from "@/hooks/useEstornosEmCursoDosPedidos";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
+import type { ChamadoDoPainelDeCancelados } from "@/lib/aviso-leva-aos-cancelados";
+import { ehEscapeSintetico } from "@/lib/escape-sintetico";
 import { JANELA_PEDIDOS_CANCELADOS_DIAS } from "@/lib/janela-cancelados";
 import {
   TERMO_EM_ANDAMENTO,
@@ -83,6 +85,10 @@ interface PedidoDaLista {
 interface AlertasCanceladosProps {
   /** Aba de Pedidos visível (AdminArea mantém montada com active=false). */
   readonly active?: boolean;
+  /** Um aviso trouxe a lojista até aqui: abre o painel e marca o pedido. */
+  readonly chamado?: ChamadoDoPainelDeCancelados | null;
+  /** O painel já abriu: o recado não pode valer de novo numa remontagem. */
+  readonly onChamadoAtendido?: () => void;
   /** Contagem do servidor (`analyticsStats.paidOnCancelled`): dinheiro
    * ENTROU e o pedido está cancelado — cobre as três portas de pagamento. */
   readonly pagoCanceladoCount: number;
@@ -125,6 +131,8 @@ interface AlertasCanceladosProps {
 
 export function AlertasCancelados({
   active = true,
+  chamado,
+  onChamadoAtendido,
   pagoCanceladoCount,
   avisoPagoAposCancelado,
   onTentarConferirAlertas,
@@ -158,6 +166,38 @@ export function AlertasCancelados({
   useEffect(() => {
     if (!active) setPerguntaAberta(false);
   }, [active]);
+  // O pedido que o aviso citou: marcado e rolado até a vista.
+  const [destaqueId, setDestaqueId] = useState<string | null>(null);
+  const destaqueRef = useRef<HTMLLIElement>(null);
+  const pediuAntigosRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!chamado || !active) return;
+    pediuAntigosRef.current = null;
+    setDestaqueId(chamado.pedidoId);
+    setAberto(true);
+    onAbrir?.();
+    onChamadoAtendido?.();
+  }, [chamado, active, onAbrir, onChamadoAtendido]);
+  const destaqueNaLista = [
+    ...pedidosEsperandoRetorno,
+    ...pedidosParaDevolverAgora,
+  ].some((pedido) => pedido.id === destaqueId);
+  // O aviso não tem idade e a lista só olha os cancelamentos recentes: pedido
+  // antigo faz a lista buscar os de fora da janela (uma vez por aviso).
+  useEffect(() => {
+    if (!destaqueId || destaqueNaLista || !foraDaJanela) return;
+    if (pediuAntigosRef.current === destaqueId) return;
+    pediuAntigosRef.current = destaqueId;
+    onIncluirAntigos?.();
+  }, [destaqueId, destaqueNaLista, foraDaJanela, onIncluirAntigos]);
+  useEffect(() => {
+    if (!aberto || !destaqueNaLista) return;
+    destaqueRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [aberto, destaqueId, destaqueNaLista]);
+  const marcaDoDestaque = (id: string) =>
+    id === destaqueId
+      ? ({ ref: destaqueRef, "aria-current": "true" } as const)
+      : {};
   const raizRef = useRef<HTMLDivElement>(null);
   const alavancaRef = useRef<HTMLButtonElement>(null);
   const tentarRef = useRef<HTMLButtonElement>(null);
@@ -199,7 +239,9 @@ export function AlertasCancelados({
       }
     };
     const apertouTecla = (evento: KeyboardEvent) => {
-      if (evento.key === "Escape") {
+      // O painel dispara um Escape ao trocar de tela. Na CHEGADA (aba ativa)
+      // ele fecharia o que o aviso acabou de abrir; na saída segue fechando.
+      if (evento.key === "Escape" && !(active && ehEscapeSintetico(evento))) {
         setAberto(false);
         // Padrão de disclosure: quem fechou pelo teclado volta o foco para
         // o botão que abriu (não fica órfão no body).
@@ -212,7 +254,7 @@ export function AlertasCancelados({
       document.removeEventListener("pointerdown", clicouFora);
       document.removeEventListener("keydown", apertouTecla);
     };
-  }, [aberto, perguntaAberta]);
+  }, [aberto, perguntaAberta, active]);
 
   const temOutrosAlertas = temPendencia || incompleto;
   const conferindo = retentativa !== null;
@@ -316,7 +358,10 @@ export function AlertasCancelados({
         onClick={() => {
           // F2a: abrir relê o ledger (nunca dentro do updater do estado —
           // ele pode rodar duas vezes no StrictMode).
-          if (!aberto) onAbrir?.();
+          if (!aberto) {
+            setDestaqueId(null);
+            onAbrir?.();
+          }
           setAberto(!aberto);
         }}
         className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-solid border-amber-500/30 bg-amber-500/10 text-amber-500 transition-all duration-300 after:absolute after:-inset-1 after:content-[''] hover:border-amber-500/50 hover:bg-amber-500/20 active:scale-95"
@@ -511,7 +556,8 @@ export function AlertasCancelados({
                     // NOME encurta; o valor nunca some.
                     <li
                       key={pedido.id}
-                      className="flex flex-col gap-3 rounded-xl border border-admin-border bg-black/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      {...marcaDoDestaque(pedido.id)}
+                      className="flex flex-col gap-3 rounded-xl border border-admin-border bg-black/20 px-4 py-3 aria-[current=true]:border-amber-400 aria-[current=true]:ring-2 aria-[current=true]:ring-amber-400 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0">
                         <span className="block truncate text-[11px] font-black uppercase tracking-widest text-white">
@@ -627,7 +673,8 @@ export function AlertasCancelados({
                       <li
                         key={pedido.id}
                         data-testid={`devolver-agora-item-${pedido.id}`}
-                        className="rounded-xl border border-admin-border bg-black/20 px-4 py-3"
+                        {...marcaDoDestaque(pedido.id)}
+                        className="rounded-xl border border-admin-border bg-black/20 px-4 py-3 aria-[current=true]:border-amber-400 aria-[current=true]:ring-2 aria-[current=true]:ring-amber-400"
                       >
                         <span className="block truncate text-[11px] font-black uppercase tracking-widest text-white">
                           #{pedido.id.slice(-6).toUpperCase()}

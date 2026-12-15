@@ -40,6 +40,7 @@ import {
 import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
+import { pedirPainelDeCancelados } from "@/lib/aviso-leva-aos-cancelados";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import {
@@ -575,8 +576,8 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                   aoTentarDeNovo={atualizar}
                   carregando={semNumeros}
                   onNavigate={irPara}
-                  aoAbrirCancelados={() => {
-                    pedirPedidosSemFiltroAntigo("cancelled");
+                  aoAbrirCancelados={(pedidoId) => {
+                    pedirPainelDeCancelados(pedidoId);
                     onNavigate("admin-orders");
                   }}
                   preparoEmDestaque

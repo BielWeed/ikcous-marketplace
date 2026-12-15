@@ -1,4 +1,5 @@
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import { useAvisarQueFechou } from "@/hooks/useCarenciaDeToque";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 import { ehEscapeSintetico } from "@/lib/escape-sintetico";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,7 @@ export function FolhaDoPainel({
   readonly children: ReactNode;
 }) {
   const escolha = variante === "escolha";
+  useAvisarQueFechou(aberta);
   const origemRef = useRef<HTMLElement | null>(null);
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const telaDeComputador = useTelaDeComputador();

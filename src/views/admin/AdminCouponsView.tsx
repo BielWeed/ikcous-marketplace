@@ -25,6 +25,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
+import {
+  toqueAtravessouJanela,
+  useCarenciaDeToque,
+} from "@/hooks/useCarenciaDeToque";
 import { useCoupons } from "@/hooks/useCoupons";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
@@ -218,6 +222,8 @@ export const AdminCouponsView = memo(function AdminCouponsView({
     () => new Set(),
   );
   const foco = useFocoAposExcluir();
+  // Excluído um cupom, o de baixo sobe e a chave dele vem para debaixo do dedo.
+  const toqueCedoNaLista = useCarenciaDeToque(coupons.map((c) => c.id).join());
 
   const { ref: viewRef } = useScrollRestoration(
     "admin-coupons",
@@ -553,6 +559,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
               <div className="min-w-0 flex-1">
                 <Label
                   htmlFor="enable-coupons-switch"
+                  onClick={toqueAtravessouJanela}
                   className="text-sm font-bold text-zinc-50"
                 >
                   Cupons de Desconto
@@ -574,6 +581,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 <Switch
                   id="enable-coupons-switch"
                   checked={config.enableCoupons}
+                  onClick={toqueAtravessouJanela}
                   onCheckedChange={handleToggleCoupons}
                   className={INTERRUPTOR}
                   disabled={isOffline || isUpdatingConfig || configFalhou}
@@ -798,6 +806,9 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                           checked={coupon.active}
                           disabled={isOffline || cuponsEmVoo.has(coupon.id)}
                           aria-busy={cuponsEmVoo.has(coupon.id)}
+                          onClick={(e) => {
+                            if (!toqueAtravessouJanela(e)) toqueCedoNaLista(e);
+                          }}
                           onCheckedChange={(checked) =>
                             handleToggleCoupon(coupon.id, checked)
                           }

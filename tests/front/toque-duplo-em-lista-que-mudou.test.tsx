@@ -337,6 +337,51 @@ describe("Avaliações — o segundo toque não publica a avaliação que subiu"
   });
 });
 
+describe("Avaliações — o segundo toque não atravessa o painel que fecha", () => {
+  const botaoDe = (id: string, rotulo: string) =>
+    [
+      ...[...hospedeiro.querySelectorAll("li")]
+        .find((li) => li.textContent?.includes(`Cliente ${id}`))!
+        .querySelectorAll("button"),
+    ].find(
+      (b) =>
+        b.getAttribute("aria-label") === rotulo ||
+        b.textContent?.trim() === rotulo,
+    )!;
+
+  beforeEach(async () => {
+    h.avaliacoesIniciais = [avaliacao("r1"), avaliacao("r2")];
+    h.getAllReviews.mockResolvedValue({
+      reviews: [],
+      total: 2,
+      globalTotal: 0,
+      globaisDisponiveis: true,
+    });
+    h.aprovarReview.mockResolvedValue(true);
+    const { AdminReviewsView } = await import("@/views/admin/AdminReviewsView");
+    await act(async () => {
+      raiz.render(<AdminReviewsView active={true} onNavigate={vi.fn()} />);
+    });
+    await esperar();
+    passar(1000);
+  });
+
+  it.each([["Excluir avaliação de Cliente r1"], ["Responder a Cliente r1"]])(
+    "'Cancelar' depois de '%s': 'Aprovar' espera 450 ms",
+    async (abre) => {
+      await tocar(botaoDe("r1", abre));
+      passar(1000);
+      await tocar(botaoDe("r1", "Cancelar"));
+      passar(200);
+      await tocar(botaoDe("r1", "Aprovar e Publicar"));
+      expect(h.aprovarReview).not.toHaveBeenCalled();
+      passar(250);
+      await tocar(botaoDe("r1", "Aprovar e Publicar"));
+      expect(h.aprovarReview).toHaveBeenCalledWith("r1");
+    },
+  );
+});
+
 const produto = (id: string) => ({
   id,
   name: `Produto ${id}`,

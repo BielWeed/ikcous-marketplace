@@ -1,4 +1,15 @@
 {
+  "1.5.324": {
+    "titulo": "Cada aviso abre onde se resolve",
+    "novidades": [],
+    "correcoes": [
+      "Tocar num aviso agora abre o lugar certo: a avaliação citada, a parte de Pagamentos ou de E-mail dos Ajustes e os pedidos de privacidade dos clientes.",
+      "Os avisos \"O produto voltou\" e \"Devolva o dinheiro\" de pedido cancelado abrem a lista dos cancelados com o pedido marcado, onde fica o botão.",
+      "Um segundo toque sem querer não pausa mais o produto pelo menu, nem aprova ou avança o que está atrás de uma janela que acabou de fechar.",
+      "Cupons, banners e vitrines: um segundo toque sem querer não liga, não desliga e não muda a ordem de nada."
+    ],
+    "melhorias": []
+  },
   "1.5.323": {
     "titulo": "O que foi digitado volta, e dois toques não mexem no item errado",
     "novidades": [],

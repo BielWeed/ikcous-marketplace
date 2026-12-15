@@ -32,6 +32,23 @@ const EVENTO = "ikcous:chegada-por-aviso";
 export interface OpcoesDeChegada {
   soEmModeracao?: true;
   soSemResposta?: true;
+  /** O aviso é de UMA avaliação: a tela vai à página dela e a destaca. */
+  avaliacaoCitada?: AvaliacaoCitada;
+}
+
+export interface AvaliacaoCitada {
+  id: string;
+  criadaEm: string;
+}
+
+// Para a tela ainda por abrir, que perde o evento. Só na memória: recarregar o
+// app não repete a chegada.
+let citadaPendente: AvaliacaoCitada | null = null;
+
+export const lerAvaliacaoCitada = () => citadaPendente;
+
+export function esquecerAvaliacaoCitada(): void {
+  citadaPendente = null;
 }
 
 interface DetalheDaChegada {
@@ -50,6 +67,9 @@ export function limparGuardadosAoChegarPorAviso(
     } catch {
       // Sem armazenamento: a tela já abre nos padrões.
     }
+  }
+  if (view === "admin-reviews") {
+    citadaPendente = opcoes.avaliacaoCitada ?? null;
   }
   // Tela ainda por abrir: o filtro de moderação nasce do armazenamento (mesma
   // chave e formato do `useLocalStorage` da tela).

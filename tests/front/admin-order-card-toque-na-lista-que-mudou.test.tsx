@@ -189,3 +189,28 @@ describe("toque em cartão que acabou de mudar de lugar", () => {
     expect(avancar).toHaveBeenCalledWith(ANA.id, "processing", "pending");
   });
 });
+
+describe("toque duplo que atravessa a folha do pedido ao fechar", () => {
+  it("fechar a folha de um cartão: o 'Avançar' de baixo espera 450 ms", async () => {
+    let relogio = 50_000;
+    vi.spyOn(performance, "now").mockImplementation(() => relogio);
+    await mostrar([ANA, BIA]);
+    const acoes = cartaoDe("Ana").querySelector<HTMLButtonElement>(
+      'button[aria-label^="Ações do pedido"]',
+    );
+    await tocar(acoes!);
+    relogio += 1_000;
+    await tocar(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Fechar ações do pedido"]',
+      )!,
+    );
+    relogio += 200;
+    await tocar(botaoAvancarDe("Bia"));
+    expect(avancar).not.toHaveBeenCalled();
+
+    relogio += 250;
+    await tocar(botaoAvancarDe("Bia"));
+    expect(avancar).toHaveBeenCalledWith(BIA.id, "processing", "pending");
+  });
+});
