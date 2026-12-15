@@ -45,6 +45,7 @@ import {
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
 import { guardarReciboDoCheckout } from "@/lib/recibo-do-checkout";
+import { salvarRetiradaEscolhida } from "@/lib/retirada-escolhida";
 
 describe("CPF pendente do cadastro sobrevive à purga do localStorage", () => {
   it("a chave real do módulo do CPF está na lista branca", () => {
@@ -146,8 +147,8 @@ describe("lista branca do sessionStorage (purga do botão 'Recarregar o app')", 
     ).toBe(false);
   });
 
-  it("a lista tem só as seis entradas nomeadas (nada de segredo entra por aqui)", () => {
-    expect(SESSIONSTORAGE_PURGE_WHITELIST).toHaveLength(6);
+  it("a lista tem só as sete entradas nomeadas (nada de segredo entra por aqui)", () => {
+    expect(SESSIONSTORAGE_PURGE_WHITELIST).toHaveLength(7);
   });
 });
 
@@ -255,6 +256,21 @@ describe("chaves contra gravação em dobro sobrevivem à purga", () => {
     expect(gravadas).toHaveLength(1);
     expect(chaveDeSessaoSobreviveAPurga(gravadas[0] ?? "")).toBe(true);
     expect(chaveDeSessaoSobreviveAPurga("ikcous:checkout-outra-coisa")).toBe(
+      false,
+    );
+  });
+
+  it("a retirada escolhida fica no sessionStorage: 'Recarregar o app' não a perde", () => {
+    salvarRetiradaEscolhida(sessao, {
+      opcaoId: "store-pickup",
+      cep: "38500000",
+      assinatura: "prod-1:1",
+      conta: null,
+    });
+    const gravadas = chavesGravadas(sessao);
+    expect(gravadas).toHaveLength(1);
+    expect(chaveDeSessaoSobreviveAPurga(gravadas[0] ?? "")).toBe(true);
+    expect(chaveDeSessaoSobreviveAPurga("ikcous-retirada-escolhida-v2")).toBe(
       false,
     );
   });

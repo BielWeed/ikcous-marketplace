@@ -1,4 +1,12 @@
 {
+  "1.5.331": {
+    "titulo": "A retirada na loja não some quando a página recarrega",
+    "novidades": [],
+    "correcoes": [
+      "Quem escolhe \"Retirar na loja\" e recarrega a página, ou usa o botão para recarregar o app, continua com a retirada marcada, em vez de voltar para a entrega mais barata. O valor do frete continua vindo da cotação de agora. Se a retirada deixou de existir, a cliente é avisada."
+    ],
+    "melhorias": []
+  },
   "1.5.330": {
     "titulo": "O aviso do prazo de aceite chega ao sino e ao e-mail",
     "novidades": [],

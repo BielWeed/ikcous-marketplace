@@ -126,6 +126,9 @@ describe("ShippingCalculator — retirada na loja é escolha EXPLÍCITA da clien
         armazem.delete(chave);
       },
     });
+    // A escolha de retirar vive no sessionStorage (retirada-escolhida.ts) e o
+    // jsdom o reaproveita entre os testes do arquivo: cada teste começa sem marca.
+    sessionStorage.clear();
     invoke.mockReset();
     invoke.mockResolvedValue({
       data: { options: [LOCAL, RETIRADA], cotacaoIncompleta: false },

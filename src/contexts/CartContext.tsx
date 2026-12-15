@@ -51,6 +51,7 @@ import {
   abrirAposSaidaDoCanal,
   registrarSaidaDoCanal,
 } from "@/lib/realtime-saidas";
+import { limparRetiradaEscolhida } from "@/lib/retirada-escolhida";
 import { supabase } from "@/lib/supabase";
 import { textoSoRestam } from "@/lib/texto-estoque-baixo";
 import type { CartItem, Product, ShippingOption } from "@/types";
@@ -2393,6 +2394,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setSelectedShippingOption(null);
       setShippingCep(null);
       const sessao = sessionStorageSeguro();
+      // Carrinho vazio: a marca de "escolhi retirar" era dele.
+      limparRetiradaEscolhida(sessao);
       const rascunho = lerRascunhoDoCheckout(sessao);
       if (rascunho) {
         salvarRascunhoDoCheckout(sessao, {
@@ -2471,6 +2474,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setCart(restantes);
       setSelectedShippingOption(null);
       setShippingCep(null);
+      // Pedido concluído: a escolha de retirar acabou junto com a compra.
+      limparRetiradaEscolhida(sessionStorageSeguro());
       // Só marque como removida a linha que não deixou unidades no carrinho.
       if (chavesRemovidas.length > 0) {
         const lapides = loadTombstones(null);

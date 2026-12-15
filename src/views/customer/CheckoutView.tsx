@@ -250,6 +250,7 @@ import {
   ehRecusaDeTokenDoPostgrest,
 } from "@/lib/recusaDoPedido";
 import { relerAConfigDaLoja } from "@/lib/reler-config-da-loja";
+import { limparRetiradaEscolhida } from "@/lib/retirada-escolhida";
 import {
   buscarRevisaoConfigFrete,
   descartarCacheDeFreteDoNavegador,
@@ -6735,6 +6736,8 @@ export function CheckoutViewDaConta({
       trocoParaRascunhoRef.current = undefined;
       trocoPendenteDoRascunhoRef.current = null;
       limparRascunhoDoCheckout(sessionStorageSeguro());
+      // Pedido feito: a escolha de "Retirar na loja" era desta compra.
+      limparRetiradaEscolhida(sessionStorageSeguro());
       // Cancelar devolve só o que realmente saiu do carrinho.
       itensDoPedidoParaRestaurarRef.current = [];
       cupomDoPedidoParaRestaurarRef.current = null;
@@ -9914,6 +9917,7 @@ export function CheckoutViewDaConta({
           {cart.length > 0 && (
             <ShippingCalculator
               key={user?.id ?? "convidado"}
+              contaDoCliente={user?.id ?? null}
               cart={cart}
               selectedOption={selectedShippingOption}
               selecaoEscolhidaPelaCliente={freteEscolhidoPelaCliente}

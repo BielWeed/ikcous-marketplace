@@ -92,8 +92,12 @@ export const LOCALSTORAGE_PURGE_WHITELIST: readonly string[] = [
 //    de "Pedido recebido" voltar depois de recarregar, em vez de "carrinho
 //    vazio" (e a pessoa comprar de novo). Só o id do pedido, o dono e a hora;
 //    a leitura confere o dono, e o logout e a troca de conta o apagam.
+//  - a retirada escolhida (src/lib/retirada-escolhida.ts): SÓ o fato "a cliente
+//    escolheu retirar" (id, CEP, assinatura do carrinho, dono, hora) — nunca
+//    preço. Sem ela, "Recarregar o app" trazia de volta a entrega mais barata
+//    no lugar da retirada que a cliente tinha tocado. Vale no máximo 2 h.
 //
-// SÓ estas seis. Nada de sessão/token do Supabase (mora no localStorage, sob
+// SÓ estas sete. Nada de sessão/token do Supabase (mora no localStorage, sob
 // `sb-`, e a purga do localStorage já cuida dele). Os literais espelham os dos
 // módulos (nem todos exportam as constantes); o teste amarra cada um gravando
 // pelo módulo de verdade. As três últimas também não travam a recuperação: a
@@ -105,6 +109,7 @@ export const SESSIONSTORAGE_PURGE_WHITELIST: readonly string[] = [
   "fin-lancamento-tentativas-em-aberto",
   "ikcous:rascunho-da-devolucao:",
   "ikcous:checkout-recibo",
+  "ikcous-retirada-escolhida-v1",
 ];
 
 // Compartilha também o CRITÉRIO, não só a lista: os dois chamadores testam

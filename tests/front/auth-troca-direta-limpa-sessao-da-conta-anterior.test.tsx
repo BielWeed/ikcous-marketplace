@@ -25,6 +25,10 @@ import {
   guardarReciboDoCheckout,
   lerReciboDoCheckout,
 } from "@/lib/recibo-do-checkout";
+import {
+  lerRetiradaEscolhida,
+  salvarRetiradaEscolhida,
+} from "@/lib/retirada-escolhida";
 import { supabase } from "@/lib/supabase";
 import type { Order } from "@/types";
 import { act, useContext, useEffect } from "react";
@@ -69,6 +73,23 @@ function criarStorageFake() {
       return armazem.size;
     },
   };
+}
+
+// A marca "escolhi retirar na loja" (sessionStorage) para o mesmo CEP/carrinho.
+function marcarRetirada(conta: string | null) {
+  salvarRetiradaEscolhida(sessionStorage, {
+    opcaoId: "store-pickup",
+    cep: "38500000",
+    assinatura: "prod-1:1",
+    conta,
+  });
+}
+function retiradaGuardadaPara(conta: string | null) {
+  return lerRetiradaEscolhida(sessionStorage, {
+    cep: "38500000",
+    assinatura: "prod-1:1",
+    conta,
+  });
 }
 
 const PEDIDO_ID_A = "11111111-1111-4111-8111-111111111111";
@@ -195,6 +216,7 @@ describe("AuthContext — troca direta A -> B limpa sessão da conta anterior se
     );
     guardarReciboDoCheckout("A", PEDIDO_ID_A);
     guardarPedidoPendenteDoCheckout("A", PEDIDO_ID_A);
+    marcarRetirada("A");
     guardarPedidoSemResposta({
       orderData: { idempotencyKey: "chave-sem-resposta", items: [] },
       ehOnline: false,
@@ -232,6 +254,7 @@ describe("AuthContext — troca direta A -> B limpa sessão da conta anterior se
       expect(lerPedidoPendenteDoCheckout("A")).toBe(PEDIDO_ID_A);
       expect(lerPedidoSemResposta(null)).not.toBeNull();
       expect(lerPendente()?.userId).toBe("A");
+      expect(retiradaGuardadaPara("A")).toBe("store-pickup");
 
       await emitir(evento, "B");
 
@@ -247,6 +270,10 @@ describe("AuthContext — troca direta A -> B limpa sessão da conta anterior se
       expect(lerPedidoPendenteDoCheckout("A")).toBeNull();
       expect(lerPedidoSemResposta(null)).toBeNull();
       expect(lerPendente()).toBeNull();
+      // A escolha de retirar da conta A não passa para a B (nem para convidado).
+      expect(retiradaGuardadaPara("B")).toBeNull();
+      expect(retiradaGuardadaPara("A")).toBeNull();
+      expect(sessionStorage.getItem("ikcous-retirada-escolhida-v1")).toBeNull();
     },
   );
 
@@ -304,6 +331,17 @@ describe("AuthContext — troca direta A -> B limpa sessão da conta anterior se
         `${PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO}B:${PEDIDO_ID_B}`,
       ),
     ).not.toBeNull();
+  });
+
+  it("a escolha de retirar do VISITANTE vale para quem entrou na conta no meio da compra", async () => {
+    await montar();
+    await emitir("SIGNED_IN", "A");
+    marcarRetirada(null);
+
+    await emitir("USER_UPDATED", "B");
+
+    expect(usuarioAtualId).toBe("B");
+    expect(retiradaGuardadaPara("B")).toBe("store-pickup");
   });
 
   it("visitante -> conta B não apaga o carrinho do visitante", async () => {

@@ -97,6 +97,10 @@ import {
   recuperacaoEmAndamento,
   vincularRecuperacao,
 } from "@/lib/recuperacao-de-senha-em-andamento";
+import {
+  limparRetiradaDeOutraConta,
+  limparRetiradaEscolhida,
+} from "@/lib/retirada-escolhida";
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
@@ -633,6 +637,9 @@ function clearLocalUserData() {
   // sessão de quem saiu: só caía no sucesso da compra, e a próxima pessoa da
   // aba lia o que a anterior digitou. `sessionStorageSeguro` nunca lança.
   limparRascunhoDoCheckout(sessionStorageSeguro());
+  // A escolha de "Retirar na loja" também é da sessão de quem saiu: não volta
+  // para a próxima pessoa da aba. Nunca lança.
+  limparRetiradaEscolhida(sessionStorageSeguro());
   // O rascunho do pedido de devolução (texto da cliente) idem. Nunca lança.
   limparTodosOsRascunhosDaDevolucao();
   // O rascunho do formulário de endereço (por conta/convidado e endereço) idem. Nunca lança.
@@ -1121,6 +1128,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       ) {
         limparRascunhoDoCheckout(sessaoArmazem);
       }
+      // Mesma regra de dono do rascunho: a marca de OUTRA conta cai; a de
+      // convidado vale para quem entrou no meio da compra.
+      limparRetiradaDeOutraConta(sessaoArmazem, contaNovaId ?? null);
       limparTodosOsRascunhosDaDevolucao(contaNovaId);
       // Rascunho de endereço em sessionStorage era da conta anterior.
       limparTodosOsRascunhosDoEndereco();

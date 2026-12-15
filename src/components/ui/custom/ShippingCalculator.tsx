@@ -8,6 +8,7 @@ import { useContextoDoFreteDaLoja } from "@/contexts/ContextoDoFreteDaLoja";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import {
   type OrigemDaEscolhaDoFrete,
   resolverEscolhaDoFrete,
@@ -31,6 +32,11 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { precoVendido } from "@/lib/preco-vendido";
+import {
+  lerRetiradaEscolhida,
+  limparRetiradaEscolhida,
+  salvarRetiradaEscolhida,
+} from "@/lib/retirada-escolhida";
 import { buscarRevisaoConfigFrete } from "@/lib/revisao-do-frete";
 import { supabase } from "@/lib/supabase";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
@@ -419,6 +425,13 @@ interface ShippingCalculatorProps {
    * sempre.
    */
   bloqueado?: boolean;
+  /**
+   * RETIRADA QUE SOBREVIVE AO RECARREGAR: id da conta de quem está comprando
+   * (`null`/ausente = convidado). É o DONO da marca de "escolhi retirar" no
+   * `sessionStorage` (`retirada-escolhida.ts`): marca de outra conta nunca
+   * restaura. Os dois chamadores passam `user?.id ?? null`.
+   */
+  contaDoCliente?: string | null;
 }
 
 /**
@@ -468,6 +481,7 @@ export function ShippingCalculator({
   forcarNovaCotacaoEm,
   modoResumo,
   bloqueado = false,
+  contaDoCliente = null,
 }: ShippingCalculatorProps) {
   // Fora do StoreProvider (peça montada sozinha em teste/storybook) o
   // `useStore` real quebraria — mas todo chamador de produção (CartView,
@@ -603,17 +617,76 @@ export function ShippingCalculator({
     );
   };
 
+  // RETIRADA QUE SOBREVIVE AO RECARREGAR (laudo do cético, 1.5.330): ao
+  // recarregar, a seleção viva nasce vazia (estado de React) e a regra da casa
+  // escolheria a entrega mais barata no lugar da retirada que a cliente tinha
+  // tocado. Se a cliente NÃO tem escolha viva e o `sessionStorage` guarda "ela
+  // escolheu retirar" para este CEP, este carrinho e esta conta
+  // (`retirada-escolhida.ts`), a retirada da lista NOVA entra como escolha da
+  // CLIENTE — o objeto fresco, com o preço de agora; o que foi guardado é só o
+  // id. Se a retirada sumiu da lista, vale a regra de sempre (a mais barata),
+  // com o aviso "A retirada não está mais disponível" e a marca apagada.
+  const contaDoClienteRef = useRef(contaDoCliente);
+  contaDoClienteRef.current = contaDoCliente;
+
+  const retiradaGuardadaParaEstaCotacao = (): string | null => {
+    const cep = cepAdotadoRef.current;
+    const assinatura = assinaturaCotadaRef.current;
+    if (!cep || assinatura === null) return null;
+    return lerRetiradaEscolhida(sessionStorageSeguro(), {
+      cep,
+      assinatura,
+      conta: contaDoClienteRef.current,
+    });
+  };
+
+  // Grava o fato "a cliente escolheu retirar" agora, para este CEP e este
+  // carrinho (também renovada quando a retirada sobrevive a uma recotação com
+  // o carrinho diferente).
+  const guardarRetiradaEscolhida = (opcao: ShippingOption) => {
+    const cep = cepAdotadoRef.current;
+    if (!cep) return;
+    salvarRetiradaEscolhida(sessionStorageSeguro(), {
+      opcaoId: opcao.id,
+      cep,
+      assinatura: assinaturaCotadaRef.current ?? cartSignature,
+      conta: contaDoClienteRef.current,
+    });
+  };
+
   // Aplica a escolha resolvida contra uma lista NOVA: a da cliente, se ela
   // ainda está na lista (objeto fresco); senão a mais barata, como escolha
   // automática. Lista sem nada auto-selecionável (só a retirada) derruba a
-  // escolha anterior, que é preço de OUTRA cotação.
+  // escolha anterior, que é preço de OUTRA cotação. Sem escolha viva da
+  // cliente, a retirada guardada no sessionStorage (acima) conta como escolha.
   const aplicarEscolhaContra = (lista: ShippingOption[]) => {
     const anterior = selecaoVivaRef.current;
     const foiEscolhidaPelaCliente = selecaoVivaEhDaCliente();
+    let selecionada = anterior;
+    let escolhidaPelaCliente = foiEscolhidaPelaCliente;
+    let retiradaRestaurada = false;
+    let retiradaGuardadaSumiu = false;
+    if (!foiEscolhidaPelaCliente) {
+      const idGuardado = retiradaGuardadaParaEstaCotacao();
+      if (idGuardado !== null) {
+        const daLista = lista.find(
+          (opcaoAtual) =>
+            opcaoAtual.id === idGuardado && ehRetiradaNaLoja(opcaoAtual.id),
+        );
+        if (daLista) {
+          selecionada = daLista;
+          escolhidaPelaCliente = true;
+          retiradaRestaurada = true;
+        } else {
+          retiradaGuardadaSumiu = true;
+          limparRetiradaEscolhida(sessionStorageSeguro());
+        }
+      }
+    }
     const { opcao, origem } = resolverEscolhaDoFrete(
-      anterior,
+      selecionada,
       lista,
-      foiEscolhidaPelaCliente,
+      escolhidaPelaCliente,
     );
     // Só informa o resultado da seleção existente; não interfere nela.
     if (
@@ -622,10 +695,18 @@ export function ShippingCalculator({
       lista.some((opcaoAtual) => ehRetiradaNaLoja(opcaoAtual.id))
     ) {
       setAvisarTrocaDaRetirada(false);
-    } else if (foiEscolhidaPelaCliente && ehRetiradaNaLoja(anterior?.id)) {
+    } else if (
+      (foiEscolhidaPelaCliente && ehRetiradaNaLoja(anterior?.id)) ||
+      retiradaGuardadaSumiu
+    ) {
       setAvisarTrocaDaRetirada(true);
     }
     if (origem === "automatica") idTocadoNestaMontagemRef.current = null;
+    if (retiradaRestaurada && opcao)
+      idTocadoNestaMontagemRef.current = opcao.id;
+    if (opcao && origem === "cliente" && ehRetiradaNaLoja(opcao.id)) {
+      guardarRetiradaEscolhida(opcao);
+    }
     if (opcao) {
       onSelectOption(opcao, origem);
     } else if (selecaoVivaRef.current) {
@@ -1307,6 +1388,10 @@ export function ShippingCalculator({
           escolhaDaClienteViaPropRef.current =
             escolhaDaClienteViaPropRef.current === undefined ? undefined : true;
           setAvisarTrocaDaRetirada(false);
+          // A escolha da cliente é a única que vai para o sessionStorage — e
+          // só se for a retirada; qualquer outra opção apaga a marca.
+          if (ehRetiradaNaLoja(option.id)) guardarRetiradaEscolhida(option);
+          else limparRetiradaEscolhida(sessionStorageSeguro());
           onSelectOption(option, "cliente");
           // MODO RESUMO: escolher uma opção na lista aberta volta ao
           // resumo compacto, já com a nova opção — a pessoa não precisa

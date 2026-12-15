@@ -66,6 +66,7 @@ describe("lista branca do sessionStorage — prefixos exatos", () => {
     ["ikcous-pedido-sem-resposta-v~"],
     ["fin-lancamento-tentativas-em-abert~"],
     ["ikcous:rascunho-da-devolucao~conta-1:p1"],
+    ["ikcous-retirada-escolhida-v~"],
   ])("a chave vizinha %s (fim do prefixo trocado) é apagada", (vizinha) => {
     expect(chaveDeSessaoSobreviveAPurga(vizinha)).toBe(false);
   });
