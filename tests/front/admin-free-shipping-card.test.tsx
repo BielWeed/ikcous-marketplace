@@ -152,7 +152,7 @@ describe("escolha do card de frete", () => {
     expect(radio("compacto").matches(":disabled")).toBe(true);
   });
   const AVISO =
-    "Sem frete grátis por valor de compra, o card não aparece na loja. Ligue em Entrega e frete.";
+    "Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em Entrega e frete.";
   const selo = () =>
     container.querySelector("[data-ajuste-frete-gratis-em-uso]");
   // 0 é a regra desligada; -1 é "por produto", que também não tem card.
@@ -219,5 +219,20 @@ describe("escolha do card de frete", () => {
     expect(cardNaLoja()).toBe(true);
     expect(container.textContent).not.toContain(SO_RETIRADA);
     expect(selo()?.textContent).toBe("Em uso");
+  });
+  it("só retirada sem transportadora e sem valor salvo não manda ligar o que não adianta", () => {
+    estado.minimo = 0;
+    estado.entrega = retirada([]);
+    montar();
+    expect(container.textContent).toContain(SO_RETIRADA);
+    expect(container.textContent).not.toContain("Ligue em");
+  });
+  it("grátis por valor só fora da região: o aviso fala da sua região, não de retirada", () => {
+    estado.minimo = 0;
+    estado.entrega = { nationalShippingStrategy: "acima_de_valor" };
+    montar();
+    expect(cardNaLoja()).toBe(false);
+    expect(container.textContent).toContain(AVISO);
+    expect(container.textContent).not.toContain(SO_RETIRADA);
   });
 });

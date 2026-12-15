@@ -3,7 +3,10 @@ import { Button } from "@/components/ui/button";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
-import { cardDeFreteSemEntrega } from "@/lib/estrategias-de-frete";
+import {
+  cardDeFreteSemEntrega,
+  semMetaDeFreteGratis,
+} from "@/lib/estrategias-de-frete";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -77,11 +80,15 @@ export function AdminFreeShippingCardView({
   // As mesmas guardas do card na loja (FreeShippingBlock): por que ele sumiu.
   let aviso: string | undefined;
   if (configLoaded && !configFalhou) {
-    if (!(config.freeShippingMin > 0))
-      aviso = `Sem frete grátis por valor de compra, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
-    else if (cardDeFreteSemEntrega(config))
+    // Sem entrega vem antes: ligar a regra não faria o card aparecer.
+    if (
+      semMetaDeFreteGratis(config) ||
+      (config.freeShippingMin > 0 && cardDeFreteSemEntrega(config))
+    )
       aviso =
         "A loja só faz retirada na cidade, então o card não aparece na loja.";
+    else if (!(config.freeShippingMin > 0))
+      aviso = `Sem frete grátis por valor de compra na sua região, o card não aparece na loja. Ligue em ${NOMES_DO_PAINEL["admin-shipping"]}.`;
   }
   const estilo = config.freeShippingCardStyle ?? "completo";
   const [edicao, setEdicao] = useState({
