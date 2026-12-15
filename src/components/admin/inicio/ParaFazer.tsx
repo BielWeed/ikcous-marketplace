@@ -74,7 +74,8 @@ export function ParaFazer({
   aoTentarDeNovo?: () => void;
   carregando: boolean;
   onNavigate: (view: View, id?: string) => void;
-  aoAbrirCancelados?: () => void;
+  /** Pedidos no painel de cancelados; com o id, esse pedido em destaque. */
+  aoAbrirCancelados?: (pedidoId?: string) => void;
   preparoEmDestaque?: boolean;
   produtos?: readonly Product[];
   catalogoCarregando?: boolean;
@@ -358,11 +359,18 @@ export function ParaFazer({
                     if (item.chave === "devolucoes" && item.pendente) {
                       pedirDevolucoesAbertas();
                     }
+                    // Os botões que resolvem estas duas linhas moram no painel
+                    // de cancelados, não na ficha do pedido.
                     if (
                       item.chave === "devolver-dinheiro" &&
                       aoAbrirCancelados
                     ) {
                       aoAbrirCancelados();
+                    } else if (
+                      item.chave === "produto-voltar" &&
+                      aoAbrirCancelados
+                    ) {
+                      aoAbrirCancelados(item.alvo);
                     } else if (item.alvo) {
                       onNavigate(item.destino, item.alvo);
                     } else {

@@ -48,6 +48,11 @@ export interface Aviso {
     soSolicitadas?: true;
     /** A avaliação deste aviso: a tela Avaliações vai à página dela e a destaca. */
     avaliacaoCitada?: AvaliacaoCitada;
+    /**
+     * O botão que resolve não está na ficha: Pedidos abre no painel de
+     * cancelados, com o pedido `id` em destaque.
+     */
+    noPainelDeCancelados?: true;
   };
   contaNoCracha: boolean;
 }
@@ -519,7 +524,14 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           ? orientacao
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,
-      destino: { view: "admin-orders", id: cancelamento.order_id },
+      destino: {
+        view: "admin-orders",
+        id: cancelamento.order_id,
+        // Os dois avisos que mandam tocar em "O produto voltou".
+        ...(jaSaiuSemPagamento || cancelamento.situacao === "retirada_pronta"
+          ? { noPainelDeCancelados: true as const }
+          : {}),
+      },
       // O pedido que ja saiu (ou a retirada pronta) CONTA no cracha: o estoque
       // fica preso ate a lojista tocar em "O produto voltou" (tem "feito"
       // concreto que apaga a bolinha). Os demais seguem fora do cracha.
