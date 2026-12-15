@@ -409,14 +409,23 @@ describe("AdminProductFormView — teto de R$ 9.999.999,99 nos campos de dinheir
           ) as HTMLButtonElement
         ).click();
       });
-      const botoes = [...document.querySelectorAll("button")].filter(
-        (b) => b.textContent?.trim() === "Salvar",
-      );
+      // O botão do modal chama-se "Salvar variação" (e `salvarVariacao` falha
+      // se ele não estiver na tela). Antes o clique ia num botão "Salvar" que
+      // não existe no modal: não fazia nada e o teste passava mesmo sem a regra.
+      const botaoDoModal = () =>
+        [...document.querySelectorAll("button")].filter(
+          (b) => b.textContent?.trim() === "Salvar variação",
+        );
+      expect(botaoDoModal()).toHaveLength(1);
+      await salvarVariacao();
+      // O modal só sai da tela depois de uma pausa (a animação de fechar).
       await act(async () => {
-        botoes.at(-1)?.click();
+        await new Promise((r) => setTimeout(r, 400));
       });
 
+      // Sem aviso de teto E o modal fechou: a variação foi salva de fato.
       expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(botaoDoModal()).toHaveLength(0);
     });
   });
 });
