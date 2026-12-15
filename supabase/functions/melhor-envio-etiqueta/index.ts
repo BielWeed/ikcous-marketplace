@@ -3294,6 +3294,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
         // não existe (mesma regra da reversa, `tratarVinculoNaoConfirmado`).
         let gravouApesarDoErro = false
         let releituraDoVinculoFalhou = false
+        let vinculoRelido: unknown = null
         if (reivindicarError) {
             console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
             const { data: relido, error: erroAoRelerVinculo } = await supabaseClient
@@ -3302,6 +3303,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 .eq('id', orderId)
                 .maybeSingle()
             releituraDoVinculoFalhou = Boolean(erroAoRelerVinculo)
+            vinculoRelido = relido?.shipping_label_id
             gravouApesarDoErro = !releituraDoVinculoFalhou && relido?.shipping_label_id === labelId
             if (gravouApesarDoErro) {
                 console.error('[melhor-envio-etiqueta] o vínculo respondeu erro mas foi gravado — segue para o checkout')
@@ -3336,10 +3338,15 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 protocol: cartData?.protocol || null,
                 payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
             })
-            const mensagemDaCorrida = 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
+            // Erro do banco sem outro vínculo à vista: nada está em andamento.
+            const nadaEmAndamento = Boolean(reivindicarError) && !vinculoRelido
+            const mensagemDaRecusa = nadaEmAndamento
+                ? 'Não deu para registrar a etiqueta no pedido e nada foi pago.'
+                : 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
+            const mensagemComCarrinhoLimpo = nadaEmAndamento ? `${mensagemDaRecusa} Tente gerar de novo.` : mensagemDaRecusa
             return new Response(
                 JSON.stringify({
-                    error: removeuDoCarrinho ? mensagemDaCorrida : `${mensagemDaCorrida} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
+                    error: removeuDoCarrinho ? mensagemComCarrinhoLimpo : `${mensagemDaRecusa} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
                     label_id: labelId,
                     resgate: true,
                 }),
