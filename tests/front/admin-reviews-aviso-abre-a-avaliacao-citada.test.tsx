@@ -64,8 +64,11 @@ vi.mock("@/lib/supabase", () => {
               Promise.resolve(contagem),
               maisNovas(`${coluna}=${valor}`),
             ),
-          is: (coluna: string) => maisNovas(`${coluna} nulo`),
-          or: () => Promise.resolve(contagem),
+          or: (regra: string) =>
+            Object.assign(
+              Promise.resolve(contagem),
+              maisNovas(regra.replace(".is.null", " nulo")),
+            ),
         }),
       }),
     },

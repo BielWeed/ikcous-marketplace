@@ -155,7 +155,7 @@ async function contarMaisNovas(
       situacao === "pendente"
         ? todas.eq("status", "pendente")
         : situacao === "sem_resposta"
-          ? todas.is("merchant_reply", null)
+          ? todas.or(FILTRO_POSTGREST_AVALIACAO_SEM_RESPOSTA)
           : todas;
     const { count, error } = await aguardarComPrazo(
       Promise.resolve(doFiltro.gt("created_at", criadaEm)),
