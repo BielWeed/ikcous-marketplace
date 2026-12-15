@@ -1,4 +1,12 @@
 {
+  "1.5.330": {
+    "titulo": "O aviso do prazo de aceite chega ao sino e ao e-mail",
+    "novidades": [],
+    "correcoes": [
+      "O prazo de 7 dias para aceitar o pedido de quem tem conta agora também aparece no aviso do sino do painel, na tela do pedido da cliente e no e-mail de comprovante. O sino deixa de avisar prazo em pedido que já está marcado como pago."
+    ],
+    "melhorias": []
+  },
   "1.5.329": {
     "titulo": "O prazo para aceitar o pedido agora aparece",
     "novidades": [],
