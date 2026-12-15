@@ -366,6 +366,11 @@ interface OrderDetailProps {
    */
   onAbrirDevolucoes?: (id: string) => void;
   /**
+   * Só vem quando o pedido está no painel de cancelados da lista: é lá que
+   * moram "O produto voltou" e "Já devolvi ao cliente". Só navega.
+   */
+  onAbrirCancelados?: (pedidoId: string) => void;
+  /**
    * Avisa a cada mudança se há anotação ou código de rastreio digitados e
    * ainda não salvos (texto diferente do gravado). É com isso que a tela de
    * cima segura o Voltar e pergunta antes de descartar. Opcional pelo mesmo
@@ -2008,6 +2013,7 @@ export const OrderDetail = memo(function OrderDetail({
   onRegistrarPagamento,
   storeName,
   onAbrirDevolucoes,
+  onAbrirCancelados,
   onRascunhoPendente,
   onEstornado,
   onTrackingSaved,
@@ -3491,6 +3497,13 @@ export const OrderDetail = memo(function OrderDetail({
     envio.focus({ preventScroll: true });
   };
 
+  // Só cobrança pelo site passa pelo Mercado Pago e ganha o cartão de estorno.
+  const temCartaoDeEstorno =
+    order.paymentMethod === "online" &&
+    (order.paymentStatus === "pago" ||
+      order.paymentStatus === "pago_apos_expirar" ||
+      order.paymentStatus === "estornado");
+
   const handleWhatsAppDirect = () => {
     abrirWhatsappDoPedido(localTrackingCode);
   };
@@ -3540,6 +3553,16 @@ export const OrderDetail = memo(function OrderDetail({
           motivoDeNaoImprimir={motivoDeNaoImprimir}
           tituloRef={tituloDaFichaRef}
         />
+        {onAbrirCancelados && !temCartaoDeEstorno && (
+          <button
+            type="button"
+            data-testid="ficha-abrir-cancelados"
+            onClick={() => onAbrirCancelados(order.id)}
+            className="flex min-h-11 w-full items-center rounded-2xl border border-solid border-admin-border bg-admin-raised px-4 py-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
+          >
+            Resolver nos pedidos cancelados
+          </button>
+        )}
         <DesistenciaNaFicha
           desistencia={desistencia}
           falha={falhaNaDesistencia}
@@ -3606,17 +3629,14 @@ export const OrderDetail = memo(function OrderDetail({
             entrega não tem estorno pelo app, e a tela nem oferece. Na
             comanda, a devolução mora logo abaixo da seção Pagamento, que
             é de quem ela trata. */}
-        {order.paymentMethod === "online" &&
-          (order.paymentStatus === "pago" ||
-            order.paymentStatus === "pago_apos_expirar" ||
-            order.paymentStatus === "estornado") && (
-            <EstornoCard
-              key={`estorno-${order.id}`}
-              order={order}
-              isOffline={isOffline}
-              onEstornado={onEstornado}
-            />
-          )}
+        {temCartaoDeEstorno && (
+          <EstornoCard
+            key={`estorno-${order.id}`}
+            order={order}
+            isOffline={isOffline}
+            onEstornado={onEstornado}
+          />
+        )}
 
         <OrderDeliveryCard
           storeName={storeName}
