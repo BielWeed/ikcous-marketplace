@@ -2005,6 +2005,13 @@ const AppContent = () => {
             // (atalho do ícone, aviso de carrinho esquecido) entra sem `view`.
             globalThis.history.replaceState(state, "", path);
           } else if (
+            fromView === "about-store" &&
+            targetView === "orders" &&
+            globalThis.history.state?.folhaDePolitica === true
+          ) {
+            // Mesmo caso: a folha de desistência sai para "Meus pedidos".
+            globalThis.history.replaceState(state, "", path);
+          } else if (
             fromView === "checkout" &&
             targetView !== "checkout" &&
             globalThis.history.state?.modal === "checkout-enviando"
@@ -4233,7 +4240,16 @@ const AppContent = () => {
         );
 
       case "about-store":
-        return <PreloadedOrLazy component={AboutStoreView} props={{}} />;
+        return (
+          <PreloadedOrLazy
+            component={AboutStoreView}
+            props={{
+              onVerMeusPedidos: user
+                ? () => handleNavigate("orders")
+                : undefined,
+            }}
+          />
+        );
 
       case "terms":
       case "privacy":

@@ -1,4 +1,12 @@
 {
+  "1.5.328": {
+    "titulo": "Quem tem conta acha o pedido ao desistir da compra",
+    "novidades": [],
+    "correcoes": [
+      "Cliente que comprou entrando na conta e toca em \"Desistir de uma compra\" em \"Sobre a loja\" agora vê o caminho para \"Meus pedidos\", onde a compra dela está. O formulário de quem comprou sem conta continua igual."
+    ],
+    "melhorias": []
+  },
   "1.5.327": {
     "titulo": "Etiqueta de envio não fica mais presa quando a internet falha",
     "novidades": [],

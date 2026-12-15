@@ -66,6 +66,8 @@ interface Props {
   onFechar: () => void;
   voltarFoco: () => void;
   whatsappDaLoja?: string | null;
+  /** Só vem quando quem abre a folha está com a conta aberta. */
+  onVerMeusPedidos?: () => void;
 }
 
 export function DesistirDaCompraSheet({
@@ -73,6 +75,7 @@ export function DesistirDaCompraSheet({
   onFechar,
   voltarFoco,
   whatsappDaLoja,
+  onVerMeusPedidos,
 }: Props) {
   const { config } = useStore();
   const ids = useId();
@@ -126,7 +129,19 @@ export function DesistirDaCompraSheet({
     if (emEnvio.current || protocolo) return false;
     return fechar();
   }
-  useVoltarFechaAFolha(aberto, fecharPorGestoExterno, true);
+  const sairPorNavegacao = useVoltarFechaAFolha(
+    aberto,
+    fecharPorGestoExterno,
+    true,
+  );
+
+  // A busca deste formulário só olha pedidos sem conta: compra feita com a
+  // conta tem cancelamento e devolução na ficha, em "Meus pedidos".
+  function irParaMeusPedidos() {
+    if (!fechar()) return;
+    sairPorNavegacao();
+    onVerMeusPedidos?.();
+  }
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -256,6 +271,27 @@ export function DesistirDaCompraSheet({
         {!resultado && (
           <form onSubmit={enviar} noValidate className="flex min-h-0 flex-col">
             <div className="space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+              {onVerMeusPedidos && (
+                <div className="space-y-2 rounded-2xl border-2 border-foreground p-3 text-sm leading-relaxed">
+                  <p className="font-bold">Comprou entrando na sua conta?</p>
+                  <p>
+                    O cancelamento e a devolução ficam em Meus pedidos, dentro
+                    da compra.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={irParaMeusPedidos}
+                    disabled={enviando}
+                    className={PRINCIPAL}
+                  >
+                    Ir para Meus pedidos
+                  </button>
+                  <p className="text-muted-foreground">
+                    Se o botão não aparecer lá, ou se comprou sem conta,
+                    preencha o formulário abaixo.
+                  </p>
+                </div>
+              )}
               <p className="rounded-2xl bg-muted/50 p-3 text-sm leading-relaxed">
                 {EXPLICACAO}
               </p>

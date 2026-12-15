@@ -114,7 +114,12 @@ function PinDoMapa({ nome, inicial }: { nome: string; inicial: string }) {
 // não existe na tela (migration 20261033000000). A descrição editável da loja
 // depende de coluna nova (decisão do dono): enquanto ela não existir no
 // banco, o campo nunca chega e o bloco fica oculto — nunca inventado aqui.
-export function AboutStoreView() {
+export function AboutStoreView({
+  onVerMeusPedidos,
+}: {
+  /** O roteador só entrega para quem está com a conta aberta. */
+  readonly onVerMeusPedidos?: () => void;
+}) {
   const { config, configIndisponivel, refresh } = useStore();
   const [trocasAbertas, setTrocasAbertas] = useState(false);
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
@@ -433,6 +438,7 @@ export function AboutStoreView() {
           <EntradaDaDesistencia
             origem="sobre"
             whatsappDaLoja={config.whatsappNumber}
+            onVerMeusPedidos={onVerMeusPedidos}
           />
           <PoliticaEmFolhaSobDemanda
             tipo={trocasAbertas ? "trocas" : null}
