@@ -50,25 +50,25 @@ export const AVISO_POR_MOTIVO: ReadonlyMap<string, Aviso> = new Map<string, Avis
     title: "E-mail da loja parou de enviar",
     body:
       `O Google recusou a senha do e-mail da sua loja, e seus clientes podem estar sem receber o e-mail do pedido. Abra ${ONDE} e cole uma senha de app nova (se você trocou a senha do Gmail há pouco, o Google cancela as senhas de app).`,
-    url: "/admin-settings",
+    url: "/admin-settings?id=email",
   }],
   ["precisa_senha_de_app", {
     title: "E-mail da loja parou de enviar",
     body:
       `O e-mail da sua loja está com a senha normal do Gmail, e o Google só aceita senha de app; seus clientes podem estar sem receber o e-mail do pedido. Abra ${ONDE}, crie uma senha de app de 16 letras e cole ela.`,
-    url: "/admin-settings",
+    url: "/admin-settings?id=email",
   }],
   ["acesso_bloqueado", {
     title: "E-mail da loja parou de enviar",
     body:
       `O Google bloqueou o envio de e-mails da sua loja, e seus clientes podem estar sem receber o e-mail do pedido. Abra o Gmail da loja, toque em «Fui eu» no alerta de segurança e depois confira em ${ONDE}.`,
-    url: "/admin-settings",
+    url: "/admin-settings?id=email",
   }],
   ["limite_diario", {
     title: "E-mail da loja chegou ao limite do dia",
     body:
       `O Gmail da sua loja chegou ao limite de envios de hoje, e alguns clientes podem ficar sem o e-mail do pedido. Volta ao normal em até 24 horas; para acompanhar, abra ${ONDE}.`,
-    url: "/admin-settings",
+    url: "/admin-settings?id=email",
   }],
 ]);
 

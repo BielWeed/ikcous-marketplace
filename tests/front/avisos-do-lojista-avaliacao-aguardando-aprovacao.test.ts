@@ -50,6 +50,7 @@ describe("aviso de avaliacao aguardando aprovacao", () => {
       view: "admin-reviews",
       limparFiltros: true,
       soEmModeracao: true,
+      avaliacaoCitada: { id: "av-1", criadaEm: "2026-10-01T10:00:00Z" },
     });
   });
 
@@ -62,6 +63,7 @@ describe("aviso de avaliacao aguardando aprovacao", () => {
         view: "admin-reviews",
         limparFiltros: true,
         soSemResposta: true,
+        avaliacaoCitada: { id: "av-1", criadaEm: "2026-10-01T10:00:00Z" },
       });
     }
   });

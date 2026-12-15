@@ -147,6 +147,39 @@ describe("decidirToqueNoAviso", () => {
       janelas: [`${ORIGEM}/admin-orders?id=A`],
       esperado: { acao: "navegar", indice: 0 },
     },
+    // Ajustes (14/12/2026): os avisos de chave do Mercado Pago e de e-mail parado
+    // levam a uma seção; navegar recarregaria e apagaria o digitado.
+    {
+      nome: "Ajustes já aberto e aviso de uma seção: avisa o app, nunca navega",
+      alvo: `${ORIGEM}/admin-settings?id=pagamentos`,
+      janelas: [`${ORIGEM}/admin-settings`],
+      esperado: {
+        acao: "avisar-app-ajustes",
+        indice: 0,
+        secao: "pagamentos",
+      },
+    },
+    {
+      nome: "Ajustes já com esse endereço: ainda avisa o app (ela pode ter trocado de grupo)",
+      alvo: `${ORIGEM}/admin-settings?id=email`,
+      janelas: [
+        `${ORIGEM}/admin-settings?id=pagamentos`,
+        `${ORIGEM}/admin-settings?id=email`,
+      ],
+      esperado: { acao: "avisar-app-ajustes", indice: 1, secao: "email" },
+    },
+    {
+      nome: "Ajustes: aviso sem seção continua só focando",
+      alvo: `${ORIGEM}/admin-settings`,
+      janelas: [`${ORIGEM}/admin-settings?id=email`],
+      esperado: { acao: "focar", indice: 0 },
+    },
+    {
+      nome: "aviso de uma seção dos Ajustes com a janela em outra tela: abre nova (como hoje)",
+      alvo: `${ORIGEM}/admin-settings?id=email`,
+      janelas: [`${ORIGEM}/admin-orders`],
+      esperado: { acao: "abrir" },
+    },
     {
       nome: "endereço de janela inválido é ignorado, sem quebrar",
       alvo: `${ORIGEM}/order-details?id=A`,

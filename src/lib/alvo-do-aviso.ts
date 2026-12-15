@@ -26,6 +26,9 @@ export type AcaoDoToqueNoAviso =
   // abrir (ele decide se pode: anotação digitada e não salva segura a troca).
   // Recarregar a janela (`navegar`) apagaria esse texto.
   | { acao: "avisar-app"; indice: number; pedidoId: string }
+  // Ajustes já aberto e aviso de uma seção: o mesmo motivo (chave do Mercado
+  // Pago ou senha do e-mail digitada não pode sumir numa recarga).
+  | { acao: "avisar-app-ajustes"; indice: number; secao: string }
   | { acao: "abrir" };
 
 /** Tipo da mensagem que o Service Worker manda à janela do painel (e que o app
@@ -33,6 +36,11 @@ export type AcaoDoToqueNoAviso =
  * ignorada por quem não a entende, então SW novo + app velho (e o inverso) não
  * quebram. */
 export const TIPO_ABRIR_PEDIDO_DO_AVISO = "ikcous:abrir-pedido-do-aviso";
+
+/** Recebida por `receptor-da-secao-do-aviso.ts`. */
+export const TIPO_ABRIR_SECAO_DOS_AJUSTES = "ikcous:abrir-secao-dos-ajustes";
+
+const CAMINHO_DOS_AJUSTES = "/admin-settings";
 
 /** Tela do painel que guarda anotação/rastreio só em estado local. */
 const CAMINHO_DOS_PEDIDOS_DO_PAINEL = "/admin-orders";
@@ -57,6 +65,9 @@ function lerUrl(url: string): URL | null {
  *   navega até o alvo. Antes só se dava foco e a cliente ficava vendo o
  *   pedido errado. Exceção: no painel (`/admin-orders?id=X`) NÃO se navega —
  *   `avisar-app` (a ficha aberta pode ter texto não salvo).
+ * - Aviso de uma seção de Ajustes (`/admin-settings?id=email`) com Ajustes já
+ *   aberto: `avisar-app-ajustes`, mesmo que o endereço já seja o do aviso (ela
+ *   pode ter fechado a seção).
  * - Senão: abre uma janela nova (não derruba a tela em que a cliente está).
  */
 export function decidirToqueNoAviso(
@@ -65,6 +76,11 @@ export function decidirToqueNoAviso(
 ): AcaoDoToqueNoAviso {
   const alvo = lerUrl(alvoHref);
   if (!alvo) return { acao: "abrir" };
+
+  const secao =
+    alvo.pathname === CAMINHO_DOS_AJUSTES ? alvo.searchParams.get("id") : null;
+  const avisarAjustes = (indice: number, secao: string) =>
+    ({ acao: "avisar-app-ajustes", indice, secao }) as const;
 
   let navegavel = -1;
   for (const [i, href] of janelasHref.entries()) {
@@ -83,10 +99,13 @@ export function decidirToqueNoAviso(
         break;
       }
     }
-    if (jaNoDestino) return { acao: "focar", indice: i };
+    if (jaNoDestino) {
+      return secao ? avisarAjustes(i, secao) : { acao: "focar", indice: i };
+    }
     if (navegavel === -1) navegavel = i;
   }
   if (navegavel === -1) return { acao: "abrir" };
+  if (secao) return avisarAjustes(navegavel, secao);
   const pedidoId = alvo.searchParams.get("id");
   if (alvo.pathname === CAMINHO_DOS_PEDIDOS_DO_PAINEL && pedidoId) {
     return { acao: "avisar-app", indice: navegavel, pedidoId };

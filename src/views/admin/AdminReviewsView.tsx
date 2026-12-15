@@ -53,7 +53,12 @@ import {
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
-import { aoChegarPorAviso } from "@/utils/chegada-por-aviso";
+import {
+  type AvaliacaoCitada,
+  aoChegarPorAviso,
+  esquecerAvaliacaoCitada,
+  lerAvaliacaoCitada,
+} from "@/utils/chegada-por-aviso";
 import { haptic } from "@/utils/haptic";
 import {
   Check,
@@ -135,6 +140,33 @@ async function contarAvaliacoesSemResposta(): Promise<number | null> {
 }
 
 type SituacaoDoFiltro = "todas" | "pendente" | "sem_resposta";
+
+// Quantas avaliações do mesmo filtro são MAIS NOVAS que a citada no aviso: é o que diz em que página ela está (a lista
+// vem da mais nova para a mais antiga). null = não deu para contar.
+async function contarMaisNovas(
+  situacao: SituacaoDoFiltro,
+  criadaEm: string,
+): Promise<number | null> {
+  try {
+    const todas = supabase
+      .from("reviews" as any)
+      .select("*", { count: "exact", head: true });
+    const doFiltro =
+      situacao === "pendente"
+        ? todas.eq("status", "pendente")
+        : situacao === "sem_resposta"
+          ? todas.is("merchant_reply", null)
+          : todas;
+    const { count, error } = await aguardarComPrazo(
+      Promise.resolve(doFiltro.gt("created_at", criadaEm)),
+      PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+      erroDeConsultaSemResposta,
+    );
+    return !error && typeof count === "number" ? count : null;
+  } catch {
+    return null;
+  }
+}
 
 export const AdminReviewsView = memo(function AdminReviewsView({
   active = true,
@@ -404,6 +436,13 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
   // Removed ref tracking for filter changes in favor of direct state resets
 
+  // A avaliação do aviso ainda por mostrar (`pagina` chega depois de o banco contar) e a já destacada.
+  const [citada, setCitada] = useState<
+    (AvaliacaoCitada & { pagina?: number }) | null
+  >(lerAvaliacaoCitada);
+  const [destacada, setDestacada] = useState<string | null>(null);
+  useEffect(() => esquecerAvaliacaoCitada(), []);
+
   // Chegou pelo aviso "avaliação sem resposta": sem busca, nota nem página
   // guardadas (mesmos setters do "limpar") e só com as "Sem resposta" (a
   // avaliação do aviso ficaria na página 2 ou 3 de "Todas"). O aviso de
@@ -422,9 +461,27 @@ export const AdminReviewsView = memo(function AdminReviewsView({
               : "todas",
         );
         setPage(0);
+        setCitada(opcoes.avaliacaoCitada ?? null);
+        setDestacada(null);
+        esquecerAvaliacaoCitada();
       }),
     [setSearchQuery, setRatingFilter, setStatusFilter, setPage],
   );
+
+  // Ir à página da avaliação citada. Os rascunhos de resposta ficam como estão.
+  useEffect(() => {
+    if (!active || !citada || citada.pagina !== undefined) return;
+    let vivo = true;
+    void contarMaisNovas(statusFilter, citada.criadaEm).then((maisNovas) => {
+      if (!vivo) return;
+      const pagina = maisNovas === null ? 0 : Math.floor(maisNovas / pageSize);
+      if (maisNovas !== null) setPage(pagina);
+      setCitada({ ...citada, pagina });
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [active, citada, statusFilter, setPage]);
 
   const firstLoadRef = useRef(true);
   const reviewsLengthRef = useRef(adminReviews.length);
@@ -467,6 +524,20 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   const acoesBloqueadas = loading || !listaAtual || !!erroDaListagemAdmin;
   const atualizandoLista =
     active && !erroDaListagemAdmin && (loading || !listaAtual);
+
+  // Com a página dela na tela: rola até o cartão e destaca, uma vez só.
+  useEffect(() => {
+    if (!active || !citada || citada.pagina !== page) return;
+    if (loading || !listaAtual) return;
+    const cartao = Array.from(
+      viewRef.current?.querySelectorAll<HTMLElement>("[data-avaliacao]") ?? [],
+    ).find((el) => el.dataset.avaliacao === citada.id);
+    setCitada(null);
+    if (!cartao) return;
+    setDestacada(citada.id);
+    // Um quadro depois: a rolagem guardada da tela é reaplicada antes.
+    requestAnimationFrame(() => cartao.scrollIntoView?.({ block: "center" }));
+  }, [active, citada, page, loading, listaAtual, viewRef]);
 
   const focoDaPaginacao = useRef<{ destino: string; indice: number } | null>(
     null,
@@ -1075,7 +1146,12 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return (
       <li
         key={review.id}
-        className="clientes-avaliacao rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6"
+        data-avaliacao={review.id}
+        data-destacada={destacada === review.id ? "" : undefined}
+        className={cn(
+          "clientes-avaliacao rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6",
+          destacada === review.id && "ring-2 ring-violet-300",
+        )}
       >
         <div className="clientes-avaliacao-identidade flex items-start gap-3">
           <Avatar nome={review.customerName} />

@@ -637,14 +637,16 @@ const LinhaDeAviso = memo(function LinhaDeAviso({
       data-aviso={aviso.tipo}
       onClick={() => {
         if (aviso.destino.limparFiltros) {
-          limparGuardadosAoChegarPorAviso(
-            aviso.destino.view,
-            aviso.destino.soEmModeracao
-              ? { soEmModeracao: true }
-              : aviso.destino.soSemResposta
-                ? { soSemResposta: true }
-                : {},
-          );
+          const { soEmModeracao, soSemResposta, avaliacaoCitada } =
+            aviso.destino;
+          limparGuardadosAoChegarPorAviso(aviso.destino.view, {
+            ...(soEmModeracao
+              ? { soEmModeracao }
+              : soSemResposta
+                ? { soSemResposta }
+                : {}),
+            ...(avaliacaoCitada ? { avaliacaoCitada } : {}),
+          });
         }
         if (aviso.destino.soSolicitadas) pedirDevolucoesSolicitadas();
         onNavigate(aviso.destino.view, aviso.destino.id);

@@ -307,7 +307,7 @@ Deno.test("(C) 2 rodadas recusadas: sem aviso; a 3ª: UM aviso com o texto exato
 
   await rodar(e, { roteiro: RECUSA, agora: T0 + 20 * MINUTO });
   assertEquals(e.pushes.length, 1);
-  assertEquals(e.pushes[0], { title: "Pagamento pelo app parado", body: TEXTO_DO_AVISO, url: "/admin-settings" });
+  assertEquals(e.pushes[0], { title: "Pagamento pelo app parado", body: TEXTO_DO_AVISO, url: "/admin-settings?id=pagamentos" });
   assertEquals(e.pushes[0], AVISO_DA_CHAVE_RECUSADA);
 
   await rodar(e, { roteiro: RECUSA, agora: T0 + 30 * MINUTO });

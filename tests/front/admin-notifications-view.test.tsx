@@ -439,7 +439,34 @@ describe("Notificações v5 — funções preservadas", () => {
     expect(primeiro?.textContent).toContain("Prazo: 15 dias");
     expect(primeiro?.textContent).not.toContain("prazo vencido");
     act(() => (primeiro?.querySelector(".min-h-14") as HTMLElement).click());
-    expect(onNavigate).toHaveBeenCalledWith("admin-settings", undefined);
+    expect(onNavigate).toHaveBeenCalledWith("admin-settings", "privacidade");
+  });
+
+  it("clicar no aviso de avaliação entrega à tela Avaliações QUAL é a avaliação", async () => {
+    const citada = { id: "av-9", criadaEm: "2026-08-01T09:00:00.000Z" };
+    AVISOS = [
+      {
+        ...AVISO_DE_AVALIACAO,
+        destino: {
+          view: "admin-reviews",
+          limparFiltros: true,
+          soSemResposta: true,
+          avaliacaoCitada: citada,
+        },
+      },
+    ];
+    const { aoChegarPorAviso } = await import("@/utils/chegada-por-aviso");
+    const chegou = vi.fn();
+    const parar = aoChegarPorAviso("admin-reviews", chegou);
+    await montar();
+
+    clicarNoAvisoDoTipo("avaliacao");
+    parar();
+
+    expect(chegou).toHaveBeenCalledExactlyOnceWith({
+      soSemResposta: true,
+      avaliacaoCitada: citada,
+    });
   });
 
   it("mostra a pergunta inteira do pagamento, cliente, valor e consequência", async () => {

@@ -140,7 +140,7 @@ for (const motivo of MOTIVOS_QUE_AVISAM) {
 
     assertEquals(pushes.length, 1);
     assertEquals(chavesReservadas(banco), [`email_da_loja:${motivo}:2026-12-02`]);
-    assertEquals(pushes[0].url, "/admin-settings");
+    assertEquals(pushes[0].url, "/admin-settings?id=email");
     assert(pushes[0].title.length > 0);
     assert(
       pushes[0].body.includes("Ajustes > Minha loja > E-mail da loja"),
