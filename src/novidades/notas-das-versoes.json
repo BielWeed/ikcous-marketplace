@@ -1,4 +1,12 @@
 {
+  "1.5.326": {
+    "titulo": "O painel avisa quando o card de frete grátis não aparece",
+    "novidades": [],
+    "correcoes": [
+      "Em \"Card de frete grátis\", quando o card não aparece na loja, o painel agora diz o motivo (falta frete grátis por valor de compra na sua região, ou a loja só faz retirada na cidade) e não o marca como \"Em uso\"."
+    ],
+    "melhorias": []
+  },
   "1.5.325": {
     "titulo": "Pedido cancelado com o botão à mão e textos sem promessa a mais",
     "novidades": [],
