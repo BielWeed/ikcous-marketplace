@@ -3265,9 +3265,62 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             .is('shipping_label_id', null)
             .select()
 
-        if (reivindicarError || !Array.isArray(reivindicado) || reivindicado.length !== 1) {
-            if (reivindicarError) {
-                console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
+        // Solta o vínculo SÓ se ele ainda for o desta corrida (update
+        // CONDICIONAL) — e só vale antes da compra. O supabase-js NÃO lança:
+        // devolve `{ error }`, e uma falha transitória aqui deixava o pedido
+        // preso para sempre (o `already: true` devolvia URL nula). Por isso até
+        // 3 tentativas (espera de 150 ms e 400 ms), parando na primeira sem
+        // erro. Se as 3 falharem o vínculo FICA (nunca se libera um id
+        // potencialmente pago "por tempo") e o log diz.
+        const soltarReivindicacao = async (): Promise<boolean> => {
+            const esperasEntreTentativas = [150, 400]
+            let erroLiberacao: unknown = null
+            for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
+                if (tentativa > 0) await esperar(esperasEntreTentativas[tentativa - 1])
+                const { error } = await supabaseClient
+                    .from('marketplace_orders')
+                    .update({ shipping_label_id: null })
+                    .eq('id', orderId)
+                    .eq('shipping_label_id', labelId)
+                erroLiberacao = error
+                if (!erroLiberacao) return true
+            }
+            console.error('[melhor-envio-etiqueta] Falha ao liberar a reivindicação do pedido:', erroLiberacao)
+            return false
+        }
+
+        // Erro do banco PODE ter gravado mesmo assim (resposta perdida). Tirar o
+        // item do carrinho sem reler deixava o pedido preso a uma etiqueta que
+        // não existe (mesma regra da reversa, `tratarVinculoNaoConfirmado`).
+        let gravouApesarDoErro = false
+        let releituraDoVinculoFalhou = false
+        if (reivindicarError) {
+            console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
+            const { data: relido, error: erroAoRelerVinculo } = await supabaseClient
+                .from('marketplace_orders')
+                .select('id, shipping_label_id')
+                .eq('id', orderId)
+                .maybeSingle()
+            releituraDoVinculoFalhou = Boolean(erroAoRelerVinculo)
+            gravouApesarDoErro = !releituraDoVinculoFalhou && relido?.shipping_label_id === labelId
+            if (gravouApesarDoErro) {
+                console.error('[melhor-envio-etiqueta] o vínculo respondeu erro mas foi gravado — segue para o checkout')
+            }
+        }
+
+        if (!gravouApesarDoErro && (reivindicarError || !Array.isArray(reivindicado) || reivindicado.length !== 1)) {
+            // Sem releitura não se sabe se gravou: o item só sai do carrinho
+            // depois que o vínculo foi solto. Nenhum checkout rodou para ele.
+            if (releituraDoVinculoFalhou && !(await soltarReivindicacao())) {
+                const mensagem = `Não foi possível confirmar o registro da etiqueta (id ${labelId}) neste pedido. Nada foi pago e ela ficou no carrinho do Melhor Envio. Recarregue o pedido: se ele mostrar essa etiqueta, pague e imprima pela sua conta do Melhor Envio; se não mostrar, remova-a do carrinho antes de gerar de novo.`
+                await gravarEvento(supabaseClient, {
+                    order_id: orderId,
+                    event_type: 'erro',
+                    error_message: mensagem,
+                    protocol: cartData?.protocol || null,
+                    payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
+                })
+                return respostaJson({ error: mensagem, label_id: labelId, resgate: true }, 500)
             }
             // Lote 773: o booleano do DELETE era descartado e a resposta era a
             // mesma com o item preso no carrinho do ME — a lojista podia pagar
@@ -3305,29 +3358,8 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 // 2ª rodada, PR #423): mantê-la deixava o pedido preso para
                 // sempre — o portão `already: true` devolvia uma etiqueta que
                 // não existe mais, e só UPDATE na mão do dono destravava.
-                // Update CONDICIONAL: só solta se o vínculo ainda é o desta
-                // corrida. O supabase-js NÃO lança: devolve `{ error }`, e uma
-                // falha transitória aqui deixava o pedido preso para sempre
-                // (o `already: true` devolvia URL nula). Por isso até 3
-                // tentativas (espera de 150 ms e 400 ms), parando na primeira
-                // sem erro. Se as 3 falharem o vínculo FICA (nunca se libera
-                // um id potencialmente pago "por tempo") e o log diz.
                 const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId, Math.min(10_000, restanteMs()))
-                const esperasEntreTentativas = [150, 400]
-                let erroLiberacao: unknown = null
-                for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
-                    if (tentativa > 0) await esperar(esperasEntreTentativas[tentativa - 1])
-                    const { error } = await supabaseClient
-                        .from('marketplace_orders')
-                        .update({ shipping_label_id: null })
-                        .eq('id', orderId)
-                        .eq('shipping_label_id', labelId)
-                    erroLiberacao = error
-                    if (!erroLiberacao) break
-                }
-                if (erroLiberacao) {
-                    console.error('[melhor-envio-etiqueta] Falha ao liberar a reivindicação do pedido:', erroLiberacao)
-                }
+                await soltarReivindicacao()
                 await gravarEvento(supabaseClient, {
                     order_id: orderId,
                     event_type: 'erro',
