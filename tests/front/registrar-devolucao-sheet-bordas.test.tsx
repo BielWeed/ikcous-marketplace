@@ -139,8 +139,22 @@ const ANTIGA = {
   created_at: "2026-10-01T14:00:00.000Z",
 };
 
+// A devolução NOVA como a lista do pedido a traz depois de registrada: R$ 50,00
+// (uma Camiseta), bem diferente dos R$ 10,00 da antiga.
+const NOVA_NA_LISTA = {
+  ...ANTIGA,
+  id: NOVA.id,
+  protocolo: NOVA.protocolo,
+  status: "recebida",
+  valor_itens: 50,
+  created_at: "2026-12-15T14:00:00.000Z",
+};
+
 let registrarResposta: () => Promise<unknown>;
 let listaDoPedido: unknown[];
+// Enquanto preenchida, a releitura da lista (`devolucoes_do_pedido`) fica
+// parada: dá para olhar a folha ANTES de a lista trazer a devolução nova.
+let segurarLista: Promise<void> | null;
 
 describe("registrar devolução na loja: bordas da folha", () => {
   let raiz: Root;
@@ -149,6 +163,7 @@ describe("registrar devolução na loja: bordas da folha", () => {
   beforeEach(() => {
     registrarResposta = () => Promise.resolve({ data: NOVA, error: null });
     listaDoPedido = [ANTIGA];
+    segurarLista = null;
     rpcMock.mockReset();
     rpcMock.mockImplementation((nome: string) => {
       if (nome === "devolucao_elegibilidade") {
@@ -156,7 +171,10 @@ describe("registrar devolução na loja: bordas da folha", () => {
       }
       if (nome === PORTA) return registrarResposta();
       if (nome === "devolucoes_do_pedido") {
-        return Promise.resolve({ data: listaDoPedido, error: null });
+        return (segurarLista ?? Promise.resolve()).then(() => ({
+          data: listaDoPedido,
+          error: null,
+        }));
       }
       return Promise.resolve({ data: null, error: null });
     });
@@ -256,14 +274,28 @@ describe("registrar devolução na loja: bordas da folha", () => {
     expect(folha()?.textContent).not.toContain("registrada");
   });
 
-  it("enquanto a lista não traz a devolução nova, não mostra o valor de uma ANTIGA como se fosse dela", async () => {
+  it("enquanto a lista não traz a devolução nova, não mostra o valor de uma ANTIGA como se fosse dela; quando traz, mostra o valor DELA", async () => {
     await abrir();
     await clicar(maisUma("Camiseta"));
     await motivoEResolucao();
+    let liberarLista!: () => void;
+    segurarLista = new Promise<void>((resolve) => {
+      liberarLista = resolve;
+    });
     await clicar(confirmar());
     const texto = folha()?.textContent ?? "";
     expect(texto).toContain("DV261215-NOVA1");
     expect(texto).not.toContain("Valor dos itens");
     expect(texto).not.toContain("10,00");
+
+    // A releitura termina e a lista agora traz a devolução nova (e a antiga).
+    listaDoPedido = [NOVA_NA_LISTA, ANTIGA];
+    await act(async () => {
+      liberarLista();
+    });
+    const situacao = folha()?.querySelector('[role="status"]');
+    expect(situacao?.textContent).toContain("Valor dos itens");
+    expect(situacao?.textContent).toMatch(/R\$\s*50,00/);
+    expect(situacao?.textContent).not.toContain("10,00");
   });
 });
